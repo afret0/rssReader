@@ -20,6 +20,7 @@ Flutter RSS 阅读器（1.0.6 起 Miniflux 后端模式，2026-12-06 拍板）�
 - 品牌信号色：青瓷绿；中性底 + 暗色默认（全局外观惯例）。
 - 应用显示名 `rssReader`；GitHub 仓库 `afret0/rssReader`（更新检查 + Release）。
 - 版本号：pubspec 单一来源，纯 `X.Y.Z` 不带 +build（GaDou 形式）；Android versionCode 取 patch 数。
+- 任务收尾（2026-12-06 拍板，已升全局 Flutter 规矩）：仅代码改动的任务结束**自动 commit+push+发新版+替换本机桌面 app+apk 到 ~/Downloads**（类别级授权，覆盖全局「commit 逐次确认」）；纯文档/instructions 改动只 commit+push；本仓 specifics 见下节。
 
 ## 命令
 
@@ -32,6 +33,14 @@ flutter build apk --release
 flutter build web --release --no-web-resources-cdn
 flutter build windows --release   # 仅 Windows 宿主/CI
 ```
+
+## 任务收尾流水线（全局 Flutter 规矩，本仓 specifics）
+
+按全局 `flutter-task-finish-pipeline.instructions.md` 执行（2026-12-06 拍板，所有 Flutter 应用生效）：仅代码改动的任务结束自动 bump+验证+commit push+替换桌面 app+apk 到 ~/Downloads；纯文档/instructions 改动只 commit+push（不 bump，push 不触发 release）；只读任务不触发。本仓 specifics：
+
+- 版本：pubspec patch +1（Android versionCode 自动取 patch，无需手改）；commit message `X.Y.Z: 中文描述`，一个任务一个版本 commit；push main 且 pubspec 变化触发 release.yml（verify 门禁 analyze+test + 四端产物 `rssReader_<ver>.dmg/.apk/_windows.zip/_web.zip`）。CI 失败要查明报告，不阻塞本地替换。
+- 桌面 app：`/Applications/rssReader.app`；本地 `flutter build macos --release` → kill（`pgrep -f '/Applications/rssReader.app/Contents/MacOS/rssReader'` 精确取 pid，别按名字广杀）→ `rm -rf /Applications/rssReader.app && cp -R build/macos/Build/Products/Release/rssReader.app /Applications/` → `open /Applications/rssReader.app`。退出→替换→重启沿用 lib/update 安装脚本先例；本地构建无 quarantine。
+- apk：**取 CI 正式签名产物**（`gh run download <runId> -n android`，等 android job 完成），已是 `rssReader_<ver>.apk` 命名，覆盖到 ~/Downloads；本地 debug 签名包装不上真机（见下文真机坑），别用本地构建充当。
 
 ## 契约与坑
 
