@@ -102,15 +102,81 @@ void main() {
     await tester.fling(find.byType(PageView), const Offset(0, -100), 20000);
     var maxStep = 0.0;
     var prev = page.position.pixels;
-    for (var i = 0; i < 90; i++) {
+    var settledAt = -1;
+    for (var i = 0; i < 200; i++) {
       await tester.pump(const Duration(milliseconds: 16));
       final now = page.position.pixels;
       final step = (now - prev).abs();
       if (step > maxStep) maxStep = step;
+      if (settledAt < 0 && (now - 600).abs() < 0.5) settledAt = i * 16;
       prev = now;
     }
     expect(store.selectedArticleId, 'mf-2');
-    expect(maxStep, lessThan(100));
+    expect(maxStep, lessThan(35));
+    expect(settledAt, greaterThan(450));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('gentle overscroll springs back, deliberate drag flips', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    await tester.drag(
+      find.byType(PageView),
+      const Offset(0, -100),
+      touchSlopY: 0,
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(page.position.pixels, 0);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.drag(
+      find.byType(PageView),
+      const Offset(0, -200),
+      touchSlopY: 0,
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('neighbor pages prebuilt to keep swipe smooth', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    expect(
+      find.text('body 2', findRichText: true, skipOffstage: false),
+      findsOneWidget,
+    );
+    expect(
+      find.text('body 3', findRichText: true, skipOffstage: false),
+      findsNothing,
+    );
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

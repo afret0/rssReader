@@ -423,6 +423,16 @@ class ReaderPane extends StatefulWidget {
   State<ReaderPane> createState() => _ReaderPaneState();
 }
 
+typedef _PaneSnapshot = ({
+  bool read,
+  String query,
+  String feedTitle,
+  String title,
+  String author,
+  String link,
+  int publishedAt,
+});
+
 class _ReaderPaneState extends State<ReaderPane> {
   late final ScrollController _scroll =
       widget.scrollController ?? ScrollController();
@@ -434,6 +444,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   String? _parsedArticleId;
   String _anchoredQuery = '';
   bool _needAnchor = false;
+  _PaneSnapshot? _rendered;
 
   AppStore get store => widget.store;
 
@@ -491,9 +502,20 @@ class _ReaderPaneState extends State<ReaderPane> {
     return false;
   }
 
+  _PaneSnapshot _snapshotOf(ArticleWithFeed item) => (
+    read: item.article.isRead,
+    query: store.query,
+    feedTitle: store.feedDisplayTitle(item.feed),
+    title: item.article.title,
+    author: item.article.author,
+    link: item.article.link,
+    publishedAt: item.article.publishedAt,
+  );
+
   void _onStore() {
     if (widget.item != null) {
-      if (mounted) setState(() {});
+      final snapshot = _snapshotOf(_effectiveItem!);
+      if (snapshot != _rendered && mounted) setState(() {});
       return;
     }
     final id = store.selected?.article.id;
@@ -723,6 +745,7 @@ class _ReaderPaneState extends State<ReaderPane> {
       );
     }
     final article = selected.article;
+    if (widget.item != null) _rendered = _snapshotOf(selected);
     final metaName = article.author.isNotEmpty
         ? article.author
         : store.feedDisplayTitle(selected.feed);

@@ -34,7 +34,9 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
-  static const double _maxSnapVelocity = 2500;
+  static const double _maxSnapVelocity = 1800;
+  static const double _flingVelocity = 800;
+  static const double _commitFraction = 0.25;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -44,6 +46,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   Drag? _drag;
   ScrollPosition? _dragPosition;
   bool _dragOnPage = false;
+  double _pageDragStart = 0;
   bool _extending = false;
   bool _noMore = false;
 
@@ -144,16 +147,24 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _maybeExtend(index);
   }
 
-  void _go(int delta) {
-    final target = _index + delta;
-    if (target < 0 || target >= _items.length || !_page.hasClients) return;
+  void _snapTo(int target) {
+    final position = _page.position;
+    final distance =
+        (target * position.viewportDimension - position.pixels).abs();
+    final ms = (2000 * distance / _maxSnapVelocity).ceil();
     unawaited(
       _page.animateToPage(
         target,
-        duration: RssMotion.base,
-        curve: RssMotion.curve,
+        duration: Duration(milliseconds: ms < 1 ? 1 : ms),
+        curve: Curves.easeOutQuad,
       ),
     );
+  }
+
+  void _go(int delta) {
+    final target = _index + delta;
+    if (target < 0 || target >= _items.length || !_page.hasClients) return;
+    _snapTo(target);
   }
 
   ScrollPosition? get _innerPosition {
@@ -165,6 +176,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _startDrag(ScrollPosition position, DragStartDetails details) {
     _dragPosition = position;
     _dragOnPage = identical(position, _page.position);
+    if (_dragOnPage) _pageDragStart = position.pixels;
     _drag = position.drag(details, () {
       _drag = null;
       _dragPosition = null;
@@ -213,21 +225,27 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _onDragEnd(DragEndDetails details) {
-    var endDetails = details;
-    final primaryVelocity = details.primaryVelocity;
-    if (_dragOnPage && primaryVelocity != null) {
-      final capped = primaryVelocity
-          .clamp(-_maxSnapVelocity, _maxSnapVelocity)
-          .toDouble();
-      endDetails = DragEndDetails(
-        velocity: Velocity(pixelsPerSecond: Offset(0, capped)),
-        primaryVelocity: capped,
-      );
+    if (!_dragOnPage) {
+      _drag?.end(details);
+      _drag = null;
+      _dragPosition = null;
+      return;
     }
-    _drag?.end(endDetails);
+    final velocity = details.primaryVelocity ?? 0;
+    final position = _page.position;
+    final offset = position.pixels - _pageDragStart;
+    final viewport = position.viewportDimension;
+    _drag?.end(DragEndDetails(velocity: Velocity.zero, primaryVelocity: 0));
     _drag = null;
     _dragPosition = null;
     _dragOnPage = false;
+    final flung = velocity.abs() >= _flingVelocity;
+    final dragged = offset.abs() >= viewport * _commitFraction;
+    if (!flung && !dragged || _items.isEmpty) return;
+    final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
+    final origin = (_pageDragStart / viewport).round();
+    final target = (origin + dir).clamp(0, _items.length - 1);
+    if (target != origin) _snapTo(target);
   }
 
   void _onDragCancel() {
@@ -279,6 +297,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                   child: PageView.builder(
                     controller: _page,
                     scrollDirection: Axis.vertical,
+                    allowImplicitScrolling: true,
                     physics: const _PagerPhysics(),
                     itemCount: _items.length,
                     onPageChanged: _onPageChanged,
