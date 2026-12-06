@@ -268,8 +268,8 @@ class _SettingsPageState extends State<SettingsPage> {
           (v) => store.setArticleFontSize(v),
         ),
       ]),
-      if (!kIsWeb)
-        _card(context, '阅读', [
+      _card(context, '阅读', [
+        if (!kIsWeb) ...[
           _row(
             context,
             '链接打开方式',
@@ -294,7 +294,17 @@ class _SettingsPageState extends State<SettingsPage> {
             '跳转 app：优先用目标应用打开（仅 Android），未安装时回落浏览器；应用内浏览器仅 Android 生效，其余平台走系统浏览器。',
             style: TextStyle(fontSize: 12, color: t.inkMuted),
           ),
-        ]),
+        ],
+        SwitchListTile(
+          title: Text(
+            '悬浮翻页按钮',
+            style: TextStyle(fontSize: 13, color: t.ink),
+          ),
+          value: store.pagerEnabled,
+          onChanged: store.setPagerEnabled,
+          contentPadding: EdgeInsets.zero,
+        ),
+      ]),
       _card(context, '数据', [
         _row(
           context,

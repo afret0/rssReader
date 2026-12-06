@@ -300,22 +300,23 @@ class _HomeShellState extends State<HomeShell> {
                         onScrollController: (c) => _readerScroll = c,
                       ),
                     ),
-                    FloatingPager(
-                      readX: () => store.readerPagerX,
-                      readY: () => store.readerPagerY,
-                      write: (x, y) {
-                        store.readerPagerX = x;
-                        store.readerPagerY = y;
-                      },
-                      persist: store.persistReaderPagerPos,
-                      onPrev: _selectedIdx > 0 ? _prevArticle : null,
-                      onNext:
-                          store.items.isEmpty ||
-                              (_selectedIdx == store.items.length - 1 &&
-                                  !store.hasMore)
-                          ? null
-                          : _nextArticle,
-                    ),
+                    if (store.pagerEnabled)
+                      FloatingPager(
+                        readX: () => store.readerPagerX,
+                        readY: () => store.readerPagerY,
+                        write: (x, y) {
+                          store.readerPagerX = x;
+                          store.readerPagerY = y;
+                        },
+                        persist: store.persistReaderPagerPos,
+                        onPrev: _selectedIdx > 0 ? _prevArticle : null,
+                        onNext:
+                            store.items.isEmpty ||
+                                (_selectedIdx == store.items.length - 1 &&
+                                    !store.hasMore)
+                            ? null
+                            : _nextArticle,
+                      ),
                   ],
                 ),
               ),

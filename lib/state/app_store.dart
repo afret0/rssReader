@@ -53,6 +53,7 @@ class AppStore extends ChangeNotifier {
   static const listWidthKey = 'pane.list';
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
+  static const pagerEnabledKey = 'pager.enabled';
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -75,6 +76,7 @@ class AppStore extends ChangeNotifier {
   double readerPagerY = 1;
   double verticalPagerX = 1;
   double verticalPagerY = 1;
+  bool pagerEnabled = true;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
   String minifluxPassword = '';
@@ -183,6 +185,7 @@ class AppStore extends ChangeNotifier {
     final verticalPager = _parsePagerPos(await db.readSetting(verticalPagerKey));
     verticalPagerX = verticalPager.$1;
     verticalPagerY = verticalPager.$2;
+    pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
     minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
     minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
@@ -780,6 +783,12 @@ class AppStore extends ChangeNotifier {
   Future<void> persistPaneWidths() async {
     await db.writeSetting(sidebarWidthKey, sidebarWidth.toString());
     await db.writeSetting(listWidthKey, listWidth.toString());
+  }
+
+  Future<void> setPagerEnabled(bool enabled) async {
+    pagerEnabled = enabled;
+    await db.writeSetting(pagerEnabledKey, '$enabled');
+    _safeNotify();
   }
 
   Future<void> persistReaderPagerPos() async {

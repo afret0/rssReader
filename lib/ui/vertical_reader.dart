@@ -281,20 +281,21 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                 ),
               ),
             ),
-            FloatingPager(
-              stacked: true,
-              readX: () => store.verticalPagerX,
-              readY: () => store.verticalPagerY,
-              write: (x, y) {
-                store.verticalPagerX = x;
-                store.verticalPagerY = y;
-              },
-              persist: store.persistVerticalPagerPos,
-              onPrev: _index > 0 ? () => _go(-1) : null,
-              onNext: _index < _items.length - 1 || !_noMore
-                  ? () => _go(1)
-                  : null,
-            ),
+            if (store.pagerEnabled)
+              FloatingPager(
+                stacked: true,
+                readX: () => store.verticalPagerX,
+                readY: () => store.verticalPagerY,
+                write: (x, y) {
+                  store.verticalPagerX = x;
+                  store.verticalPagerY = y;
+                },
+                persist: store.persistVerticalPagerPos,
+                onPrev: _index > 0 ? () => _go(-1) : null,
+                onNext: _index < _items.length - 1 || !_noMore
+                    ? () => _go(1)
+                    : null,
+              ),
           ],
         ),
       ),

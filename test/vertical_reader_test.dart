@@ -8,6 +8,8 @@ import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/floating_pager.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/settings.dart';
+import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
 
 Future<AppStore> _store() async {
@@ -248,6 +250,59 @@ void main() {
     expect(up.dy, lessThan(down.dy));
     expect((grip.dx - up.dx).abs(), lessThan(1));
     expect((up.dx - down.dx).abs(), lessThan(1));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('pager switch hides desktop and vertical pagers, persists', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store);
+    expect(store.pagerEnabled, isTrue);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(FloatingPager), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: SettingsPage(store: store, prefs: DbUpdatePrefs(store.db)),
+      ),
+    );
+    await tester.pump();
+    final toggle = find.widgetWithText(SwitchListTile, '悬浮翻页按钮');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(store.pagerEnabled, isFalse);
+    expect(await store.db.readSetting(AppStore.pagerEnabledKey), 'false');
+
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(FloatingPager), findsNothing);
+
+    tester.view.physicalSize = const Size(400, 800);
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    expect(find.byType(FloatingPager), findsNothing);
+
+    final store2 = AppStore(store.db);
+    await store2.init();
+    expect(store2.pagerEnabled, isFalse);
+    store2.dispose();
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
