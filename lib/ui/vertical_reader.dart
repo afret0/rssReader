@@ -282,6 +282,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
               ),
             ),
             FloatingPager(
+              stacked: true,
               readX: () => store.verticalPagerX,
               readY: () => store.verticalPagerY,
               write: (x, y) {

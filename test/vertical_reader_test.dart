@@ -230,6 +230,30 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('vertical pager pill is stacked top-to-bottom', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    final grip = tester.getCenter(find.byIcon(Icons.drag_indicator));
+    final up = tester.getCenter(find.byIcon(Icons.keyboard_arrow_up));
+    final down = tester.getCenter(find.byIcon(Icons.keyboard_arrow_down));
+    expect(grip.dy, lessThan(up.dy));
+    expect(up.dy, lessThan(down.dy));
+    expect((grip.dx - up.dx).abs(), lessThan(1));
+    expect((up.dx - down.dx).abs(), lessThan(1));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   test('pager position parse clamps and falls back', () async {
     final db = AppDb(NativeDatabase.memory());
     await db.writeSetting(AppStore.readerPagerKey, '0.25,0.75');

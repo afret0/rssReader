@@ -697,6 +697,10 @@ class _ReaderPaneState extends State<ReaderPane> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
+        onTap: () {
+          if (isLinkOpenModifier) return;
+          unawaited(_openLink(link));
+        },
         onLongPressStart: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
         onSecondaryTapUp: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
         child: text,
