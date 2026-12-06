@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
@@ -422,6 +424,116 @@ void main() {
     await store2.init();
     expect(store2.pagerEnabled, isFalse);
     store2.dispose();
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('narrow header feed chip pops back to that feed list', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f2',
+        url: 'https://g.example/feed',
+        title: const Value('G'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-9',
+        feedId: 'f2',
+        title: 'G1',
+        contentHtml: const Value('<p>g body</p>'),
+        publishedAt: 2000,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('G1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    expect(store.scope, ViewScope.all);
+
+    await tester.tap(find.byKey(const ValueKey('reader-feed-chip')));
+    await tester.pumpAndSettle();
+    expect(find.byType(VerticalReaderPage), findsNothing);
+    expect(store.scope, const ViewScope(ScopeKind.feed, feedId: 'f2'));
+    expect(store.items, isNotEmpty);
+    expect(store.items.every((e) => e.feed.id == 'f2'), isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('wide header feed chip switches list and hovers hand', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store);
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f2',
+        url: 'https://g.example/feed',
+        title: const Value('G'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-9',
+        feedId: 'f2',
+        title: 'G1',
+        contentHtml: const Value('<p>g body</p>'),
+        publishedAt: 2000,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('G1', findRichText: true).first);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-9');
+    expect(find.byType(VerticalReaderPage), findsNothing);
+
+    final chip = find.byKey(const ValueKey('reader-feed-chip'));
+    final gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      pointer: 1,
+    );
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(chip));
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
+
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    expect(store.scope, const ViewScope(ScopeKind.feed, feedId: 'f2'));
+    expect(store.items.every((e) => e.feed.id == 'f2'), isTrue);
+    expect(find.text('选择一篇文章开始阅读'), findsOneWidget);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

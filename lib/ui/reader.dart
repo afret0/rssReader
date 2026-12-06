@@ -632,6 +632,11 @@ class _ReaderPaneState extends State<ReaderPane> {
 
   Future<void> _openLink(String href) => openRssLink(store, href);
 
+  void _openFeedList(Feed feed) {
+    unawaited(store.setScope(ViewScope(ScopeKind.feed, feedId: feed.id)));
+    if (widget.pagerMode) Navigator.of(context).maybePop();
+  }
+
   void _onPointerUp(PointerUpEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
     if (!isLinkOpenModifier) return;
@@ -773,18 +778,11 @@ class _ReaderPaneState extends State<ReaderPane> {
                   ),
                   const SizedBox(width: RssSpacing.sm),
                 ],
-                FeedAvatar(
-                  feed: selected.feed,
-                  title: store.feedDisplayTitle(selected.feed),
-                  size: 22,
-                ),
-                const SizedBox(width: RssSpacing.sm),
                 Expanded(
-                  child: Text(
-                    store.feedDisplayTitle(selected.feed),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: t.inkMuted),
+                  child: _FeedChip(
+                    feed: selected.feed,
+                    title: store.feedDisplayTitle(selected.feed),
+                    onTap: () => _openFeedList(selected.feed),
                   ),
                 ),
                 RssIconButton(
@@ -1343,6 +1341,56 @@ class _ImageBlockState extends State<_ImageBlock> {
           messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
         }
     }
+  }
+}
+
+class _FeedChip extends StatefulWidget {
+  final Feed feed;
+  final String title;
+  final VoidCallback onTap;
+  const _FeedChip({
+    required this.feed,
+    required this.title,
+    required this.onTap,
+  });
+
+  @override
+  State<_FeedChip> createState() => _FeedChipState();
+}
+
+class _FeedChipState extends State<_FeedChip> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return MouseRegion(
+      key: const ValueKey('reader-feed-chip'),
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: Row(
+          children: [
+            FeedAvatar(feed: widget.feed, title: widget.title, size: 22),
+            const SizedBox(width: RssSpacing.sm),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: _hover ? t.accentText : t.inkMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
