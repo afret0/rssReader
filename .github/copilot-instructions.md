@@ -8,6 +8,7 @@ Flutter RSS 阅读器：客户端直抓原生 RSS/Atom + 用户自建 RSSHub 的
 
 - 平台：macOS / Android / Windows / Web 四端。
 - v1 功能：订阅管理+分组、未读/已读、全文搜索、OPML 导入导出。无星标、无稍后读（后续版本再议）。
+- 订阅管理页（2026-12-06 拍板）：独立页面，入口 = 设置 → 订阅管理 → 打开管理页；能力 = 编辑（含 URL）+删除+添加。改 URL 保留已入库文章并立即增量抓取、重置 etag/lastModified；URL 与其它订阅重复报 `feed already subscribed`；侧栏「编辑订阅」弹窗 URL 保持只读。RSSHub 源条数少先查路由默认 limit（readhub 默认 30、`?limit=50` 单页上限，详见 docs/rss_setup.md）。
 - RSSHub 集成：纯贴完整 feed URL，不做路由映射/智能订阅。
 - 刷新：启动 + 手动 + 应用运行中每 30 分钟；无后台常驻服务。
 - 保留策略：文章按**入库时间 fetchedAt** 保留 90 天，**未读也删**；清理触发 = 启动 + 每次刷新完成后。
@@ -50,3 +51,5 @@ flutter build windows --release   # 仅 Windows 宿主/CI
 - testWidgets 体内**禁止 await 依赖真实时钟的 Future**：`db.watchFeeds().first`（drift 流首帧走 Timer）和 `Future.delayed(Duration.zero)` 都在 fake-async 里等不到 pump 而**无限挂死**（--timeout 也救不了）；改用普通 `get()`/`feedById` 查询或 `tester.pump` 推进。`find.bySemanticsLabel` 需要先 `tester.ensureSemantics()`，没开语义树时静默 0 命中——定位图标按钮用行 key + `find.byIcon` 组合。页面测试注入 mock：`MinifluxPage(store:, client:)` / `FeedFetcher(db, client:)` 构造器 seam，store 配置字段直接赋值（不走 init，避免启动刷新网络）。
 - widget 测试文本宽度按 Ahem 每字形 = fontSize 像素估算命中坐标；reader 链接命中 `_linkAt` 需从 GlobalKey 的 render object 向下找 `RenderParagraph`（外层可能包 RenderMouseRegion），见 `_findParagraph`。
 - Android edge-to-edge：Scaffold body 默认画到状态栏下、顶栏按钮被系统触摸区吞掉；每个表面（home 窄/宽、reader 路由、设置、sidebar 竖向）都要自包 SafeArea（Drawer 只管左右）。测试模拟状态栏要同时设 `tester.view.padding` 与 `viewPadding`（SafeArea 读 padding，只设 viewPadding 无效）；启动刷新 spinner 会让 pumpAndSettle 超时，用固定时长 pump；按钮命中断言取 RssIconButton 外层 box（IconButton render box 不含 tap padding）。
+- 弹窗 TextEditingController 必须由 StatefulWidget 持有、State.dispose 释放（feed_manage_page 的 _FeedDialog 先例）：`await showDialog` 返回后立刻 dispose 的老写法（home_shell._feedDialog）在 pop 动画期间弹窗重建会 use-after-dispose，别照抄。测试里 `http.Response(中文body)` 走 latin1 编码直接抛错，必须 `http.Response.bytes(utf8.encode(...))`。
+- 真机装的是 CI 正式签名包；本地 `flutter build apk` 走 debug 签名，覆盖安装报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，表象是「装了但界面没变化」。版本真相用 `adb shell dumpsys package com.afreto.rssReader | grep versionName`，别信安装器口头成功。真机验证装 CI 产物（`gh run download <runId>` 取 android artifact）；手机无线调试配对后 `adb mdns services` 拿 connect 地址直连。~/Downloads 的本地 apk 要替换成 CI 签名包才装得上。

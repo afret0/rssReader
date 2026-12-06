@@ -12,6 +12,7 @@ import '../state/bg_state.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
+import 'feed_manage_page.dart';
 import 'miniflux_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -290,6 +291,24 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ]),
+      _card(context, '订阅管理', [
+        _row(
+          context,
+          '本地订阅',
+          Row(
+            children: [
+              TextButton(
+                onPressed: _openFeedManage,
+                child: const Text('打开管理页'),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '管理本 App 的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+      ]),
       _card(context, 'RSSHub 管理', [
         TextField(
           controller: _minifluxUrl,
@@ -457,6 +476,13 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _openFeedManage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => FeedManagePage(store: store)),
+    );
+    if (mounted) _focus.requestFocus();
   }
 
   Future<void> _saveMinifluxConfig() async {

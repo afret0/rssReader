@@ -458,18 +458,38 @@ class AppStore extends ChangeNotifier {
     String id, {
     String? customTitle,
     String? groupName,
+    String? url,
   }) async {
-    await db.patchFeed(
-      id,
-      FeedsCompanion(
-        customTitle: customTitle == null
-            ? const Value.absent()
-            : Value(customTitle.trim().isEmpty ? null : customTitle.trim()),
-        groupName: groupName == null
-            ? const Value.absent()
-            : Value(groupName.trim()),
-      ),
+    var patch = FeedsCompanion(
+      customTitle: customTitle == null
+          ? const Value.absent()
+          : Value(customTitle.trim().isEmpty ? null : customTitle.trim()),
+      groupName: groupName == null
+          ? const Value.absent()
+          : Value(groupName.trim()),
     );
+    var urlChanged = false;
+    if (url != null) {
+      final normalized = FeedFetcher.normalizeFeedUrl(url);
+      final current = (await db.feedById(id))!;
+      if (normalized != current.url) {
+        final existing = await db.feedByUrl(normalized);
+        if (existing != null) throw Exception('feed already subscribed');
+        await fetcher.fetchPreview(normalized);
+        patch = patch.copyWith(
+          url: Value(normalized),
+          etag: const Value(null),
+          lastModified: const Value(null),
+        );
+        urlChanged = true;
+      }
+    }
+    await db.patchFeed(id, patch);
+    if (urlChanged) {
+      final row = (await db.feedById(id))!;
+      await fetcher.refreshFeed(row);
+      await reloadArticles();
+    }
     _safeNotify();
   }
 

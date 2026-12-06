@@ -122,7 +122,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `thepaper/featured` | 澎湃·编辑精选 | |
 | `zaobao/realtime/china` | 联合早报·中国实时 | |
 | `wallstreetcn/news/global` | 华尔街见闻·全球 | |
-| `readhub/topic` | Readhub 科技/商业每日话题 | 速览首选 |
+| `readhub/topic` | Readhub 科技/商业每日话题 | 速览首选；默认只给 30 条，加 `?limit=50` 到单页上限（`limit=60` 起返回空），更早历史拿不到、靠刷新累积 |
 | `cls/telegraph` | 财联社电报 | 量大 |
 | `infzm/2` | 南方周末·新闻 | 深度报道 |
 | `yicai/brief` | 第一财经·简报 | |
@@ -148,6 +148,8 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 2. **仅家里局域网**：compose 里 RSSHub 的 `LISTEN_INADDR_ANY` 改 `"1"`（监听 0.0.0.0）后 `docker compose up -d rsshub`；feed URL 用 `http://192.168.31.122:1200/...`（WSL mirrored，家里 IP 变了跟着变）。
 
 从 Miniflux 导 OPML 给 App 用时（设置 → 导出），记得把 `127.0.0.1:1200` 批量替换成 `121.40.66.234:11200`。
+
+改已订阅源的 URL（如给 readhub 补 `?limit=50`）：设置 → 订阅管理 → 打开管理页 → 编辑，URL 可直接改，已入库文章保留、保存后立即增量抓取；侧栏右键的「编辑订阅」弹窗 URL 只读，改不了。
 
 ### App 内管理服务器订阅（RSSHub 管理页）
 
