@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
@@ -11,6 +12,7 @@ import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/article_list.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_widgets.dart';
+import 'package:rss_reader/ui/sidebar.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -513,5 +515,131 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
+  });
+
+  test('popup menu theme carries hand cursor', () {
+    for (final b in Brightness.values) {
+      final cursor =
+          buildRssTheme(b).popupMenuTheme.mouseCursor! as WidgetStateMouseCursor;
+      expect(cursor.resolve(<WidgetState>{}), SystemMouseCursors.click);
+      expect(
+        cursor.resolve(<WidgetState>{WidgetState.disabled}),
+        SystemMouseCursors.basic,
+      );
+    }
+  });
+
+  testWidgets('sidebar rows hover with hand cursor, disabled group does not', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('Feed'),
+        groupName: const Value('g'),
+        serverId: const Value(1),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f2',
+        url: 'https://f.example/other',
+        title: const Value('Other'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    final gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      pointer: 1,
+    );
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    MouseCursor? activeCursor() =>
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+    for (final label in ['设置', '全部文章', 'Feed', 'g']) {
+      final target = find.descendant(
+        of: find.byType(SidebarPane),
+        matching: find.text(label),
+      );
+      await gesture.moveTo(tester.getCenter(target));
+      await tester.pump();
+      expect(activeCursor(), SystemMouseCursors.click, reason: label);
+    }
+    await gesture.moveTo(
+      tester.getCenter(
+        find.descendant(
+          of: find.byType(SidebarPane),
+          matching: find.text('未分组'),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(activeCursor(), SystemMouseCursors.basic);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('article row and its context menu hover with hand cursor', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seedArticle(store);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: ArticleListPane(
+            store: store,
+            queryController: TextEditingController(),
+            queryFocus: FocusNode(),
+            scrollController: ScrollController(),
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      pointer: 1,
+    );
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    final row = find.ancestor(
+      of: find.text('T', findRichText: true),
+      matching: find.byType(InkWell),
+    );
+    await gesture.moveTo(tester.getCenter(row));
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
+    await tester.tapAt(tester.getCenter(row), buttons: kSecondaryButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await gesture.moveTo(tester.getCenter(find.text('标为已读')));
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 }

@@ -190,6 +190,7 @@ class SidebarPane extends StatelessWidget {
             : (d) => _groupMenu(context, group, d.globalPosition),
         child: InkWell(
           borderRadius: RssRadius.field,
+          mouseCursor: WidgetStateMouseCursor.clickable,
           onSecondaryTapUp: group.isEmpty
               ? null
               : (d) => _groupMenu(context, group, d.globalPosition),
@@ -332,6 +333,7 @@ class SidebarPane extends StatelessWidget {
           onLongPressStart: onLongPressStart,
           child: InkWell(
             borderRadius: RssRadius.card,
+            mouseCursor: WidgetStateMouseCursor.clickable,
             onTap: onTap,
             onSecondaryTapUp: onSecondaryTapUp,
             child: ConstrainedBox(

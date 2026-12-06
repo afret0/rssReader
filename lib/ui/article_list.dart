@@ -235,6 +235,7 @@ class _ArticleCard extends StatelessWidget {
           onLongPressStart: (d) => _menu(context, d.globalPosition),
           child: InkWell(
             borderRadius: RssRadius.card,
+            mouseCursor: WidgetStateMouseCursor.clickable,
             onTap: () => onOpen(article.id as String),
             onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
             child: Container(

@@ -352,6 +352,7 @@ ThemeData buildRssTheme(
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: t.surface,
+      mouseCursor: clickable,
       shape: const RoundedRectangleBorder(
         borderRadius: RssRadius.field,
         side: BorderSide.none,
