@@ -261,6 +261,26 @@ void main() {
     );
     expect(button(Icons.keyboard_arrow_up).onPressed, isNull);
 
+    final downButton = find.descendant(
+      of: find.byType(FloatingPager),
+      matching: find.ancestor(
+        of: find.byIcon(Icons.keyboard_arrow_down),
+        matching: find.byType(IconButton),
+      ),
+    );
+    expect(tester.getSize(downButton), const Size(56, 56));
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byType(FloatingPager),
+              matching: find.byIcon(Icons.keyboard_arrow_down),
+            ),
+          )
+          .size,
+      28,
+    );
+
     final pill = find.byIcon(Icons.keyboard_arrow_up);
     await tester.drag(pill, const Offset(-120, -80));
     await tester.pumpAndSettle();

@@ -113,8 +113,9 @@ class FloatingPagerState extends State<FloatingPager> {
                 RssIconButton(
                   icon: Icons.keyboard_arrow_up,
                   label: '上一篇',
-                  size: 24,
-                  minHit: RssLayout.rowMinHeight,
+                  size: 28,
+                  minHit: 56,
+                  density: VisualDensity.standard,
                   onPressed: widget.onPrev,
                 ),
                 Container(
@@ -125,8 +126,9 @@ class FloatingPagerState extends State<FloatingPager> {
                 RssIconButton(
                   icon: Icons.keyboard_arrow_down,
                   label: '下一篇',
-                  size: 24,
-                  minHit: RssLayout.rowMinHeight,
+                  size: 28,
+                  minHit: 56,
+                  density: VisualDensity.standard,
                   onPressed: widget.onNext,
                 ),
               ],
