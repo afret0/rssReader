@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/article_list.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_widgets.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -137,6 +138,55 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('article card shows title and meta without snippet', (
+    tester,
+  ) async {
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-11',
+        feedId: 'f1',
+        title: 'T',
+        contentHtml: const Value('<p>hello body</p>'),
+        plain: const Value('snippet body text'),
+        plainLower: const Value('snippet body text'),
+        publishedAt: DateTime.now().millisecondsSinceEpoch,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: ArticleListPane(
+            store: store,
+            queryController: TextEditingController(),
+            queryFocus: FocusNode(),
+            scrollController: ScrollController(),
+            onOpen: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('T', findRichText: true), findsOneWidget);
+    expect(find.textContaining('snippet', findRichText: true), findsNothing);
+    expect(find.text('F'), findsOneWidget);
+    expect(find.text('刚刚'), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 
   testWidgets('narrow home toolbar stays below status bar inset', (

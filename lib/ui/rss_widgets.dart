@@ -191,22 +191,3 @@ List<InlineSpan> highlightSpans(
   return spans;
 }
 
-String snippetAround(String plain, String queryLower, {int radius = 48}) {
-  if (plain.isEmpty) return '';
-  if (queryLower.isEmpty) {
-    return plain.length <= radius * 2
-        ? plain
-        : '${plain.substring(0, radius * 2)}…';
-  }
-  final idx = plain.toLowerCase().indexOf(queryLower);
-  if (idx < 0) {
-    return plain.length <= radius * 2
-        ? plain
-        : '${plain.substring(0, radius * 2)}…';
-  }
-  final start = (idx - radius).clamp(0, plain.length);
-  final end = (idx + queryLower.length + radius).clamp(0, plain.length);
-  final prefix = start > 0 ? '…' : '';
-  final suffix = end < plain.length ? '…' : '';
-  return '$prefix${plain.substring(start, end)}$suffix';
-}

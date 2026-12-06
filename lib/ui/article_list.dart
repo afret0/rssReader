@@ -227,7 +227,6 @@ class _ArticleCard extends StatelessWidget {
       fontWeight: article.isRead ? FontWeight.w400 : FontWeight.w600,
       color: article.isRead ? t.inkMuted : t.ink,
     );
-    final snippet = snippetAround(article.plain as String, store.query);
     return Padding(
       padding: const EdgeInsets.only(bottom: RssSpacing.sm),
       child: Material(
@@ -284,25 +283,6 @@ class _ArticleCard extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (snippet.isNotEmpty) ...[
-                    const SizedBox(height: RssSpacing.xs),
-                    Text.rich(
-                      TextSpan(
-                        children: highlightSpans(
-                          snippet,
-                          store.query,
-                          TextStyle(
-                            fontSize: 12,
-                            height: 1.5,
-                            color: t.inkMuted,
-                          ),
-                          t.searchHit,
-                        ),
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
                   const SizedBox(height: RssSpacing.sm),
                   Row(
                     children: [
