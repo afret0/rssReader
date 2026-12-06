@@ -28,6 +28,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   late int _index = widget.initialIndex;
   final Map<int, TransformationController> _transforms = {};
   final Map<int, double> _scales = {};
+  final Map<int, GlobalKey> _imageKeys = {};
   final FocusNode _focus = FocusNode();
 
   @override
@@ -74,6 +75,12 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     Navigator.of(context).maybePop();
   }
 
+  bool _tapHitsImage(int index, Offset globalPosition) {
+    final box = _imageKeys[index]?.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
+  }
+
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
@@ -99,6 +106,9 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     final ref = widget.images[i];
                     final zoomed = (_scales[i] ?? 1) > 1.01;
                     return GestureDetector(
+                      onTapUp: (d) {
+                        if (!_tapHitsImage(i, d.globalPosition)) _close();
+                      },
                       onDoubleTap: () => _toggleZoom(i),
                       onSecondaryTapUp: (d) => showImageMenu(
                         context,
@@ -120,6 +130,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         maxScale: 6,
                         child: Center(
                           child: Hero(
+                            key: _imageKeys.putIfAbsent(i, GlobalKey.new),
                             tag: ref.tag,
                             child: RssFallbackImage(
                               url: ref.url,

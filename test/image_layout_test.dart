@@ -325,6 +325,50 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('viewer tap on blank closes, tap on image stays', (tester) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/v.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ImageViewerPage(
+                      images: const [
+                        RssImageRef(url: 'https://x.example/v.png', tag: 'v'),
+                      ],
+                      initialIndex: 0,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(const Offset(100, 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('cmd+tap on carousel image opens original', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final fake = _FakeLauncher();
