@@ -15,7 +15,7 @@ Flutter RSS 阅读器（1.0.6 起 Miniflux 后端模式，2026-12-06 拍板）�
 - 刷新：启动 + 手动 + 应用运行中每 30 分钟；无后台常驻服务。
 - OPML 导入导出走服务器（`POST /v1/import` 重复 URL 自动跳过 / `GET /v1/export`），未配置服务器时按钮置灰。
 - 保留策略：**本地缓存**按入库时间 fetchedAt（=服务器 created_at）保留 90 天，**未读也删**，只影响本地不动服务器；清理触发 = 每次拉取完成后。
-- 桌面布局：三栏（源 | 列表 | 阅读），窄屏单栏导航。
+- 桌面布局：三栏（源 | 列表 | 阅读），窄屏单栏导航。窄屏点文章直接进竖版全屏翻页（[lib/ui/vertical_reader.dart](../../lib/ui/vertical_reader.dart)，抖音式：每页整篇正文，滚到底再上滑翻下一篇，滑到即 openArticle 标已读）；竖版与桌面右栏都有悬浮 ↑↓ 翻页控件（[lib/ui/floating_pager.dart](../../lib/ui/floating_pager.dart)，并排、可拖、位置按比例存 settings 键 `pager.reader`/`pager.vertical`，Align 分数定位免测量闪烁）。
 - 阅读：应用内渲染 HTML 正文，链接按全局规矩 Cmd/Ctrl+点击开原文。链接打开方式三档（2026-12-06 拍板，settings 键 `ui.linkOpenMode`=app/browser/inApp，默认 app）：app=优先目标应用（仅 Android 走 externalNonBrowserApplication，失败/未装回落系统默认；桌面 https 唤不起别家 app，=浏览器）、browser=系统默认、inApp=仅 Android Custom Tabs（inAppBrowserView），其余平台回落浏览器；web 恒新标签页且设置行隐藏。统一走 rss_widgets 的 openRssLink，别在 UI 里直接 launchUrl。标题=原文链接（Cmd/Ctrl+点击、长按/右键菜单）；触屏正文链接长按弹菜单，长按识别器必须按命中门槛化 addPointer（RawGestureDetector+自定义 recognizer），否则抢走 SelectionArea 的长按选词（test/ui_test.dart 锁定）。
 - 品牌信号色：青瓷绿；中性底 + 暗色默认（全局外观惯例）。
 - 应用显示名 `rssReader`；GitHub 仓库 `afret0/rssReader`（更新检查 + Release）。
@@ -60,6 +60,8 @@ flutter build windows --release   # 仅 Windows 宿主/CI
 - file_picker 13.x：静态 `FilePicker.pickFile(...)` / `FilePicker.saveFile(fileName:, bytes:)`，**没有** `.platform`、没有 `withData`； picked 文件用 `await file.readAsBytes()`；saveFile 自己写盘（含 web 下载），返回 `Uri?`，不要再 `File(path).writeAsBytes`。
 - Flutter 3.47 API：MouseTracker 走 `RendererBinding.instance.mouseTracker`（无 `MouseTracker.instance`）；段落命中用 `RenderParagraph.getPositionForOffset`（无 getPositionForPoint）。
 - drift 加列后 `.g.dart` 会过期：analyzer 报 Companion `undefined_named_parameter` 先跑 build_runner，别改业务代码。
+- 桌面 ↑/↓ 方向键（home_shell `_onHomeKey`，挂在 `_globalFocus` 的 `Focus.onKeyEvent`）：先滚正文（0.85 视口/步），到底再按才翻篇，与竖版滑动同语义；悬浮 ↑↓ 按钮仍是直接切换。搜索框聚焦或带修饰键时返回 ignored 放行（CallbackShortcuts 会吞键，文本框场景必须用 onKeyEvent 返回 ignored）。ReaderPane 经 `onScrollController` 回调把内部 controller 交给 shell。
+- 竖版翻页手势（vertical_reader.dart）：PageView 挂 `_PagerPhysics`（PageScrollPhysics 子类 `shouldAcceptUserOffset=false` → 不进手势竞技场但保留翻页 snap 弹道）；外层 GestureDetector 只收 touch/trackpad（不抢鼠标选字），手动 `position.drag` 路由：页内 SingleChildScrollView(NeverScrollable) 先消费，到边且同向再 handoff 给 PageView。**合成 DragUpdateDetails 必须带 `primaryDelta`**（ScrollDragController.update 断言，漏了手势一更新就炸）。进竖版快照 store.items（已读不移出、可滑回），近尾部 store.loadMore 后按 id 合并新增。
 - widget 测试默认 800×600 视口 → 走窄屏分支；断言三栏布局先 `tester.view.physicalSize = Size(1400, 900)` + `devicePixelRatio = 1.0`（addTearDown view.reset）。`debugDefaultTargetPlatformOverride` 在 package:flutter/foundation.dart；模拟 ⌘+键用 sendKeyDownEvent(metaLeft) → sendKeyEvent(key) → sendKeyUpEvent(metaLeft)。
 - logo 管线：源图 `assets/logo_source.png`（入 git 不 bundle），`tool/gen_icons.py`（onenote 移植，全程 NEAREST，mac 824/r185 透明 1024），用 `~/.copilot/tools/mongoenv/bin/python tool/gen_icons.py` 跑；产物 assets/logo.png + 四端图标；换 favicon 记得 bump web/index.html 的 `?v=N`。**源图 alpha 必须二值化（>0→255，脚本加载处已内置）**：AI 源图带半透明软边会让 macOS 27 形状识别失败、整个图标被垫在白色玻璃板上（清图标缓存/重启 Dock 无效，勿误判旧缓存）；修后 mac 1024 的 alpha 与理想 r185 遮罩逐像素 diff=0。
 - widget 测试收尾顺序（否则 hang 或 invariant 失败）：`store.dispose()` → `await tester.pump(20ms)`（flush drift 关流的零时长 Timer）→ `await db.close()` **全部写在测试体内**；`db.close()` 放 addTearDown 会在 invariant 检查之后跑零时长 Timer 导致挂死。`debugDefaultTargetPlatformOverride` 同理必须在测试体内置回 null（teardown 太晚，报 "foundation debug variable changed"）。

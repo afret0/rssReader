@@ -48,6 +48,8 @@ class AppStore extends ChangeNotifier {
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
   static const listWidthKey = 'pane.list';
+  static const readerPagerKey = 'pager.reader';
+  static const verticalPagerKey = 'pager.vertical';
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -65,6 +67,10 @@ class AppStore extends ChangeNotifier {
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   double listWidth = 380;
+  double readerPagerX = 1;
+  double readerPagerY = 1;
+  double verticalPagerX = 1;
+  double verticalPagerY = 1;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
   String minifluxPassword = '';
@@ -164,6 +170,12 @@ class AppStore extends ChangeNotifier {
       520,
       380,
     );
+    final readerPager = _parsePagerPos(await db.readSetting(readerPagerKey));
+    readerPagerX = readerPager.$1;
+    readerPagerY = readerPager.$2;
+    final verticalPager = _parsePagerPos(await db.readSetting(verticalPagerKey));
+    verticalPagerX = verticalPager.$1;
+    verticalPagerY = verticalPager.$2;
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
     minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
     minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
@@ -184,6 +196,16 @@ class AppStore extends ChangeNotifier {
       refreshInterval,
       (_) => unawaited(refreshAll(manual: false)),
     );
+  }
+
+  static (double, double) _parsePagerPos(String? raw) {
+    if (raw == null) return (1, 1);
+    final parts = raw.split(',');
+    if (parts.length != 2) return (1, 1);
+    final x = double.tryParse(parts[0]);
+    final y = double.tryParse(parts[1]);
+    if (x == null || y == null || x.isNaN || y.isNaN) return (1, 1);
+    return (x.clamp(0, 1), y.clamp(0, 1));
   }
 
   static double _clampScale(
@@ -401,8 +423,9 @@ class AppStore extends ChangeNotifier {
 
   Future<void> toggleRead(String id) async {
     final item = items.where((e) => e.article.id == id).firstOrNull;
-    if (item == null) return;
-    final target = !item.article.isRead;
+    final row = item?.article ?? await db.articleById(id);
+    if (row == null) return;
+    final target = !row.isRead;
     await db.setRead(id, target);
     _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
     _patchItemRead(id, target);
@@ -724,6 +747,14 @@ class AppStore extends ChangeNotifier {
   Future<void> persistPaneWidths() async {
     await db.writeSetting(sidebarWidthKey, sidebarWidth.toString());
     await db.writeSetting(listWidthKey, listWidth.toString());
+  }
+
+  Future<void> persistReaderPagerPos() async {
+    await db.writeSetting(readerPagerKey, '$readerPagerX,$readerPagerY');
+  }
+
+  Future<void> persistVerticalPagerPos() async {
+    await db.writeSetting(verticalPagerKey, '$verticalPagerX,$verticalPagerY');
   }
 
   void _safeNotify() {

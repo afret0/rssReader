@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,12 +12,14 @@ import '../update/update_prefs.dart';
 import '../window_setup.dart';
 import 'article_list.dart';
 import 'feed_manage_page.dart';
+import 'floating_pager.dart';
 import 'reader.dart';
 import 'rss_widgets.dart';
 import 'settings.dart';
 import 'shell_background.dart';
 import 'sidebar.dart';
 import 'theme.dart';
+import 'vertical_reader.dart';
 
 class HomeShell extends StatefulWidget {
   final AppStore store;
@@ -37,8 +41,15 @@ class _HomeShellState extends State<HomeShell> {
   final _queryController = TextEditingController();
   final _queryFocus = FocusNode(debugLabel: 'query');
   final _listScroll = ScrollController();
+  ScrollController? _readerScroll;
 
   AppStore get store => widget.store;
+
+  int get _selectedIdx {
+    final id = store.selectedArticleId;
+    if (id == null) return -1;
+    return store.items.indexWhere((e) => e.article.id == id);
+  }
 
   @override
   void initState() {
@@ -78,10 +89,97 @@ class _HomeShellState extends State<HomeShell> {
     store.openArticle(id);
     if (MediaQuery.sizeOf(context).width < RssLayout.wideBreakpoint) {
       Navigator.of(context)
-          .push(MaterialPageRoute(builder: (_) => _ReaderScreen(store: store)))
+          .push(
+            MaterialPageRoute(
+              builder: (_) =>
+                  VerticalReaderPage(store: store, initialArticleId: id),
+            ),
+          )
           .then((_) {
             if (mounted) _globalFocus.requestFocus();
           });
+    }
+  }
+
+  KeyEventResult _onHomeKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.ignored;
+    }
+    if (!isDesktopWindow) return KeyEventResult.ignored;
+    if (MediaQuery.sizeOf(context).width < RssLayout.wideBreakpoint) {
+      return KeyEventResult.ignored;
+    }
+    if (_queryFocus.hasFocus) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isMetaPressed ||
+        hw.isControlPressed ||
+        hw.isAltPressed ||
+        hw.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final down = key == LogicalKeyboardKey.arrowDown;
+    final scroll = _readerScroll;
+    if (scroll != null && scroll.hasClients) {
+      final pos = scroll.position;
+      final canScroll = down
+          ? pos.pixels < pos.maxScrollExtent - 1
+          : pos.pixels > pos.minScrollExtent + 1;
+      if (canScroll) {
+        final step = pos.viewportDimension * 0.85;
+        final target = (pos.pixels + (down ? step : -step)).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        scroll.animateTo(
+          target,
+          duration: RssMotion.base,
+          curve: RssMotion.curve,
+        );
+        return KeyEventResult.handled;
+      }
+    }
+    if (down) {
+      if (store.items.isEmpty) return KeyEventResult.ignored;
+      if (_selectedIdx == store.items.length - 1 && !store.hasMore) {
+        return KeyEventResult.ignored;
+      }
+      unawaited(_nextArticle());
+    } else {
+      if (_selectedIdx <= 0) return KeyEventResult.ignored;
+      _prevArticle();
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _prevArticle() {
+    final id = store.selectedArticleId;
+    if (id == null) return;
+    final i = store.items.indexWhere((e) => e.article.id == id);
+    if (i > 0) store.openArticle(store.items[i - 1].article.id);
+  }
+
+  Future<void> _nextArticle() async {
+    final items = store.items;
+    if (items.isEmpty) return;
+    final id = store.selectedArticleId;
+    final i = id == null ? -1 : items.indexWhere((e) => e.article.id == id);
+    if (i < 0) {
+      await store.openArticle(items.first.article.id);
+      return;
+    }
+    if (i < items.length - 1) {
+      await store.openArticle(items[i + 1].article.id);
+      return;
+    }
+    if (!store.hasMore) return;
+    await store.loadMore();
+    if (store.items.length > items.length) {
+      await store.openArticle(store.items[i + 1].article.id);
     }
   }
 
@@ -175,7 +273,34 @@ class _HomeShellState extends State<HomeShell> {
                 ),
                 onEnd: store.persistPaneWidths,
               ),
-              Expanded(child: ReaderPane(store: store)),
+              Expanded(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: ReaderPane(
+                        store: store,
+                        onScrollController: (c) => _readerScroll = c,
+                      ),
+                    ),
+                    FloatingPager(
+                      readX: () => store.readerPagerX,
+                      readY: () => store.readerPagerY,
+                      write: (x, y) {
+                        store.readerPagerX = x;
+                        store.readerPagerY = y;
+                      },
+                      persist: store.persistReaderPagerPos,
+                      onPrev: _selectedIdx > 0 ? _prevArticle : null,
+                      onNext:
+                          store.items.isEmpty ||
+                              (_selectedIdx == store.items.length - 1 &&
+                                  !store.hasMore)
+                          ? null
+                          : _nextArticle,
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -206,6 +331,7 @@ class _HomeShellState extends State<HomeShell> {
       child: Focus(
         focusNode: _globalFocus,
         autofocus: true,
+        onKeyEvent: _onHomeKey,
         child: ColoredBox(
           color: t.paper,
           child: bgTheme == null
@@ -321,19 +447,6 @@ class _HomeShellState extends State<HomeShell> {
       ),
     );
     controller.dispose();
-  }
-}
-
-class _ReaderScreen extends StatelessWidget {
-  final AppStore store;
-  const _ReaderScreen({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: inkOf(context).paper,
-      body: SafeArea(child: ReaderPane(store: store, showBack: true)),
-    );
   }
 }
 

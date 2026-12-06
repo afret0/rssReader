@@ -10,6 +10,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
+import '../data/app_db.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
 import 'rss_widgets.dart';
@@ -404,14 +405,27 @@ List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
 class ReaderPane extends StatefulWidget {
   final AppStore store;
   final bool showBack;
-  const ReaderPane({super.key, required this.store, this.showBack = false});
+  final ArticleWithFeed? item;
+  final ScrollController? scrollController;
+  final bool pagerMode;
+  final void Function(ScrollController controller)? onScrollController;
+  const ReaderPane({
+    super.key,
+    required this.store,
+    this.showBack = false,
+    this.item,
+    this.scrollController,
+    this.pagerMode = false,
+    this.onScrollController,
+  });
 
   @override
   State<ReaderPane> createState() => _ReaderPaneState();
 }
 
 class _ReaderPaneState extends State<ReaderPane> {
-  final _scroll = ScrollController();
+  late final ScrollController _scroll =
+      widget.scrollController ?? ScrollController();
   final _holder = LinkCursorHolder();
   late final _LinkLongPressRecognizer _linkLongPress =
       _LinkLongPressRecognizer(hitLink: (pos) => _linkAt(pos) != null);
@@ -423,19 +437,43 @@ class _ReaderPaneState extends State<ReaderPane> {
 
   AppStore get store => widget.store;
 
+  ArticleWithFeed? get _effectiveItem {
+    final fixed = widget.item;
+    if (fixed == null) return store.selected;
+    final fresh = store.items
+        .where((e) => e.article.id == fixed.article.id)
+        .firstOrNull;
+    return fresh ?? fixed;
+  }
+
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
     widget.store.addListener(_onStore);
+    widget.onScrollController?.call(_scroll);
     _reparseIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(ReaderPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.item != null &&
+        widget.item!.article.id != oldWidget.item?.article.id) {
+      _reparseIfNeeded();
+      _needAnchor = store.query.isNotEmpty;
+      _anchoredQuery = store.query;
+      _scheduleAnchor();
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      setState(() {});
+    }
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     widget.store.removeListener(_onStore);
-    _scroll.dispose();
+    if (widget.scrollController == null) _scroll.dispose();
     _holder.dispose();
     _linkLongPress.dispose();
     super.dispose();
@@ -454,6 +492,10 @@ class _ReaderPaneState extends State<ReaderPane> {
   }
 
   void _onStore() {
+    if (widget.item != null) {
+      if (mounted) setState(() {});
+      return;
+    }
     final id = store.selected?.article.id;
     if (id != _parsedArticleId) {
       _reparseIfNeeded();
@@ -471,7 +513,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   }
 
   void _reparseIfNeeded() {
-    final selected = store.selected;
+    final selected = _effectiveItem;
     if (selected == null) {
       _blocks = [];
       _parsedArticleId = null;
@@ -665,7 +707,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
-    final selected = store.selected;
+    final selected = _effectiveItem;
     if (selected == null) {
       return Container(
         color: Colors.transparent,
@@ -731,10 +773,12 @@ class _ReaderPaneState extends State<ReaderPane> {
             ),
           ),
           Expanded(
-            child: Scrollbar(
-              controller: _scroll,
-              child: SingleChildScrollView(
+            child: _maybeScrollbar(
+              SingleChildScrollView(
                 controller: _scroll,
+                physics: widget.pagerMode
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
                 padding: const EdgeInsets.fromLTRB(
                   RssSpacing.lg,
                   0,
@@ -823,6 +867,10 @@ class _ReaderPaneState extends State<ReaderPane> {
       ),
     );
   }
+
+  Widget _maybeScrollbar(Widget child) => widget.pagerMode
+      ? child
+      : Scrollbar(controller: _scroll, child: child);
 
   Widget _blockWidget(RssTokens t, RssBlock block, int index) {
     final key = _paragraphKeys[index];

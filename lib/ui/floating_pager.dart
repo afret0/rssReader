@@ -1,0 +1,93 @@
+import 'package:flutter/material.dart';
+
+import 'rss_widgets.dart';
+import 'theme.dart';
+
+class FloatingPager extends StatefulWidget {
+  final double Function() readX;
+  final double Function() readY;
+  final void Function(double x, double y) write;
+  final Future<void> Function() persist;
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+  const FloatingPager({
+    super.key,
+    required this.readX,
+    required this.readY,
+    required this.write,
+    required this.persist,
+    required this.onPrev,
+    required this.onNext,
+  });
+
+  @override
+  State<FloatingPager> createState() => FloatingPagerState();
+}
+
+class FloatingPagerState extends State<FloatingPager> {
+  final _pillKey = GlobalKey();
+
+  void _onPanUpdate(DragUpdateDetails d) {
+    final area = context.findRenderObject() as RenderBox?;
+    final pill = _pillKey.currentContext?.findRenderObject() as RenderBox?;
+    if (area == null || pill == null) return;
+    final availX = area.size.width - pill.size.width;
+    final availY = area.size.height - pill.size.height;
+    final x = availX <= 0
+        ? widget.readX()
+        : (widget.readX() + d.delta.dx / availX).clamp(0.0, 1.0);
+    final y = availY <= 0
+        ? widget.readY()
+        : (widget.readY() + d.delta.dy / availY).clamp(0.0, 1.0);
+    widget.write(x, y);
+    setState(() {});
+  }
+
+  void _onPanEnd(DragEndDetails d) {
+    widget.persist();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return Align(
+      alignment: Alignment(widget.readX() * 2 - 1, widget.readY() * 2 - 1),
+      child: GestureDetector(
+        onPanUpdate: _onPanUpdate,
+        onPanEnd: _onPanEnd,
+        onPanCancel: () => widget.persist(),
+        child: Material(
+          key: _pillKey,
+          color: t.surface,
+          borderRadius: BorderRadius.circular(RssRadius.lg),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(RssRadius.lg),
+              border: Border.all(color: t.hairline),
+            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: RssSpacing.xs,
+              vertical: RssSpacing.xs / 2,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                RssIconButton(
+                  icon: Icons.keyboard_arrow_up,
+                  label: '上一篇',
+                  onPressed: widget.onPrev,
+                ),
+                Container(width: 1, height: 18, color: t.hairline),
+                RssIconButton(
+                  icon: Icons.keyboard_arrow_down,
+                  label: '下一篇',
+                  onPressed: widget.onNext,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
