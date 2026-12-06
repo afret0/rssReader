@@ -34,6 +34,8 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
+  static const double _maxSnapVelocity = 2500;
+
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
   final Map<int, ScrollController> _pageScrolls = {};
@@ -211,7 +213,18 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _onDragEnd(DragEndDetails details) {
-    _drag?.end(details);
+    var endDetails = details;
+    final primaryVelocity = details.primaryVelocity;
+    if (_dragOnPage && primaryVelocity != null) {
+      final capped = primaryVelocity
+          .clamp(-_maxSnapVelocity, _maxSnapVelocity)
+          .toDouble();
+      endDetails = DragEndDetails(
+        velocity: Velocity(pixelsPerSecond: Offset(0, capped)),
+        primaryVelocity: capped,
+      );
+    }
+    _drag?.end(endDetails);
     _drag = null;
     _dragPosition = null;
     _dragOnPage = false;

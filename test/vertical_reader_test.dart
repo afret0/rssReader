@@ -87,6 +87,36 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('hard fling snaps one page with capped velocity', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    await tester.fling(find.byType(PageView), const Offset(0, -100), 20000);
+    var maxStep = 0.0;
+    var prev = page.position.pixels;
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final now = page.position.pixels;
+      final step = (now - prev).abs();
+      if (step > maxStep) maxStep = step;
+      prev = now;
+    }
+    expect(store.selectedArticleId, 'mf-2');
+    expect(maxStep, lessThan(100));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('long article scrolls inside page before flipping', (
     tester,
   ) async {
