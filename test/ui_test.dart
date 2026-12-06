@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -555,6 +557,176 @@ void main() {
     expect(store.sidebarHidden, isTrue);
     expect(find.text('rssReader'), findsNothing);
     expect(find.byIcon(Icons.menu), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('sidebar collapse toggle hides feeds, expands back, persists', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fa',
+        url: 'https://a.example/feed',
+        title: const Value('FeedA'),
+        groupName: const Value('ga'),
+        serverId: const Value(1),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fb',
+        url: 'https://b.example/feed',
+        title: const Value('FeedB'),
+        groupName: const Value('gb'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fu',
+        url: 'https://u.example/feed',
+        title: const Value('FeedU'),
+        serverId: const Value(3),
+        createAt: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.text('FeedA'), findsOneWidget);
+    expect(find.text('FeedU'), findsOneWidget);
+    expect(find.text('未分组'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.unfold_less));
+    await tester.pump();
+    expect(find.text('FeedA'), findsNothing);
+    expect(find.text('FeedB'), findsNothing);
+    expect(find.text('FeedU'), findsNothing);
+    expect(find.text('ga'), findsOneWidget);
+    expect(find.text('gb'), findsOneWidget);
+    expect(find.text('未分组'), findsOneWidget);
+    expect(store.sidebarGroupsCollapsed, isTrue);
+    expect(
+      jsonDecode(await store.db.readSetting(AppStore.collapsedGroupsKey) ?? ''),
+      containsAll(<String>['ga', 'gb', '']),
+    );
+
+    await tester.tap(find.byIcon(Icons.unfold_more));
+    await tester.pump();
+    expect(find.text('FeedA'), findsOneWidget);
+    expect(find.text('FeedB'), findsOneWidget);
+    expect(find.text('FeedU'), findsOneWidget);
+    expect(store.collapsedGroups, isEmpty);
+    expect(
+      await store.db.readSetting(AppStore.collapsedGroupsKey),
+      '[]',
+    );
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('tap collapsed group expands only it and selects scope', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fa',
+        url: 'https://a.example/feed',
+        title: const Value('FeedA'),
+        groupName: const Value('ga'),
+        serverId: const Value(1),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fb',
+        url: 'https://b.example/feed',
+        title: const Value('FeedB'),
+        groupName: const Value('gb'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.unfold_less));
+    await tester.pump();
+    expect(find.text('FeedA'), findsNothing);
+
+    await tester.tap(find.text('ga'));
+    await tester.pump();
+    expect(find.text('FeedA'), findsOneWidget);
+    expect(find.text('FeedB'), findsNothing);
+    expect(store.scope.kind, ScopeKind.group);
+    expect(store.scope.groupName, 'ga');
+    expect(store.collapsedGroups, equals({'gb'}));
+    expect(find.byIcon(Icons.unfold_less), findsOneWidget);
+    expect(
+      jsonDecode(await store.db.readSetting(AppStore.collapsedGroupsKey) ?? ''),
+      equals(<String>['gb']),
+    );
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('collapsed groups stay collapsed on next launch', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(
+      AppStore.collapsedGroupsKey,
+      jsonEncode(['ga', 'gb']),
+    );
+    final store = AppStore(db);
+    await store.init();
+    await db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fa',
+        url: 'https://a.example/feed',
+        title: const Value('FeedA'),
+        groupName: const Value('ga'),
+        serverId: const Value(1),
+        createAt: 1,
+      ),
+    );
+    await db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fb',
+        url: 'https://b.example/feed',
+        title: const Value('FeedB'),
+        groupName: const Value('gb'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(store.collapsedGroups, equals({'ga', 'gb'}));
+    expect(find.text('FeedA'), findsNothing);
+    expect(find.text('FeedB'), findsNothing);
+    expect(find.text('ga'), findsOneWidget);
+    expect(find.byIcon(Icons.unfold_more), findsOneWidget);
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();

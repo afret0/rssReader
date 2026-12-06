@@ -64,6 +64,16 @@ class SidebarPane extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (groups.isNotEmpty)
+                    RssIconButton(
+                      icon: store.sidebarGroupsCollapsed
+                          ? Icons.unfold_more
+                          : Icons.unfold_less,
+                      label: store.sidebarGroupsCollapsed
+                          ? '展开全部分组'
+                          : '折叠全部分组',
+                      onPressed: store.toggleSidebarGroupsCollapsed,
+                    ),
                   RssIconButton(
                     icon: Icons.add,
                     label: '添加订阅',
@@ -102,15 +112,18 @@ class SidebarPane extends StatelessWidget {
                   const SizedBox(height: RssSpacing.sm),
                   for (final group in groups) ...[
                     _groupHeader(context, group),
-                    for (final feed in store.feeds.where(
-                      (f) => f.groupName == group,
-                    ))
-                      _feedTile(context, feed, indent: true),
+                    if (!store.collapsedGroups.contains(group))
+                      for (final feed in store.feeds.where(
+                        (f) => f.groupName == group,
+                      ))
+                        _feedTile(context, feed, indent: true),
                   ],
                   if (ungrouped.isNotEmpty && groups.isNotEmpty)
                     _groupHeader(context, '', label: '未分组'),
-                  for (final feed in ungrouped)
-                    _feedTile(context, feed, indent: groups.isNotEmpty),
+                  if (groups.isEmpty ||
+                      !store.collapsedGroups.contains(''))
+                    for (final feed in ungrouped)
+                      _feedTile(context, feed, indent: groups.isNotEmpty),
                 ],
               ),
             ),
@@ -178,6 +191,7 @@ class SidebarPane extends StatelessWidget {
   Widget _groupHeader(BuildContext context, String group, {String? label}) {
     final t = inkOf(context);
     final title = label ?? group;
+    final collapsed = store.collapsedGroups.contains(group);
     return Padding(
       padding: const EdgeInsets.only(
         left: RssSpacing.sm,
@@ -194,12 +208,16 @@ class SidebarPane extends StatelessWidget {
           onSecondaryTapUp: group.isEmpty
               ? null
               : (d) => _groupMenu(context, group, d.globalPosition),
-          onTap: group.isEmpty
-              ? null
-              : () {
+          onTap: group.isNotEmpty || collapsed
+              ? () async {
+                  if (collapsed) {
+                    await store.expandGroup(group);
+                    if (group.isEmpty) return;
+                  }
                   store.setScope(ViewScope(ScopeKind.group, groupName: group));
                   onNavigated?.call();
-                },
+                }
+              : null,
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: RssSpacing.xs,
@@ -208,6 +226,12 @@ class SidebarPane extends StatelessWidget {
             child: Row(
               children: [
                 Icon(Icons.folder_outlined, size: 14, color: t.inkFaint),
+                const SizedBox(width: RssSpacing.xs),
+                Icon(
+                  collapsed ? Icons.chevron_right : Icons.keyboard_arrow_down,
+                  size: 14,
+                  color: t.inkFaint,
+                ),
                 const SizedBox(width: RssSpacing.xs),
                 Expanded(
                   child: Text(

@@ -50,6 +50,7 @@ class AppStore extends ChangeNotifier {
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
   static const sidebarHiddenKey = 'pane.sidebarHidden';
+  static const collapsedGroupsKey = 'pane.collapsedGroups';
   static const listWidthKey = 'pane.list';
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
@@ -71,6 +72,7 @@ class AppStore extends ChangeNotifier {
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   bool sidebarHidden = false;
+  Set<String> collapsedGroups = {};
   double listWidth = 380;
   double readerPagerX = 1;
   double readerPagerY = 1;
@@ -173,6 +175,7 @@ class AppStore extends ChangeNotifier {
       248,
     );
     sidebarHidden = (await db.readSetting(sidebarHiddenKey)) == 'true';
+    collapsedGroups = _decodeGroups(await db.readSetting(collapsedGroupsKey));
     listWidth = _clampScale(
       double.tryParse(await db.readSetting(listWidthKey) ?? ''),
       280,
@@ -229,6 +232,16 @@ class AppStore extends ChangeNotifier {
   ) {
     if (v == null || v.isNaN) return fallback;
     return v.clamp(min, max);
+  }
+
+  static Set<String> _decodeGroups(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final list = jsonDecode(raw);
+      return list is List ? list.whereType<String>().toSet() : {};
+    } catch (_) {
+      return {};
+    }
   }
 
   static List<String> _decodeFonts(String? raw) {
@@ -668,6 +681,13 @@ class AppStore extends ChangeNotifier {
       scope = ViewScope(ScopeKind.group, groupName: target);
       await db.writeSetting(scopeGroupKey, target);
     }
+    if (collapsedGroups.remove(from)) {
+      collapsedGroups.add(target);
+      await db.writeSetting(
+        collapsedGroupsKey,
+        jsonEncode(collapsedGroups.toList()),
+      );
+    }
     _safeNotify();
   }
 
@@ -680,6 +700,41 @@ class AppStore extends ChangeNotifier {
             .toList()
           ..sort();
     return names;
+  }
+
+  bool get sidebarGroupsCollapsed {
+    final names = groupNames;
+    if (names.isEmpty) return false;
+    if (feeds.any((f) => f.groupName.isEmpty) &&
+        !collapsedGroups.contains('')) {
+      return false;
+    }
+    return names.every(collapsedGroups.contains);
+  }
+
+  Future<void> expandGroup(String group) async {
+    if (!collapsedGroups.remove(group)) return;
+    await db.writeSetting(
+      collapsedGroupsKey,
+      jsonEncode(collapsedGroups.toList()),
+    );
+    _safeNotify();
+  }
+
+  Future<void> toggleSidebarGroupsCollapsed() async {
+    if (sidebarGroupsCollapsed) {
+      collapsedGroups = {};
+    } else {
+      collapsedGroups = {
+        ...groupNames,
+        if (feeds.any((f) => f.groupName.isEmpty)) '',
+      };
+    }
+    await db.writeSetting(
+      collapsedGroupsKey,
+      jsonEncode(collapsedGroups.toList()),
+    );
+    _safeNotify();
   }
 
   Future<PullSummary?> importOpml(String xml) async {
