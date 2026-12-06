@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
@@ -297,7 +298,7 @@ void main() {
     expect(rowRect.bottom, lessThanOrEqualTo(600));
     final scrollable = tester.state<ScrollableState>(find
         .descendant(
-          of: find.byType(FeedManagePage),
+          of: find.byType(ListView),
           matching: find.byType(Scrollable),
         )
         .first);
@@ -395,6 +396,90 @@ void main() {
 
     expect(find.byKey(const ValueKey('reader-feed-name')), findsNothing);
     expect(find.text(' · '), findsNothing);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('manage page search filters by title and url; esc clears first',
+      (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    final bilibili = server.addFeed(
+      url: 'https://e.com/bilibili/299732210',
+      title: 'TS镜圆- 的空间',
+    );
+    final twitter = server.addFeed(
+      url: 'https://e.com/twitter/qiushuiyibing',
+      title: 'Twitter @秋水逸冰',
+    );
+    final other = server.addFeed(url: 'https://e.com/misc', title: '其他源');
+    await store.refreshAll(manual: true);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => FeedManagePage(store: store),
+                ),
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('共 3 个'), findsOneWidget);
+
+    final searchField = find.descendant(
+      of: find.byType(FeedManagePage),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(searchField, 'bilibili');
+    await tester.pump();
+
+    expect(find.text('命中 1 / 共 3 个'), findsOneWidget);
+    expect(find.byKey(ValueKey('feed-manage-mf-$bilibili')), findsOneWidget);
+    expect(find.byKey(ValueKey('feed-manage-mf-$twitter')), findsNothing);
+    expect(find.byKey(ValueKey('feed-manage-mf-$other')), findsNothing);
+
+    await tester.enterText(searchField, 'TWITTER');
+    await tester.pump();
+    expect(find.byKey(ValueKey('feed-manage-mf-$twitter')), findsOneWidget);
+    expect(find.byKey(ValueKey('feed-manage-mf-$bilibili')), findsNothing);
+
+    await tester.enterText(searchField, '无匹配');
+    await tester.pump();
+    expect(find.text('没有匹配的订阅'), findsOneWidget);
+    expect(find.text('命中 0 / 共 3 个'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pump();
+    expect(find.text('共 3 个'), findsOneWidget);
+    expect(find.byKey(ValueKey('feed-manage-mf-$other')), findsOneWidget);
+
+    await tester.enterText(searchField, '其他');
+    await tester.pump();
+    expect(find.byKey(ValueKey('feed-manage-mf-$other')), findsOneWidget);
+    expect(find.byKey(ValueKey('feed-manage-mf-$twitter')), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.text('共 3 个'), findsOneWidget);
+    expect(tester.widget<TextField>(searchField).controller!.text, isEmpty);
+    expect(find.byType(FeedManagePage), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(FeedManagePage), findsNothing);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

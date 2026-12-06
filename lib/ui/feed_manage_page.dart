@@ -19,6 +19,9 @@ class FeedManagePage extends StatefulWidget {
 class _FeedManagePageState extends State<FeedManagePage> {
   final _focus = FocusNode();
   final _focusRowKey = GlobalKey();
+  final _queryController = TextEditingController();
+  final _queryFocus = FocusNode();
+  String _query = '';
 
   AppStore get store => widget.store;
 
@@ -40,6 +43,8 @@ class _FeedManagePageState extends State<FeedManagePage> {
   @override
   void dispose() {
     _focus.dispose();
+    _queryController.dispose();
+    _queryFocus.dispose();
     super.dispose();
   }
 
@@ -47,11 +52,35 @@ class _FeedManagePageState extends State<FeedManagePage> {
     Navigator.of(context).maybePop();
   }
 
+  bool _matches(Feed f) {
+    if (_query.isEmpty) return true;
+    return store.feedDisplayTitle(f).toLowerCase().contains(_query) ||
+        f.url.toLowerCase().contains(_query);
+  }
+
+  void _setQuery(String raw) {
+    setState(() => _query = raw.trim().toLowerCase());
+  }
+
+  void _clearQuery() {
+    _queryController.clear();
+    _setQuery('');
+  }
+
+  void _onEscape() {
+    if (_queryController.text.isNotEmpty) {
+      _clearQuery();
+      _focus.requestFocus();
+      return;
+    }
+    _close();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
     return CallbackShortcuts(
-      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): _onEscape},
       child: Focus(
         focusNode: _focus,
         autofocus: true,
@@ -88,11 +117,21 @@ class _FeedManagePageState extends State<FeedManagePage> {
                       Expanded(
                         child: ListenableBuilder(
                           listenable: store,
-                          builder: (context, _) => Text(
-                            '共 ${store.feeds.length} 个',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: t.inkMuted),
-                          ),
+                          builder: (context, _) {
+                            final total = store.feeds.length;
+                            final label = _query.isEmpty
+                                ? '共 $total 个'
+                                : '命中 ${store.feeds.where(_matches).length}'
+                                      ' / 共 $total 个';
+                            return Text(
+                              label,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: t.inkMuted,
+                              ),
+                            );
+                          },
                         ),
                       ),
                       RssIconButton(
@@ -103,15 +142,61 @@ class _FeedManagePageState extends State<FeedManagePage> {
                     ],
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: RssSpacing.lg,
+                  ),
+                  child: TextField(
+                    controller: _queryController,
+                    focusNode: _queryFocus,
+                    onChanged: _setQuery,
+                    textInputAction: TextInputAction.search,
+                    onEditingComplete: () =>
+                        _queryController.clearComposing(),
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                    decoration: InputDecoration(
+                      hintText: '搜索订阅…',
+                      prefixIcon: Icon(
+                        Icons.search,
+                        size: 16,
+                        color: t.inkFaint,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _queryController,
+                        builder: (context, value, _) {
+                          final hasText = value.text.isNotEmpty;
+                          return RssIconButton(
+                            icon: Icons.close,
+                            label: '清除搜索',
+                            size: 14,
+                            onPressed: hasText ? _clearQuery : null,
+                          );
+                        },
+                      ),
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: RssSpacing.sm),
                 Expanded(
                   child: ListenableBuilder(
                     listenable: store,
                     builder: (context, _) {
-                      final feeds = store.feeds;
+                      final all = store.feeds;
+                      final feeds = all.where(_matches).toList();
                       if (feeds.isEmpty) {
                         return Center(
                           child: Text(
-                            '还没有订阅，点右上角 + 添加',
+                            all.isEmpty
+                                ? '还没有订阅，点右上角 + 添加'
+                                : '没有匹配的订阅',
                             style: TextStyle(fontSize: 13, color: t.inkMuted),
                           ),
                         );
