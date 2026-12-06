@@ -12,7 +12,7 @@ Flutter RSS 阅读器（1.0.6 起 Miniflux 后端模式，2026-12-06 拍板）�
 - S3/WebDAV 云同步已撤下（2026-12-06 拍板，1.0.6 删除）：多设备一致性由 Miniflux 服务器天然提供，两个权威会打架。旧实现留在 commit 1b9cf99（1.0.5）与本机 stash，需要考古去那里。
 - 订阅管理页：独立页面，入口 = 设置 → 订阅管理 → 打开管理页；另一入口 = 阅读页日期行名字（显示 article.author，为空兜底 feedDisplayTitle=订阅标题、标题也空再兜底 URL——BBC 等源服务器 author 恒空，2026-12-06 拍板补名；hover 小手+青瓷色，点击 push `FeedManagePage(focusFeedId:)` 滚动定位+描边高亮该源；focus 模式 cacheExtent 加大全量构建保证 ensureVisible 可达，ListView(children:) 仍是惰性别用）；能力 = 编辑（含 URL、标题）+删除+添加，全部**直接写服务器**（对所有设备生效）；抓取失败源带红色徽标（失败次数+最近错误）。页顶搜索框 = 渲染层即时过滤（2026-12-06 拍板：匹配标题+URL、大小写不敏感子串；计数 `命中 X / 共 N`；Esc 先清搜索再退页；样式沿用文章搜索框，无防抖）。URL 与其它订阅重复报 `feed already subscribed`（本地先查）；侧栏「编辑订阅」弹窗 URL 保持只读（共享 showFeedEditDialog，urlEditable 区分）。分组 = Miniflux 分类 1:1，重命名分组写服务器分类；标题 = 服务器 feed title（customTitle 概念已删）。RSSHub 源条数少先查路由默认 limit（readhub 默认 30、`?limit=50` 单页上限，详见 docs/rss_setup.md）。
 - RSSHub 集成：纯贴完整 feed URL，不做路由映射/智能订阅。
-- 刷新：启动 + 手动 + 应用运行中每 30 分钟；无后台常驻服务。
+- 刷新：启动 + 手动 + 应用运行中每 30 分钟 + 回到前台立即拉（2026-12-06 拍板，修手机读完 mac 最长滞后 30 分钟才显示已读）；无后台常驻服务。前台触发 = AppStore.init 挂 AppLifecycleListener.onResume（mac 激活/Android 回前台/web 标签可见），距上次拉取开始 <30 秒防抖跳过（foregroundPullMinGap），时间戳在 refreshAll 入口记录、手动/定时拉取同样重置防抖窗口。
 - OPML 导入导出走服务器（`POST /v1/import` 重复 URL 自动跳过 / `GET /v1/export`），未配置服务器时按钮置灰。
 - 保留策略：**本地缓存**按入库时间 fetchedAt（=服务器 created_at）保留 90 天，**未读也删**，只影响本地不动服务器；清理触发 = 每次拉取完成后。
 - 桌面布局：三栏（源 | 列表 | 阅读），窄屏单栏导航。窄屏点文章直接进竖版全屏翻页（[lib/ui/vertical_reader.dart](../../lib/ui/vertical_reader.dart)，抖音式：每页整篇正文，滚到底再上滑翻下一篇，滑到即 openArticle 标已读）；竖版与桌面右栏都有悬浮 ↑↓ 翻页控件（[lib/ui/floating_pager.dart](../../lib/ui/floating_pager.dart)，并排、可拖、位置按比例存 settings 键 `pager.reader`/`pager.vertical`，Align 分数定位免测量闪烁）。

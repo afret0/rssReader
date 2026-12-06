@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -39,6 +40,7 @@ class AppStore extends ChangeNotifier {
   final MinifluxPuller puller;
   final http.Client httpClient;
   static const refreshInterval = Duration(minutes: 30);
+  static const foregroundPullMinGap = Duration(seconds: 30);
 
   static const darkKey = 'theme.dark';
   static const fontScaleKey = 'ui.fontScale';
@@ -47,6 +49,7 @@ class AppStore extends ChangeNotifier {
   static const linkOpenModeKey = 'ui.linkOpenMode';
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
+  static const sidebarHiddenKey = 'pane.sidebarHidden';
   static const listWidthKey = 'pane.list';
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
@@ -66,6 +69,7 @@ class AppStore extends ChangeNotifier {
   LinkOpenMode linkOpenMode = LinkOpenMode.app;
   List<String> importedFonts = [];
   double sidebarWidth = 248;
+  bool sidebarHidden = false;
   double listWidth = 380;
   double readerPagerX = 1;
   double readerPagerY = 1;
@@ -89,6 +93,8 @@ class AppStore extends ChangeNotifier {
   String lastRefreshError = '';
 
   Timer? _refreshTimer;
+  AppLifecycleListener? _lifecycleListener;
+  int _lastPullStartMs = 0;
   Timer? _searchDebounce;
   int _pageSeq = 0;
   StreamSubscription? _feedsSub;
@@ -164,6 +170,7 @@ class AppStore extends ChangeNotifier {
       340,
       248,
     );
+    sidebarHidden = (await db.readSetting(sidebarHiddenKey)) == 'true';
     listWidth = _clampScale(
       double.tryParse(await db.readSetting(listWidthKey) ?? ''),
       280,
@@ -195,6 +202,9 @@ class AppStore extends ChangeNotifier {
     _refreshTimer = Timer.periodic(
       refreshInterval,
       (_) => unawaited(refreshAll(manual: false)),
+    );
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () => unawaited(onAppForeground()),
     );
   }
 
@@ -501,9 +511,26 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  Future<void> onAppForeground() async {
+    if (!minifluxConfigured || refreshing) {
+      debugPrint(
+          'skip, 前台拉取未执行, configured: $minifluxConfigured, refreshing: $refreshing');
+      return;
+    }
+    final sinceLast =
+        DateTime.now().millisecondsSinceEpoch - _lastPullStartMs;
+    if (sinceLast < foregroundPullMinGap.inMilliseconds) {
+      debugPrint(
+          'skip, 前台拉取防抖, sinceLast: ${sinceLast}ms, min: ${foregroundPullMinGap.inMilliseconds}ms');
+      return;
+    }
+    await refreshAll(manual: false);
+  }
+
   Future<PullSummary?> refreshAll({required bool manual}) async {
     if (!minifluxConfigured || refreshing) return null;
     refreshing = true;
+    _lastPullStartMs = DateTime.now().millisecondsSinceEpoch;
     _safeNotify();
     PullSummary? summary;
     try {
@@ -744,6 +771,12 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> setSidebarHidden(bool hidden) async {
+    sidebarHidden = hidden;
+    await db.writeSetting(sidebarHiddenKey, '$hidden');
+    _safeNotify();
+  }
+
   Future<void> persistPaneWidths() async {
     await db.writeSetting(sidebarWidthKey, sidebarWidth.toString());
     await db.writeSetting(listWidthKey, listWidth.toString());
@@ -765,6 +798,7 @@ class AppStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _refreshTimer?.cancel();
+    _lifecycleListener?.dispose();
     _searchDebounce?.cancel();
     _feedsSub?.cancel();
     _unreadSub?.cancel();
