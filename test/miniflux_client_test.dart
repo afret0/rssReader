@@ -36,38 +36,6 @@ void main() {
     });
   });
 
-  group('feedMatchKey', () {
-    test('treats server-loopback and frp-public RSSHub as the same feed', () {
-      expect(
-        feedMatchKey('http://127.0.0.1:1200/bilibili/user/video/1?x=2'),
-        feedMatchKey('http://121.40.66.234:11200/bilibili/user/video/1?x=2'),
-      );
-    });
-
-    test('normalizes trailing slash, default port and case', () {
-      expect(
-        feedMatchKey('https://E.com:443/feed/'),
-        feedMatchKey('https://e.com/feed'),
-      );
-      expect(
-        feedMatchKey('http://e.com:80/feed'),
-        feedMatchKey('http://e.com/feed'),
-      );
-    });
-
-    test('keeps different paths and hosts distinct', () {
-      expect(
-        feedMatchKey('http://127.0.0.1:1200/a'),
-        isNot(feedMatchKey('http://121.40.66.234:11200/b')),
-      );
-      expect(
-        feedMatchKey('http://other:1200/a'),
-        isNot(feedMatchKey('http://127.0.0.1:1200/a')),
-      );
-      expect(feedMatchKey(''), '');
-    });
-  });
-
   test('listFeeds sends basic auth and parses feed fields', () async {
     final client = clientWith((req) async {
       expect(req.method, 'GET');
@@ -163,6 +131,171 @@ void main() {
           contains('database is locked'),
         ),
       ),
+    );
+  });
+
+  group('normalizeFeedUrl', () {
+    test('defaults to https and trims', () {
+      expect(
+        MinifluxClient.normalizeFeedUrl(' e.com/feed '),
+        'https://e.com/feed',
+      );
+      expect(
+        MinifluxClient.normalizeFeedUrl('http://127.0.0.1:1200/a'),
+        'http://127.0.0.1:1200/a',
+      );
+    });
+
+    test('rejects empty, hostless and non-http urls', () {
+      expect(() => MinifluxClient.normalizeFeedUrl(''),
+          throwsA(isA<MinifluxException>()));
+      expect(() => MinifluxClient.normalizeFeedUrl('http://'),
+          throwsA(isA<MinifluxException>()));
+      expect(() => MinifluxClient.normalizeFeedUrl('ftp://x/a'),
+          throwsA(isA<MinifluxException>()));
+    });
+  });
+
+  test('entriesPage sends incremental query and parses entry fields',
+      () async {
+    final client = clientWith((req) async {
+      expect(req.url.path, '/v1/entries');
+      final q = req.url.queryParameters;
+      expect(q['limit'], '100');
+      expect(q['offset'], '200');
+      expect(q['order'], 'changed_at');
+      expect(q['direction'], 'asc');
+      expect(q['changed_after'], '1700000000');
+      expect(q['feed_id'], '7');
+      return http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'total': 3718,
+          'entries': [
+            {
+              'id': 11,
+              'feed_id': 7,
+              'title': '中文标题',
+              'url': 'https://e.com/11',
+              'author': '作者',
+              'content': '<p>正文</p>',
+              'status': 'read',
+              'published_at': '2026-12-06T03:00:00Z',
+              'changed_at': '2026-12-06T04:00:00Z',
+              'created_at': '2026-12-06T02:00:00Z',
+            },
+            {'id': 12, 'feed_id': 7, 'created_at': '2026-12-06T02:00:00Z'},
+          ],
+        })),
+        200,
+      );
+    });
+    final page = await client.entriesPage(
+      offset: 200,
+      changedAfterMs: 1700000000123,
+      feedId: 7,
+    );
+    expect(page.total, 3718);
+    final first = page.entries.first;
+    expect(first.id, 11);
+    expect(first.title, '中文标题');
+    expect(first.isRead, isTrue);
+    expect(
+      first.publishedAtMs,
+      DateTime.utc(2026, 12, 6, 3).millisecondsSinceEpoch,
+    );
+    expect(
+      first.changedAtMs,
+      DateTime.utc(2026, 12, 6, 4).millisecondsSinceEpoch,
+    );
+    final fallback = page.entries.last;
+    expect(fallback.isRead, isFalse);
+    expect(fallback.publishedAtMs, fallback.createdAtMs);
+  });
+
+  test('updateFeed omits absent fields and accepts 201', () async {
+    final client = clientWith((req) async {
+      expect(req.method, 'PUT');
+      expect(req.url.path, '/v1/feeds/7');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body, {'feed_url': 'https://e.com/new'});
+      return http.Response('{}', 201);
+    });
+    await client.updateFeed(7, feedUrl: 'https://e.com/new');
+  });
+
+  test('createFeed and createCategory post json and return ids', () async {
+    final client = clientWith((req) async {
+      expect(req.method, 'POST');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      if (req.url.path == '/v1/feeds') {
+        expect(body, {'feed_url': 'https://e.com/f', 'category_id': 3});
+        return http.Response('{"feed_id": 91}', 201);
+      }
+      expect(req.url.path, '/v1/categories');
+      expect(body, {'title': '新组'});
+      return http.Response('{"id": 5}', 201);
+    });
+    expect(await client.createFeed('https://e.com/f', 3), 91);
+    expect(await client.createCategory('新组'), 5);
+  });
+
+  test('write ops hit mark-all routes and status endpoint with 204',
+      () async {
+    final seen = <String>[];
+    final client = clientWith((req) async {
+      seen.add('${req.method} ${req.url.path}');
+      if (req.url.path == '/v1/entries') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(body, {
+          'entry_ids': [1, 2],
+          'status': 'read',
+        });
+      }
+      if (req.url.path == '/v1/me') {
+        return http.Response('{"id": 42}', 200);
+      }
+      return http.Response('', 204);
+    });
+    await client.setEntriesStatus([1, 2], 'read');
+    await client.setEntriesStatus([], 'read');
+    await client.markFeedRead(7);
+    await client.markCategoryRead(3);
+    await client.markUserRead(42);
+    expect(seen, [
+      'PUT /v1/entries',
+      'PUT /v1/feeds/7/mark-all-as-read',
+      'PUT /v1/categories/3/mark-all-as-read',
+      'PUT /v1/users/42/mark-all-as-read',
+    ]);
+  });
+
+  test('importOpml posts raw xml, exportOpml returns body', () async {
+    const xml = '<opml version="2.0"><body>中文</body></opml>';
+    final client = clientWith((req) async {
+      if (req.url.path == '/v1/import') {
+        expect(req.method, 'POST');
+        expect(utf8.decode(req.bodyBytes), xml);
+        return http.Response('{"message":"ok"}', 201);
+      }
+      expect(req.url.path, '/v1/export');
+      return http.Response.bytes(utf8.encode(xml), 200);
+    });
+    await client.importOpml(xml);
+    expect(await client.exportOpml(), xml);
+  });
+
+  test('exceptions carry status codes', () async {
+    final missing = clientWith((req) async => http.Response('', 404));
+    expect(
+      missing.deleteFeed(9),
+      throwsA(isA<MinifluxException>()
+          .having((e) => e.statusCode, 'statusCode', 404)),
+    );
+    final bad = clientWith((req) async => http.Response('{}', 401));
+    expect(
+      bad.verify(),
+      throwsA(isA<MinifluxException>()
+          .having((e) => e.statusCode, 'statusCode', 401)),
     );
   });
 }

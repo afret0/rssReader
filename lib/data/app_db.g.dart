@@ -17,6 +17,18 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _serverIdMeta = const VerificationMeta(
+    'serverId',
+  );
+  @override
+  late final GeneratedColumn<int> serverId = GeneratedColumn<int>(
+    'server_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _urlMeta = const VerificationMeta('url');
   @override
   late final GeneratedColumn<String> url = GeneratedColumn<String>(
@@ -37,17 +49,6 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _customTitleMeta = const VerificationMeta(
-    'customTitle',
-  );
-  @override
-  late final GeneratedColumn<String> customTitle = GeneratedColumn<String>(
-    'custom_title',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
   static const VerificationMeta _groupNameMeta = const VerificationMeta(
     'groupName',
   );
@@ -60,25 +61,17 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _etagMeta = const VerificationMeta('etag');
-  @override
-  late final GeneratedColumn<String> etag = GeneratedColumn<String>(
-    'etag',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-  );
-  static const VerificationMeta _lastModifiedMeta = const VerificationMeta(
-    'lastModified',
+  static const VerificationMeta _categoryIdMeta = const VerificationMeta(
+    'categoryId',
   );
   @override
-  late final GeneratedColumn<String> lastModified = GeneratedColumn<String>(
-    'last_modified',
+  late final GeneratedColumn<int> categoryId = GeneratedColumn<int>(
+    'category_id',
     aliasedName,
-    true,
-    type: DriftSqlType.string,
+    false,
+    type: DriftSqlType.int,
     requiredDuringInsert: false,
+    defaultValue: const Constant(0),
   );
   static const VerificationMeta _lastFetchAtMeta = const VerificationMeta(
     'lastFetchAt',
@@ -103,6 +96,18 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _errorCountMeta = const VerificationMeta(
+    'errorCount',
+  );
+  @override
+  late final GeneratedColumn<int> errorCount = GeneratedColumn<int>(
+    'error_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _createAtMeta = const VerificationMeta(
     'createAt',
   );
@@ -114,31 +119,18 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _updateAtMeta = const VerificationMeta(
-    'updateAt',
-  );
-  @override
-  late final GeneratedColumn<int> updateAt = GeneratedColumn<int>(
-    'update_at',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(0),
-  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
+    serverId,
     url,
     title,
-    customTitle,
     groupName,
-    etag,
-    lastModified,
+    categoryId,
     lastFetchAt,
     lastError,
+    errorCount,
     createAt,
-    updateAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -157,6 +149,12 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
     } else if (isInserting) {
       context.missing(_idMeta);
     }
+    if (data.containsKey('server_id')) {
+      context.handle(
+        _serverIdMeta,
+        serverId.isAcceptableOrUnknown(data['server_id']!, _serverIdMeta),
+      );
+    }
     if (data.containsKey('url')) {
       context.handle(
         _urlMeta,
@@ -171,34 +169,16 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
         title.isAcceptableOrUnknown(data['title']!, _titleMeta),
       );
     }
-    if (data.containsKey('custom_title')) {
-      context.handle(
-        _customTitleMeta,
-        customTitle.isAcceptableOrUnknown(
-          data['custom_title']!,
-          _customTitleMeta,
-        ),
-      );
-    }
     if (data.containsKey('group_name')) {
       context.handle(
         _groupNameMeta,
         groupName.isAcceptableOrUnknown(data['group_name']!, _groupNameMeta),
       );
     }
-    if (data.containsKey('etag')) {
+    if (data.containsKey('category_id')) {
       context.handle(
-        _etagMeta,
-        etag.isAcceptableOrUnknown(data['etag']!, _etagMeta),
-      );
-    }
-    if (data.containsKey('last_modified')) {
-      context.handle(
-        _lastModifiedMeta,
-        lastModified.isAcceptableOrUnknown(
-          data['last_modified']!,
-          _lastModifiedMeta,
-        ),
+        _categoryIdMeta,
+        categoryId.isAcceptableOrUnknown(data['category_id']!, _categoryIdMeta),
       );
     }
     if (data.containsKey('last_fetch_at')) {
@@ -216,6 +196,12 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
         lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta),
       );
     }
+    if (data.containsKey('error_count')) {
+      context.handle(
+        _errorCountMeta,
+        errorCount.isAcceptableOrUnknown(data['error_count']!, _errorCountMeta),
+      );
+    }
     if (data.containsKey('create_at')) {
       context.handle(
         _createAtMeta,
@@ -223,12 +209,6 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
       );
     } else if (isInserting) {
       context.missing(_createAtMeta);
-    }
-    if (data.containsKey('update_at')) {
-      context.handle(
-        _updateAtMeta,
-        updateAt.isAcceptableOrUnknown(data['update_at']!, _updateAtMeta),
-      );
     }
     return context;
   }
@@ -243,6 +223,10 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
         DriftSqlType.string,
         data['${effectivePrefix}id'],
       )!,
+      serverId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}server_id'],
+      )!,
       url: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}url'],
@@ -251,22 +235,14 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
         DriftSqlType.string,
         data['${effectivePrefix}title'],
       )!,
-      customTitle: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}custom_title'],
-      ),
       groupName: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}group_name'],
       )!,
-      etag: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}etag'],
-      ),
-      lastModified: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}last_modified'],
-      ),
+      categoryId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}category_id'],
+      )!,
       lastFetchAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}last_fetch_at'],
@@ -275,13 +251,13 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
         DriftSqlType.string,
         data['${effectivePrefix}last_error'],
       ),
+      errorCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}error_count'],
+      )!,
       createAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}create_at'],
-      )!,
-      updateAt: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}update_at'],
       )!,
     );
   }
@@ -294,73 +270,59 @@ class $FeedsTable extends Feeds with TableInfo<$FeedsTable, Feed> {
 
 class Feed extends DataClass implements Insertable<Feed> {
   final String id;
+  final int serverId;
   final String url;
   final String title;
-  final String? customTitle;
   final String groupName;
-  final String? etag;
-  final String? lastModified;
+  final int categoryId;
   final int lastFetchAt;
   final String? lastError;
+  final int errorCount;
   final int createAt;
-  final int updateAt;
   const Feed({
     required this.id,
+    required this.serverId,
     required this.url,
     required this.title,
-    this.customTitle,
     required this.groupName,
-    this.etag,
-    this.lastModified,
+    required this.categoryId,
     required this.lastFetchAt,
     this.lastError,
+    required this.errorCount,
     required this.createAt,
-    required this.updateAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
+    map['server_id'] = Variable<int>(serverId);
     map['url'] = Variable<String>(url);
     map['title'] = Variable<String>(title);
-    if (!nullToAbsent || customTitle != null) {
-      map['custom_title'] = Variable<String>(customTitle);
-    }
     map['group_name'] = Variable<String>(groupName);
-    if (!nullToAbsent || etag != null) {
-      map['etag'] = Variable<String>(etag);
-    }
-    if (!nullToAbsent || lastModified != null) {
-      map['last_modified'] = Variable<String>(lastModified);
-    }
+    map['category_id'] = Variable<int>(categoryId);
     map['last_fetch_at'] = Variable<int>(lastFetchAt);
     if (!nullToAbsent || lastError != null) {
       map['last_error'] = Variable<String>(lastError);
     }
+    map['error_count'] = Variable<int>(errorCount);
     map['create_at'] = Variable<int>(createAt);
-    map['update_at'] = Variable<int>(updateAt);
     return map;
   }
 
   FeedsCompanion toCompanion(bool nullToAbsent) {
     return FeedsCompanion(
       id: Value(id),
+      serverId: Value(serverId),
       url: Value(url),
       title: Value(title),
-      customTitle: customTitle == null && nullToAbsent
-          ? const Value.absent()
-          : Value(customTitle),
       groupName: Value(groupName),
-      etag: etag == null && nullToAbsent ? const Value.absent() : Value(etag),
-      lastModified: lastModified == null && nullToAbsent
-          ? const Value.absent()
-          : Value(lastModified),
+      categoryId: Value(categoryId),
       lastFetchAt: Value(lastFetchAt),
       lastError: lastError == null && nullToAbsent
           ? const Value.absent()
           : Value(lastError),
+      errorCount: Value(errorCount),
       createAt: Value(createAt),
-      updateAt: Value(updateAt),
     );
   }
 
@@ -371,16 +333,15 @@ class Feed extends DataClass implements Insertable<Feed> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return Feed(
       id: serializer.fromJson<String>(json['id']),
+      serverId: serializer.fromJson<int>(json['serverId']),
       url: serializer.fromJson<String>(json['url']),
       title: serializer.fromJson<String>(json['title']),
-      customTitle: serializer.fromJson<String?>(json['customTitle']),
       groupName: serializer.fromJson<String>(json['groupName']),
-      etag: serializer.fromJson<String?>(json['etag']),
-      lastModified: serializer.fromJson<String?>(json['lastModified']),
+      categoryId: serializer.fromJson<int>(json['categoryId']),
       lastFetchAt: serializer.fromJson<int>(json['lastFetchAt']),
       lastError: serializer.fromJson<String?>(json['lastError']),
+      errorCount: serializer.fromJson<int>(json['errorCount']),
       createAt: serializer.fromJson<int>(json['createAt']),
-      updateAt: serializer.fromJson<int>(json['updateAt']),
     );
   }
   @override
@@ -388,63 +349,59 @@ class Feed extends DataClass implements Insertable<Feed> {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
+      'serverId': serializer.toJson<int>(serverId),
       'url': serializer.toJson<String>(url),
       'title': serializer.toJson<String>(title),
-      'customTitle': serializer.toJson<String?>(customTitle),
       'groupName': serializer.toJson<String>(groupName),
-      'etag': serializer.toJson<String?>(etag),
-      'lastModified': serializer.toJson<String?>(lastModified),
+      'categoryId': serializer.toJson<int>(categoryId),
       'lastFetchAt': serializer.toJson<int>(lastFetchAt),
       'lastError': serializer.toJson<String?>(lastError),
+      'errorCount': serializer.toJson<int>(errorCount),
       'createAt': serializer.toJson<int>(createAt),
-      'updateAt': serializer.toJson<int>(updateAt),
     };
   }
 
   Feed copyWith({
     String? id,
+    int? serverId,
     String? url,
     String? title,
-    Value<String?> customTitle = const Value.absent(),
     String? groupName,
-    Value<String?> etag = const Value.absent(),
-    Value<String?> lastModified = const Value.absent(),
+    int? categoryId,
     int? lastFetchAt,
     Value<String?> lastError = const Value.absent(),
+    int? errorCount,
     int? createAt,
-    int? updateAt,
   }) => Feed(
     id: id ?? this.id,
+    serverId: serverId ?? this.serverId,
     url: url ?? this.url,
     title: title ?? this.title,
-    customTitle: customTitle.present ? customTitle.value : this.customTitle,
     groupName: groupName ?? this.groupName,
-    etag: etag.present ? etag.value : this.etag,
-    lastModified: lastModified.present ? lastModified.value : this.lastModified,
+    categoryId: categoryId ?? this.categoryId,
     lastFetchAt: lastFetchAt ?? this.lastFetchAt,
     lastError: lastError.present ? lastError.value : this.lastError,
+    errorCount: errorCount ?? this.errorCount,
     createAt: createAt ?? this.createAt,
-    updateAt: updateAt ?? this.updateAt,
   );
   Feed copyWithCompanion(FeedsCompanion data) {
     return Feed(
       id: data.id.present ? data.id.value : this.id,
+      serverId: data.serverId.present ? data.serverId.value : this.serverId,
       url: data.url.present ? data.url.value : this.url,
       title: data.title.present ? data.title.value : this.title,
-      customTitle: data.customTitle.present
-          ? data.customTitle.value
-          : this.customTitle,
       groupName: data.groupName.present ? data.groupName.value : this.groupName,
-      etag: data.etag.present ? data.etag.value : this.etag,
-      lastModified: data.lastModified.present
-          ? data.lastModified.value
-          : this.lastModified,
+      categoryId: data.categoryId.present
+          ? data.categoryId.value
+          : this.categoryId,
       lastFetchAt: data.lastFetchAt.present
           ? data.lastFetchAt.value
           : this.lastFetchAt,
       lastError: data.lastError.present ? data.lastError.value : this.lastError,
+      errorCount: data.errorCount.present
+          ? data.errorCount.value
+          : this.errorCount,
       createAt: data.createAt.present ? data.createAt.value : this.createAt,
-      updateAt: data.updateAt.present ? data.updateAt.value : this.updateAt,
     );
   }
 
@@ -452,16 +409,15 @@ class Feed extends DataClass implements Insertable<Feed> {
   String toString() {
     return (StringBuffer('Feed(')
           ..write('id: $id, ')
+          ..write('serverId: $serverId, ')
           ..write('url: $url, ')
           ..write('title: $title, ')
-          ..write('customTitle: $customTitle, ')
           ..write('groupName: $groupName, ')
-          ..write('etag: $etag, ')
-          ..write('lastModified: $lastModified, ')
+          ..write('categoryId: $categoryId, ')
           ..write('lastFetchAt: $lastFetchAt, ')
           ..write('lastError: $lastError, ')
-          ..write('createAt: $createAt, ')
-          ..write('updateAt: $updateAt')
+          ..write('errorCount: $errorCount, ')
+          ..write('createAt: $createAt')
           ..write(')'))
         .toString();
   }
@@ -469,133 +425,124 @@ class Feed extends DataClass implements Insertable<Feed> {
   @override
   int get hashCode => Object.hash(
     id,
+    serverId,
     url,
     title,
-    customTitle,
     groupName,
-    etag,
-    lastModified,
+    categoryId,
     lastFetchAt,
     lastError,
+    errorCount,
     createAt,
-    updateAt,
   );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Feed &&
           other.id == this.id &&
+          other.serverId == this.serverId &&
           other.url == this.url &&
           other.title == this.title &&
-          other.customTitle == this.customTitle &&
           other.groupName == this.groupName &&
-          other.etag == this.etag &&
-          other.lastModified == this.lastModified &&
+          other.categoryId == this.categoryId &&
           other.lastFetchAt == this.lastFetchAt &&
           other.lastError == this.lastError &&
-          other.createAt == this.createAt &&
-          other.updateAt == this.updateAt);
+          other.errorCount == this.errorCount &&
+          other.createAt == this.createAt);
 }
 
 class FeedsCompanion extends UpdateCompanion<Feed> {
   final Value<String> id;
+  final Value<int> serverId;
   final Value<String> url;
   final Value<String> title;
-  final Value<String?> customTitle;
   final Value<String> groupName;
-  final Value<String?> etag;
-  final Value<String?> lastModified;
+  final Value<int> categoryId;
   final Value<int> lastFetchAt;
   final Value<String?> lastError;
+  final Value<int> errorCount;
   final Value<int> createAt;
-  final Value<int> updateAt;
   final Value<int> rowid;
   const FeedsCompanion({
     this.id = const Value.absent(),
+    this.serverId = const Value.absent(),
     this.url = const Value.absent(),
     this.title = const Value.absent(),
-    this.customTitle = const Value.absent(),
     this.groupName = const Value.absent(),
-    this.etag = const Value.absent(),
-    this.lastModified = const Value.absent(),
+    this.categoryId = const Value.absent(),
     this.lastFetchAt = const Value.absent(),
     this.lastError = const Value.absent(),
+    this.errorCount = const Value.absent(),
     this.createAt = const Value.absent(),
-    this.updateAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   FeedsCompanion.insert({
     required String id,
+    this.serverId = const Value.absent(),
     required String url,
     this.title = const Value.absent(),
-    this.customTitle = const Value.absent(),
     this.groupName = const Value.absent(),
-    this.etag = const Value.absent(),
-    this.lastModified = const Value.absent(),
+    this.categoryId = const Value.absent(),
     this.lastFetchAt = const Value.absent(),
     this.lastError = const Value.absent(),
+    this.errorCount = const Value.absent(),
     required int createAt,
-    this.updateAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        url = Value(url),
        createAt = Value(createAt);
   static Insertable<Feed> custom({
     Expression<String>? id,
+    Expression<int>? serverId,
     Expression<String>? url,
     Expression<String>? title,
-    Expression<String>? customTitle,
     Expression<String>? groupName,
-    Expression<String>? etag,
-    Expression<String>? lastModified,
+    Expression<int>? categoryId,
     Expression<int>? lastFetchAt,
     Expression<String>? lastError,
+    Expression<int>? errorCount,
     Expression<int>? createAt,
-    Expression<int>? updateAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
+      if (serverId != null) 'server_id': serverId,
       if (url != null) 'url': url,
       if (title != null) 'title': title,
-      if (customTitle != null) 'custom_title': customTitle,
       if (groupName != null) 'group_name': groupName,
-      if (etag != null) 'etag': etag,
-      if (lastModified != null) 'last_modified': lastModified,
+      if (categoryId != null) 'category_id': categoryId,
       if (lastFetchAt != null) 'last_fetch_at': lastFetchAt,
       if (lastError != null) 'last_error': lastError,
+      if (errorCount != null) 'error_count': errorCount,
       if (createAt != null) 'create_at': createAt,
-      if (updateAt != null) 'update_at': updateAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
 
   FeedsCompanion copyWith({
     Value<String>? id,
+    Value<int>? serverId,
     Value<String>? url,
     Value<String>? title,
-    Value<String?>? customTitle,
     Value<String>? groupName,
-    Value<String?>? etag,
-    Value<String?>? lastModified,
+    Value<int>? categoryId,
     Value<int>? lastFetchAt,
     Value<String?>? lastError,
+    Value<int>? errorCount,
     Value<int>? createAt,
-    Value<int>? updateAt,
     Value<int>? rowid,
   }) {
     return FeedsCompanion(
       id: id ?? this.id,
+      serverId: serverId ?? this.serverId,
       url: url ?? this.url,
       title: title ?? this.title,
-      customTitle: customTitle ?? this.customTitle,
       groupName: groupName ?? this.groupName,
-      etag: etag ?? this.etag,
-      lastModified: lastModified ?? this.lastModified,
+      categoryId: categoryId ?? this.categoryId,
       lastFetchAt: lastFetchAt ?? this.lastFetchAt,
       lastError: lastError ?? this.lastError,
+      errorCount: errorCount ?? this.errorCount,
       createAt: createAt ?? this.createAt,
-      updateAt: updateAt ?? this.updateAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -606,23 +553,20 @@ class FeedsCompanion extends UpdateCompanion<Feed> {
     if (id.present) {
       map['id'] = Variable<String>(id.value);
     }
+    if (serverId.present) {
+      map['server_id'] = Variable<int>(serverId.value);
+    }
     if (url.present) {
       map['url'] = Variable<String>(url.value);
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
     }
-    if (customTitle.present) {
-      map['custom_title'] = Variable<String>(customTitle.value);
-    }
     if (groupName.present) {
       map['group_name'] = Variable<String>(groupName.value);
     }
-    if (etag.present) {
-      map['etag'] = Variable<String>(etag.value);
-    }
-    if (lastModified.present) {
-      map['last_modified'] = Variable<String>(lastModified.value);
+    if (categoryId.present) {
+      map['category_id'] = Variable<int>(categoryId.value);
     }
     if (lastFetchAt.present) {
       map['last_fetch_at'] = Variable<int>(lastFetchAt.value);
@@ -630,11 +574,11 @@ class FeedsCompanion extends UpdateCompanion<Feed> {
     if (lastError.present) {
       map['last_error'] = Variable<String>(lastError.value);
     }
+    if (errorCount.present) {
+      map['error_count'] = Variable<int>(errorCount.value);
+    }
     if (createAt.present) {
       map['create_at'] = Variable<int>(createAt.value);
-    }
-    if (updateAt.present) {
-      map['update_at'] = Variable<int>(updateAt.value);
     }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
@@ -646,16 +590,15 @@ class FeedsCompanion extends UpdateCompanion<Feed> {
   String toString() {
     return (StringBuffer('FeedsCompanion(')
           ..write('id: $id, ')
+          ..write('serverId: $serverId, ')
           ..write('url: $url, ')
           ..write('title: $title, ')
-          ..write('customTitle: $customTitle, ')
           ..write('groupName: $groupName, ')
-          ..write('etag: $etag, ')
-          ..write('lastModified: $lastModified, ')
+          ..write('categoryId: $categoryId, ')
           ..write('lastFetchAt: $lastFetchAt, ')
           ..write('lastError: $lastError, ')
+          ..write('errorCount: $errorCount, ')
           ..write('createAt: $createAt, ')
-          ..write('updateAt: $updateAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -687,15 +630,6 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     defaultConstraints: GeneratedColumn.constraintIsAlways(
       'REFERENCES feeds (id)',
     ),
-  );
-  static const VerificationMeta _guidMeta = const VerificationMeta('guid');
-  @override
-  late final GeneratedColumn<String> guid = GeneratedColumn<String>(
-    'guid',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
   );
   static const VerificationMeta _titleMeta = const VerificationMeta('title');
   @override
@@ -782,6 +716,18 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _changedAtMeta = const VerificationMeta(
+    'changedAt',
+  );
+  @override
+  late final GeneratedColumn<int> changedAt = GeneratedColumn<int>(
+    'changed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _isReadMeta = const VerificationMeta('isRead');
   @override
   late final GeneratedColumn<bool> isRead = GeneratedColumn<bool>(
@@ -799,7 +745,6 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
   List<GeneratedColumn> get $columns => [
     id,
     feedId,
-    guid,
     title,
     link,
     author,
@@ -808,6 +753,7 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     plainLower,
     publishedAt,
     fetchedAt,
+    changedAt,
     isRead,
   ];
   @override
@@ -834,14 +780,6 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
       );
     } else if (isInserting) {
       context.missing(_feedIdMeta);
-    }
-    if (data.containsKey('guid')) {
-      context.handle(
-        _guidMeta,
-        guid.isAcceptableOrUnknown(data['guid']!, _guidMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_guidMeta);
     }
     if (data.containsKey('title')) {
       context.handle(
@@ -903,6 +841,12 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     } else if (isInserting) {
       context.missing(_fetchedAtMeta);
     }
+    if (data.containsKey('changed_at')) {
+      context.handle(
+        _changedAtMeta,
+        changedAt.isAcceptableOrUnknown(data['changed_at']!, _changedAtMeta),
+      );
+    }
     if (data.containsKey('is_read')) {
       context.handle(
         _isReadMeta,
@@ -925,10 +869,6 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
       feedId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}feed_id'],
-      )!,
-      guid: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}guid'],
       )!,
       title: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -962,6 +902,10 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
         DriftSqlType.int,
         data['${effectivePrefix}fetched_at'],
       )!,
+      changedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}changed_at'],
+      )!,
       isRead: attachedDatabase.typeMapping.read(
         DriftSqlType.bool,
         data['${effectivePrefix}is_read'],
@@ -978,7 +922,6 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
 class Article extends DataClass implements Insertable<Article> {
   final String id;
   final String feedId;
-  final String guid;
   final String title;
   final String link;
   final String author;
@@ -987,11 +930,11 @@ class Article extends DataClass implements Insertable<Article> {
   final String plainLower;
   final int publishedAt;
   final int fetchedAt;
+  final int changedAt;
   final bool isRead;
   const Article({
     required this.id,
     required this.feedId,
-    required this.guid,
     required this.title,
     required this.link,
     required this.author,
@@ -1000,6 +943,7 @@ class Article extends DataClass implements Insertable<Article> {
     required this.plainLower,
     required this.publishedAt,
     required this.fetchedAt,
+    required this.changedAt,
     required this.isRead,
   });
   @override
@@ -1007,7 +951,6 @@ class Article extends DataClass implements Insertable<Article> {
     final map = <String, Expression>{};
     map['id'] = Variable<String>(id);
     map['feed_id'] = Variable<String>(feedId);
-    map['guid'] = Variable<String>(guid);
     map['title'] = Variable<String>(title);
     map['link'] = Variable<String>(link);
     map['author'] = Variable<String>(author);
@@ -1016,6 +959,7 @@ class Article extends DataClass implements Insertable<Article> {
     map['plain_lower'] = Variable<String>(plainLower);
     map['published_at'] = Variable<int>(publishedAt);
     map['fetched_at'] = Variable<int>(fetchedAt);
+    map['changed_at'] = Variable<int>(changedAt);
     map['is_read'] = Variable<bool>(isRead);
     return map;
   }
@@ -1024,7 +968,6 @@ class Article extends DataClass implements Insertable<Article> {
     return ArticlesCompanion(
       id: Value(id),
       feedId: Value(feedId),
-      guid: Value(guid),
       title: Value(title),
       link: Value(link),
       author: Value(author),
@@ -1033,6 +976,7 @@ class Article extends DataClass implements Insertable<Article> {
       plainLower: Value(plainLower),
       publishedAt: Value(publishedAt),
       fetchedAt: Value(fetchedAt),
+      changedAt: Value(changedAt),
       isRead: Value(isRead),
     );
   }
@@ -1045,7 +989,6 @@ class Article extends DataClass implements Insertable<Article> {
     return Article(
       id: serializer.fromJson<String>(json['id']),
       feedId: serializer.fromJson<String>(json['feedId']),
-      guid: serializer.fromJson<String>(json['guid']),
       title: serializer.fromJson<String>(json['title']),
       link: serializer.fromJson<String>(json['link']),
       author: serializer.fromJson<String>(json['author']),
@@ -1054,6 +997,7 @@ class Article extends DataClass implements Insertable<Article> {
       plainLower: serializer.fromJson<String>(json['plainLower']),
       publishedAt: serializer.fromJson<int>(json['publishedAt']),
       fetchedAt: serializer.fromJson<int>(json['fetchedAt']),
+      changedAt: serializer.fromJson<int>(json['changedAt']),
       isRead: serializer.fromJson<bool>(json['isRead']),
     );
   }
@@ -1063,7 +1007,6 @@ class Article extends DataClass implements Insertable<Article> {
     return <String, dynamic>{
       'id': serializer.toJson<String>(id),
       'feedId': serializer.toJson<String>(feedId),
-      'guid': serializer.toJson<String>(guid),
       'title': serializer.toJson<String>(title),
       'link': serializer.toJson<String>(link),
       'author': serializer.toJson<String>(author),
@@ -1072,6 +1015,7 @@ class Article extends DataClass implements Insertable<Article> {
       'plainLower': serializer.toJson<String>(plainLower),
       'publishedAt': serializer.toJson<int>(publishedAt),
       'fetchedAt': serializer.toJson<int>(fetchedAt),
+      'changedAt': serializer.toJson<int>(changedAt),
       'isRead': serializer.toJson<bool>(isRead),
     };
   }
@@ -1079,7 +1023,6 @@ class Article extends DataClass implements Insertable<Article> {
   Article copyWith({
     String? id,
     String? feedId,
-    String? guid,
     String? title,
     String? link,
     String? author,
@@ -1088,11 +1031,11 @@ class Article extends DataClass implements Insertable<Article> {
     String? plainLower,
     int? publishedAt,
     int? fetchedAt,
+    int? changedAt,
     bool? isRead,
   }) => Article(
     id: id ?? this.id,
     feedId: feedId ?? this.feedId,
-    guid: guid ?? this.guid,
     title: title ?? this.title,
     link: link ?? this.link,
     author: author ?? this.author,
@@ -1101,13 +1044,13 @@ class Article extends DataClass implements Insertable<Article> {
     plainLower: plainLower ?? this.plainLower,
     publishedAt: publishedAt ?? this.publishedAt,
     fetchedAt: fetchedAt ?? this.fetchedAt,
+    changedAt: changedAt ?? this.changedAt,
     isRead: isRead ?? this.isRead,
   );
   Article copyWithCompanion(ArticlesCompanion data) {
     return Article(
       id: data.id.present ? data.id.value : this.id,
       feedId: data.feedId.present ? data.feedId.value : this.feedId,
-      guid: data.guid.present ? data.guid.value : this.guid,
       title: data.title.present ? data.title.value : this.title,
       link: data.link.present ? data.link.value : this.link,
       author: data.author.present ? data.author.value : this.author,
@@ -1122,6 +1065,7 @@ class Article extends DataClass implements Insertable<Article> {
           ? data.publishedAt.value
           : this.publishedAt,
       fetchedAt: data.fetchedAt.present ? data.fetchedAt.value : this.fetchedAt,
+      changedAt: data.changedAt.present ? data.changedAt.value : this.changedAt,
       isRead: data.isRead.present ? data.isRead.value : this.isRead,
     );
   }
@@ -1131,7 +1075,6 @@ class Article extends DataClass implements Insertable<Article> {
     return (StringBuffer('Article(')
           ..write('id: $id, ')
           ..write('feedId: $feedId, ')
-          ..write('guid: $guid, ')
           ..write('title: $title, ')
           ..write('link: $link, ')
           ..write('author: $author, ')
@@ -1140,6 +1083,7 @@ class Article extends DataClass implements Insertable<Article> {
           ..write('plainLower: $plainLower, ')
           ..write('publishedAt: $publishedAt, ')
           ..write('fetchedAt: $fetchedAt, ')
+          ..write('changedAt: $changedAt, ')
           ..write('isRead: $isRead')
           ..write(')'))
         .toString();
@@ -1149,7 +1093,6 @@ class Article extends DataClass implements Insertable<Article> {
   int get hashCode => Object.hash(
     id,
     feedId,
-    guid,
     title,
     link,
     author,
@@ -1158,6 +1101,7 @@ class Article extends DataClass implements Insertable<Article> {
     plainLower,
     publishedAt,
     fetchedAt,
+    changedAt,
     isRead,
   );
   @override
@@ -1166,7 +1110,6 @@ class Article extends DataClass implements Insertable<Article> {
       (other is Article &&
           other.id == this.id &&
           other.feedId == this.feedId &&
-          other.guid == this.guid &&
           other.title == this.title &&
           other.link == this.link &&
           other.author == this.author &&
@@ -1175,13 +1118,13 @@ class Article extends DataClass implements Insertable<Article> {
           other.plainLower == this.plainLower &&
           other.publishedAt == this.publishedAt &&
           other.fetchedAt == this.fetchedAt &&
+          other.changedAt == this.changedAt &&
           other.isRead == this.isRead);
 }
 
 class ArticlesCompanion extends UpdateCompanion<Article> {
   final Value<String> id;
   final Value<String> feedId;
-  final Value<String> guid;
   final Value<String> title;
   final Value<String> link;
   final Value<String> author;
@@ -1190,12 +1133,12 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
   final Value<String> plainLower;
   final Value<int> publishedAt;
   final Value<int> fetchedAt;
+  final Value<int> changedAt;
   final Value<bool> isRead;
   final Value<int> rowid;
   const ArticlesCompanion({
     this.id = const Value.absent(),
     this.feedId = const Value.absent(),
-    this.guid = const Value.absent(),
     this.title = const Value.absent(),
     this.link = const Value.absent(),
     this.author = const Value.absent(),
@@ -1204,13 +1147,13 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     this.plainLower = const Value.absent(),
     this.publishedAt = const Value.absent(),
     this.fetchedAt = const Value.absent(),
+    this.changedAt = const Value.absent(),
     this.isRead = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ArticlesCompanion.insert({
     required String id,
     required String feedId,
-    required String guid,
     required String title,
     this.link = const Value.absent(),
     this.author = const Value.absent(),
@@ -1219,18 +1162,17 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     this.plainLower = const Value.absent(),
     required int publishedAt,
     required int fetchedAt,
+    this.changedAt = const Value.absent(),
     this.isRead = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        feedId = Value(feedId),
-       guid = Value(guid),
        title = Value(title),
        publishedAt = Value(publishedAt),
        fetchedAt = Value(fetchedAt);
   static Insertable<Article> custom({
     Expression<String>? id,
     Expression<String>? feedId,
-    Expression<String>? guid,
     Expression<String>? title,
     Expression<String>? link,
     Expression<String>? author,
@@ -1239,13 +1181,13 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     Expression<String>? plainLower,
     Expression<int>? publishedAt,
     Expression<int>? fetchedAt,
+    Expression<int>? changedAt,
     Expression<bool>? isRead,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (feedId != null) 'feed_id': feedId,
-      if (guid != null) 'guid': guid,
       if (title != null) 'title': title,
       if (link != null) 'link': link,
       if (author != null) 'author': author,
@@ -1254,6 +1196,7 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
       if (plainLower != null) 'plain_lower': plainLower,
       if (publishedAt != null) 'published_at': publishedAt,
       if (fetchedAt != null) 'fetched_at': fetchedAt,
+      if (changedAt != null) 'changed_at': changedAt,
       if (isRead != null) 'is_read': isRead,
       if (rowid != null) 'rowid': rowid,
     });
@@ -1262,7 +1205,6 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
   ArticlesCompanion copyWith({
     Value<String>? id,
     Value<String>? feedId,
-    Value<String>? guid,
     Value<String>? title,
     Value<String>? link,
     Value<String>? author,
@@ -1271,13 +1213,13 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     Value<String>? plainLower,
     Value<int>? publishedAt,
     Value<int>? fetchedAt,
+    Value<int>? changedAt,
     Value<bool>? isRead,
     Value<int>? rowid,
   }) {
     return ArticlesCompanion(
       id: id ?? this.id,
       feedId: feedId ?? this.feedId,
-      guid: guid ?? this.guid,
       title: title ?? this.title,
       link: link ?? this.link,
       author: author ?? this.author,
@@ -1286,6 +1228,7 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
       plainLower: plainLower ?? this.plainLower,
       publishedAt: publishedAt ?? this.publishedAt,
       fetchedAt: fetchedAt ?? this.fetchedAt,
+      changedAt: changedAt ?? this.changedAt,
       isRead: isRead ?? this.isRead,
       rowid: rowid ?? this.rowid,
     );
@@ -1299,9 +1242,6 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     }
     if (feedId.present) {
       map['feed_id'] = Variable<String>(feedId.value);
-    }
-    if (guid.present) {
-      map['guid'] = Variable<String>(guid.value);
     }
     if (title.present) {
       map['title'] = Variable<String>(title.value);
@@ -1327,6 +1267,9 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     if (fetchedAt.present) {
       map['fetched_at'] = Variable<int>(fetchedAt.value);
     }
+    if (changedAt.present) {
+      map['changed_at'] = Variable<int>(changedAt.value);
+    }
     if (isRead.present) {
       map['is_read'] = Variable<bool>(isRead.value);
     }
@@ -1341,7 +1284,6 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     return (StringBuffer('ArticlesCompanion(')
           ..write('id: $id, ')
           ..write('feedId: $feedId, ')
-          ..write('guid: $guid, ')
           ..write('title: $title, ')
           ..write('link: $link, ')
           ..write('author: $author, ')
@@ -1350,6 +1292,7 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
           ..write('plainLower: $plainLower, ')
           ..write('publishedAt: $publishedAt, ')
           ..write('fetchedAt: $fetchedAt, ')
+          ..write('changedAt: $changedAt, ')
           ..write('isRead: $isRead, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -1562,546 +1505,15 @@ class SettingsCompanion extends UpdateCompanion<Setting> {
   }
 }
 
-class $ArticleReadsTable extends ArticleReads
-    with TableInfo<$ArticleReadsTable, ArticleRead> {
-  @override
-  final GeneratedDatabase attachedDatabase;
-  final String? _alias;
-  $ArticleReadsTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _feedUrlMeta = const VerificationMeta(
-    'feedUrl',
-  );
-  @override
-  late final GeneratedColumn<String> feedUrl = GeneratedColumn<String>(
-    'feed_url',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _guidMeta = const VerificationMeta('guid');
-  @override
-  late final GeneratedColumn<String> guid = GeneratedColumn<String>(
-    'guid',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _isReadMeta = const VerificationMeta('isRead');
-  @override
-  late final GeneratedColumn<bool> isRead = GeneratedColumn<bool>(
-    'is_read',
-    aliasedName,
-    false,
-    type: DriftSqlType.bool,
-    requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'CHECK ("is_read" IN (0, 1))',
-    ),
-  );
-  static const VerificationMeta _updateAtMeta = const VerificationMeta(
-    'updateAt',
-  );
-  @override
-  late final GeneratedColumn<int> updateAt = GeneratedColumn<int>(
-    'update_at',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: true,
-  );
-  @override
-  List<GeneratedColumn> get $columns => [feedUrl, guid, isRead, updateAt];
-  @override
-  String get aliasedName => _alias ?? actualTableName;
-  @override
-  String get actualTableName => $name;
-  static const String $name = 'article_reads';
-  @override
-  VerificationContext validateIntegrity(
-    Insertable<ArticleRead> instance, {
-    bool isInserting = false,
-  }) {
-    final context = VerificationContext();
-    final data = instance.toColumns(true);
-    if (data.containsKey('feed_url')) {
-      context.handle(
-        _feedUrlMeta,
-        feedUrl.isAcceptableOrUnknown(data['feed_url']!, _feedUrlMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_feedUrlMeta);
-    }
-    if (data.containsKey('guid')) {
-      context.handle(
-        _guidMeta,
-        guid.isAcceptableOrUnknown(data['guid']!, _guidMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_guidMeta);
-    }
-    if (data.containsKey('is_read')) {
-      context.handle(
-        _isReadMeta,
-        isRead.isAcceptableOrUnknown(data['is_read']!, _isReadMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_isReadMeta);
-    }
-    if (data.containsKey('update_at')) {
-      context.handle(
-        _updateAtMeta,
-        updateAt.isAcceptableOrUnknown(data['update_at']!, _updateAtMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_updateAtMeta);
-    }
-    return context;
-  }
-
-  @override
-  Set<GeneratedColumn> get $primaryKey => {feedUrl, guid};
-  @override
-  ArticleRead map(Map<String, dynamic> data, {String? tablePrefix}) {
-    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return ArticleRead(
-      feedUrl: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}feed_url'],
-      )!,
-      guid: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}guid'],
-      )!,
-      isRead: attachedDatabase.typeMapping.read(
-        DriftSqlType.bool,
-        data['${effectivePrefix}is_read'],
-      )!,
-      updateAt: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}update_at'],
-      )!,
-    );
-  }
-
-  @override
-  $ArticleReadsTable createAlias(String alias) {
-    return $ArticleReadsTable(attachedDatabase, alias);
-  }
-}
-
-class ArticleRead extends DataClass implements Insertable<ArticleRead> {
-  final String feedUrl;
-  final String guid;
-  final bool isRead;
-  final int updateAt;
-  const ArticleRead({
-    required this.feedUrl,
-    required this.guid,
-    required this.isRead,
-    required this.updateAt,
-  });
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    map['feed_url'] = Variable<String>(feedUrl);
-    map['guid'] = Variable<String>(guid);
-    map['is_read'] = Variable<bool>(isRead);
-    map['update_at'] = Variable<int>(updateAt);
-    return map;
-  }
-
-  ArticleReadsCompanion toCompanion(bool nullToAbsent) {
-    return ArticleReadsCompanion(
-      feedUrl: Value(feedUrl),
-      guid: Value(guid),
-      isRead: Value(isRead),
-      updateAt: Value(updateAt),
-    );
-  }
-
-  factory ArticleRead.fromJson(
-    Map<String, dynamic> json, {
-    ValueSerializer? serializer,
-  }) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return ArticleRead(
-      feedUrl: serializer.fromJson<String>(json['feedUrl']),
-      guid: serializer.fromJson<String>(json['guid']),
-      isRead: serializer.fromJson<bool>(json['isRead']),
-      updateAt: serializer.fromJson<int>(json['updateAt']),
-    );
-  }
-  @override
-  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return <String, dynamic>{
-      'feedUrl': serializer.toJson<String>(feedUrl),
-      'guid': serializer.toJson<String>(guid),
-      'isRead': serializer.toJson<bool>(isRead),
-      'updateAt': serializer.toJson<int>(updateAt),
-    };
-  }
-
-  ArticleRead copyWith({
-    String? feedUrl,
-    String? guid,
-    bool? isRead,
-    int? updateAt,
-  }) => ArticleRead(
-    feedUrl: feedUrl ?? this.feedUrl,
-    guid: guid ?? this.guid,
-    isRead: isRead ?? this.isRead,
-    updateAt: updateAt ?? this.updateAt,
-  );
-  ArticleRead copyWithCompanion(ArticleReadsCompanion data) {
-    return ArticleRead(
-      feedUrl: data.feedUrl.present ? data.feedUrl.value : this.feedUrl,
-      guid: data.guid.present ? data.guid.value : this.guid,
-      isRead: data.isRead.present ? data.isRead.value : this.isRead,
-      updateAt: data.updateAt.present ? data.updateAt.value : this.updateAt,
-    );
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('ArticleRead(')
-          ..write('feedUrl: $feedUrl, ')
-          ..write('guid: $guid, ')
-          ..write('isRead: $isRead, ')
-          ..write('updateAt: $updateAt')
-          ..write(')'))
-        .toString();
-  }
-
-  @override
-  int get hashCode => Object.hash(feedUrl, guid, isRead, updateAt);
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      (other is ArticleRead &&
-          other.feedUrl == this.feedUrl &&
-          other.guid == this.guid &&
-          other.isRead == this.isRead &&
-          other.updateAt == this.updateAt);
-}
-
-class ArticleReadsCompanion extends UpdateCompanion<ArticleRead> {
-  final Value<String> feedUrl;
-  final Value<String> guid;
-  final Value<bool> isRead;
-  final Value<int> updateAt;
-  final Value<int> rowid;
-  const ArticleReadsCompanion({
-    this.feedUrl = const Value.absent(),
-    this.guid = const Value.absent(),
-    this.isRead = const Value.absent(),
-    this.updateAt = const Value.absent(),
-    this.rowid = const Value.absent(),
-  });
-  ArticleReadsCompanion.insert({
-    required String feedUrl,
-    required String guid,
-    required bool isRead,
-    required int updateAt,
-    this.rowid = const Value.absent(),
-  }) : feedUrl = Value(feedUrl),
-       guid = Value(guid),
-       isRead = Value(isRead),
-       updateAt = Value(updateAt);
-  static Insertable<ArticleRead> custom({
-    Expression<String>? feedUrl,
-    Expression<String>? guid,
-    Expression<bool>? isRead,
-    Expression<int>? updateAt,
-    Expression<int>? rowid,
-  }) {
-    return RawValuesInsertable({
-      if (feedUrl != null) 'feed_url': feedUrl,
-      if (guid != null) 'guid': guid,
-      if (isRead != null) 'is_read': isRead,
-      if (updateAt != null) 'update_at': updateAt,
-      if (rowid != null) 'rowid': rowid,
-    });
-  }
-
-  ArticleReadsCompanion copyWith({
-    Value<String>? feedUrl,
-    Value<String>? guid,
-    Value<bool>? isRead,
-    Value<int>? updateAt,
-    Value<int>? rowid,
-  }) {
-    return ArticleReadsCompanion(
-      feedUrl: feedUrl ?? this.feedUrl,
-      guid: guid ?? this.guid,
-      isRead: isRead ?? this.isRead,
-      updateAt: updateAt ?? this.updateAt,
-      rowid: rowid ?? this.rowid,
-    );
-  }
-
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    if (feedUrl.present) {
-      map['feed_url'] = Variable<String>(feedUrl.value);
-    }
-    if (guid.present) {
-      map['guid'] = Variable<String>(guid.value);
-    }
-    if (isRead.present) {
-      map['is_read'] = Variable<bool>(isRead.value);
-    }
-    if (updateAt.present) {
-      map['update_at'] = Variable<int>(updateAt.value);
-    }
-    if (rowid.present) {
-      map['rowid'] = Variable<int>(rowid.value);
-    }
-    return map;
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('ArticleReadsCompanion(')
-          ..write('feedUrl: $feedUrl, ')
-          ..write('guid: $guid, ')
-          ..write('isRead: $isRead, ')
-          ..write('updateAt: $updateAt, ')
-          ..write('rowid: $rowid')
-          ..write(')'))
-        .toString();
-  }
-}
-
-class $FeedTombstonesTable extends FeedTombstones
-    with TableInfo<$FeedTombstonesTable, FeedTombstone> {
-  @override
-  final GeneratedDatabase attachedDatabase;
-  final String? _alias;
-  $FeedTombstonesTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _urlMeta = const VerificationMeta('url');
-  @override
-  late final GeneratedColumn<String> url = GeneratedColumn<String>(
-    'url',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
-  );
-  static const VerificationMeta _deletedAtMeta = const VerificationMeta(
-    'deletedAt',
-  );
-  @override
-  late final GeneratedColumn<int> deletedAt = GeneratedColumn<int>(
-    'deleted_at',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: true,
-  );
-  @override
-  List<GeneratedColumn> get $columns => [url, deletedAt];
-  @override
-  String get aliasedName => _alias ?? actualTableName;
-  @override
-  String get actualTableName => $name;
-  static const String $name = 'feed_tombstones';
-  @override
-  VerificationContext validateIntegrity(
-    Insertable<FeedTombstone> instance, {
-    bool isInserting = false,
-  }) {
-    final context = VerificationContext();
-    final data = instance.toColumns(true);
-    if (data.containsKey('url')) {
-      context.handle(
-        _urlMeta,
-        url.isAcceptableOrUnknown(data['url']!, _urlMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_urlMeta);
-    }
-    if (data.containsKey('deleted_at')) {
-      context.handle(
-        _deletedAtMeta,
-        deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_deletedAtMeta);
-    }
-    return context;
-  }
-
-  @override
-  Set<GeneratedColumn> get $primaryKey => {url};
-  @override
-  FeedTombstone map(Map<String, dynamic> data, {String? tablePrefix}) {
-    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return FeedTombstone(
-      url: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}url'],
-      )!,
-      deletedAt: attachedDatabase.typeMapping.read(
-        DriftSqlType.int,
-        data['${effectivePrefix}deleted_at'],
-      )!,
-    );
-  }
-
-  @override
-  $FeedTombstonesTable createAlias(String alias) {
-    return $FeedTombstonesTable(attachedDatabase, alias);
-  }
-}
-
-class FeedTombstone extends DataClass implements Insertable<FeedTombstone> {
-  final String url;
-  final int deletedAt;
-  const FeedTombstone({required this.url, required this.deletedAt});
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    map['url'] = Variable<String>(url);
-    map['deleted_at'] = Variable<int>(deletedAt);
-    return map;
-  }
-
-  FeedTombstonesCompanion toCompanion(bool nullToAbsent) {
-    return FeedTombstonesCompanion(
-      url: Value(url),
-      deletedAt: Value(deletedAt),
-    );
-  }
-
-  factory FeedTombstone.fromJson(
-    Map<String, dynamic> json, {
-    ValueSerializer? serializer,
-  }) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return FeedTombstone(
-      url: serializer.fromJson<String>(json['url']),
-      deletedAt: serializer.fromJson<int>(json['deletedAt']),
-    );
-  }
-  @override
-  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
-    serializer ??= driftRuntimeOptions.defaultSerializer;
-    return <String, dynamic>{
-      'url': serializer.toJson<String>(url),
-      'deletedAt': serializer.toJson<int>(deletedAt),
-    };
-  }
-
-  FeedTombstone copyWith({String? url, int? deletedAt}) => FeedTombstone(
-    url: url ?? this.url,
-    deletedAt: deletedAt ?? this.deletedAt,
-  );
-  FeedTombstone copyWithCompanion(FeedTombstonesCompanion data) {
-    return FeedTombstone(
-      url: data.url.present ? data.url.value : this.url,
-      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
-    );
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('FeedTombstone(')
-          ..write('url: $url, ')
-          ..write('deletedAt: $deletedAt')
-          ..write(')'))
-        .toString();
-  }
-
-  @override
-  int get hashCode => Object.hash(url, deletedAt);
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      (other is FeedTombstone &&
-          other.url == this.url &&
-          other.deletedAt == this.deletedAt);
-}
-
-class FeedTombstonesCompanion extends UpdateCompanion<FeedTombstone> {
-  final Value<String> url;
-  final Value<int> deletedAt;
-  final Value<int> rowid;
-  const FeedTombstonesCompanion({
-    this.url = const Value.absent(),
-    this.deletedAt = const Value.absent(),
-    this.rowid = const Value.absent(),
-  });
-  FeedTombstonesCompanion.insert({
-    required String url,
-    required int deletedAt,
-    this.rowid = const Value.absent(),
-  }) : url = Value(url),
-       deletedAt = Value(deletedAt);
-  static Insertable<FeedTombstone> custom({
-    Expression<String>? url,
-    Expression<int>? deletedAt,
-    Expression<int>? rowid,
-  }) {
-    return RawValuesInsertable({
-      if (url != null) 'url': url,
-      if (deletedAt != null) 'deleted_at': deletedAt,
-      if (rowid != null) 'rowid': rowid,
-    });
-  }
-
-  FeedTombstonesCompanion copyWith({
-    Value<String>? url,
-    Value<int>? deletedAt,
-    Value<int>? rowid,
-  }) {
-    return FeedTombstonesCompanion(
-      url: url ?? this.url,
-      deletedAt: deletedAt ?? this.deletedAt,
-      rowid: rowid ?? this.rowid,
-    );
-  }
-
-  @override
-  Map<String, Expression> toColumns(bool nullToAbsent) {
-    final map = <String, Expression>{};
-    if (url.present) {
-      map['url'] = Variable<String>(url.value);
-    }
-    if (deletedAt.present) {
-      map['deleted_at'] = Variable<int>(deletedAt.value);
-    }
-    if (rowid.present) {
-      map['rowid'] = Variable<int>(rowid.value);
-    }
-    return map;
-  }
-
-  @override
-  String toString() {
-    return (StringBuffer('FeedTombstonesCompanion(')
-          ..write('url: $url, ')
-          ..write('deletedAt: $deletedAt, ')
-          ..write('rowid: $rowid')
-          ..write(')'))
-        .toString();
-  }
-}
-
 abstract class _$AppDb extends GeneratedDatabase {
   _$AppDb(QueryExecutor e) : super(e);
   $AppDbManager get managers => $AppDbManager(this);
   late final $FeedsTable feeds = $FeedsTable(this);
   late final $ArticlesTable articles = $ArticlesTable(this);
   late final $SettingsTable settings = $SettingsTable(this);
-  late final $ArticleReadsTable articleReads = $ArticleReadsTable(this);
-  late final $FeedTombstonesTable feedTombstones = $FeedTombstonesTable(this);
-  late final Index articlesFeedGuid = Index(
-    'articles_feed_guid',
-    'CREATE UNIQUE INDEX articles_feed_guid ON articles (feed_id, guid)',
+  late final Index feedsServerId = Index(
+    'feeds_server_id',
+    'CREATE UNIQUE INDEX feeds_server_id ON feeds (server_id)',
   );
   late final Index articlesPublished = Index(
     'articles_published',
@@ -2119,9 +1531,7 @@ abstract class _$AppDb extends GeneratedDatabase {
     feeds,
     articles,
     settings,
-    articleReads,
-    feedTombstones,
-    articlesFeedGuid,
+    feedsServerId,
     articlesPublished,
     articlesFetched,
   ];
@@ -2129,30 +1539,28 @@ abstract class _$AppDb extends GeneratedDatabase {
 
 typedef $$FeedsTableCreateCompanionBuilder = FeedsCompanion Function({
   required String id,
+  Value<int> serverId,
   required String url,
   Value<String> title,
-  Value<String?> customTitle,
   Value<String> groupName,
-  Value<String?> etag,
-  Value<String?> lastModified,
+  Value<int> categoryId,
   Value<int> lastFetchAt,
   Value<String?> lastError,
+  Value<int> errorCount,
   required int createAt,
-  Value<int> updateAt,
   Value<int> rowid,
 });
 typedef $$FeedsTableUpdateCompanionBuilder = FeedsCompanion Function({
   Value<String> id,
+  Value<int> serverId,
   Value<String> url,
   Value<String> title,
-  Value<String?> customTitle,
   Value<String> groupName,
-  Value<String?> etag,
-  Value<String?> lastModified,
+  Value<int> categoryId,
   Value<int> lastFetchAt,
   Value<String?> lastError,
+  Value<int> errorCount,
   Value<int> createAt,
-  Value<int> updateAt,
   Value<int> rowid,
 });
 
@@ -2193,6 +1601,11 @@ class $$FeedsTableFilterComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get url => $composableBuilder(
     column: $table.url,
     builder: (column) => ColumnFilters(column),
@@ -2203,23 +1616,13 @@ class $$FeedsTableFilterComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get customTitle => $composableBuilder(
-    column: $table.customTitle,
-    builder: (column) => ColumnFilters(column),
-  );
-
   ColumnFilters<String> get groupName => $composableBuilder(
     column: $table.groupName,
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<String> get etag => $composableBuilder(
-    column: $table.etag,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get lastModified => $composableBuilder(
-    column: $table.lastModified,
+  ColumnFilters<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2233,13 +1636,13 @@ class $$FeedsTableFilterComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get createAt => $composableBuilder(
-    column: $table.createAt,
+  ColumnFilters<int> get errorCount => $composableBuilder(
+    column: $table.errorCount,
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnFilters<int> get updateAt => $composableBuilder(
-    column: $table.updateAt,
+  ColumnFilters<int> get createAt => $composableBuilder(
+    column: $table.createAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2282,6 +1685,11 @@ class $$FeedsTableOrderingComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get url => $composableBuilder(
     column: $table.url,
     builder: (column) => ColumnOrderings(column),
@@ -2292,23 +1700,13 @@ class $$FeedsTableOrderingComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get customTitle => $composableBuilder(
-    column: $table.customTitle,
-    builder: (column) => ColumnOrderings(column),
-  );
-
   ColumnOrderings<String> get groupName => $composableBuilder(
     column: $table.groupName,
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get etag => $composableBuilder(
-    column: $table.etag,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get lastModified => $composableBuilder(
-    column: $table.lastModified,
+  ColumnOrderings<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -2322,13 +1720,13 @@ class $$FeedsTableOrderingComposer extends Composer<_$AppDb, $FeedsTable> {
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<int> get createAt => $composableBuilder(
-    column: $table.createAt,
+  ColumnOrderings<int> get errorCount => $composableBuilder(
+    column: $table.errorCount,
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<int> get updateAt => $composableBuilder(
-    column: $table.updateAt,
+  ColumnOrderings<int> get createAt => $composableBuilder(
+    column: $table.createAt,
     builder: (column) => ColumnOrderings(column),
   );
 }
@@ -2344,25 +1742,20 @@ class $$FeedsTableAnnotationComposer extends Composer<_$AppDb, $FeedsTable> {
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
+  GeneratedColumn<int> get serverId =>
+      $composableBuilder(column: $table.serverId, builder: (column) => column);
+
   GeneratedColumn<String> get url =>
       $composableBuilder(column: $table.url, builder: (column) => column);
 
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
 
-  GeneratedColumn<String> get customTitle => $composableBuilder(
-    column: $table.customTitle,
-    builder: (column) => column,
-  );
-
   GeneratedColumn<String> get groupName =>
       $composableBuilder(column: $table.groupName, builder: (column) => column);
 
-  GeneratedColumn<String> get etag =>
-      $composableBuilder(column: $table.etag, builder: (column) => column);
-
-  GeneratedColumn<String> get lastModified => $composableBuilder(
-    column: $table.lastModified,
+  GeneratedColumn<int> get categoryId => $composableBuilder(
+    column: $table.categoryId,
     builder: (column) => column,
   );
 
@@ -2374,11 +1767,13 @@ class $$FeedsTableAnnotationComposer extends Composer<_$AppDb, $FeedsTable> {
   GeneratedColumn<String> get lastError =>
       $composableBuilder(column: $table.lastError, builder: (column) => column);
 
+  GeneratedColumn<int> get errorCount => $composableBuilder(
+    column: $table.errorCount,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get createAt =>
       $composableBuilder(column: $table.createAt, builder: (column) => column);
-
-  GeneratedColumn<int> get updateAt =>
-      $composableBuilder(column: $table.updateAt, builder: (column) => column);
 
   Expression<T> articlesRefs<T extends Object>(
     Expression<T> Function($$ArticlesTableAnnotationComposer a) f,
@@ -2435,57 +1830,53 @@ class $$FeedsTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> id = const Value.absent(),
+                Value<int> serverId = const Value.absent(),
                 Value<String> url = const Value.absent(),
                 Value<String> title = const Value.absent(),
-                Value<String?> customTitle = const Value.absent(),
                 Value<String> groupName = const Value.absent(),
-                Value<String?> etag = const Value.absent(),
-                Value<String?> lastModified = const Value.absent(),
+                Value<int> categoryId = const Value.absent(),
                 Value<int> lastFetchAt = const Value.absent(),
                 Value<String?> lastError = const Value.absent(),
+                Value<int> errorCount = const Value.absent(),
                 Value<int> createAt = const Value.absent(),
-                Value<int> updateAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => FeedsCompanion(
                 id: id,
+                serverId: serverId,
                 url: url,
                 title: title,
-                customTitle: customTitle,
                 groupName: groupName,
-                etag: etag,
-                lastModified: lastModified,
+                categoryId: categoryId,
                 lastFetchAt: lastFetchAt,
                 lastError: lastError,
+                errorCount: errorCount,
                 createAt: createAt,
-                updateAt: updateAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
               ({
                 required String id,
+                Value<int> serverId = const Value.absent(),
                 required String url,
                 Value<String> title = const Value.absent(),
-                Value<String?> customTitle = const Value.absent(),
                 Value<String> groupName = const Value.absent(),
-                Value<String?> etag = const Value.absent(),
-                Value<String?> lastModified = const Value.absent(),
+                Value<int> categoryId = const Value.absent(),
                 Value<int> lastFetchAt = const Value.absent(),
                 Value<String?> lastError = const Value.absent(),
+                Value<int> errorCount = const Value.absent(),
                 required int createAt,
-                Value<int> updateAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => FeedsCompanion.insert(
                 id: id,
+                serverId: serverId,
                 url: url,
                 title: title,
-                customTitle: customTitle,
                 groupName: groupName,
-                etag: etag,
-                lastModified: lastModified,
+                categoryId: categoryId,
                 lastFetchAt: lastFetchAt,
                 lastError: lastError,
+                errorCount: errorCount,
                 createAt: createAt,
-                updateAt: updateAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -2544,7 +1935,6 @@ typedef $$FeedsTableProcessedTableManager =
 typedef $$ArticlesTableCreateCompanionBuilder = ArticlesCompanion Function({
   required String id,
   required String feedId,
-  required String guid,
   required String title,
   Value<String> link,
   Value<String> author,
@@ -2553,13 +1943,13 @@ typedef $$ArticlesTableCreateCompanionBuilder = ArticlesCompanion Function({
   Value<String> plainLower,
   required int publishedAt,
   required int fetchedAt,
+  Value<int> changedAt,
   Value<bool> isRead,
   Value<int> rowid,
 });
 typedef $$ArticlesTableUpdateCompanionBuilder = ArticlesCompanion Function({
   Value<String> id,
   Value<String> feedId,
-  Value<String> guid,
   Value<String> title,
   Value<String> link,
   Value<String> author,
@@ -2568,6 +1958,7 @@ typedef $$ArticlesTableUpdateCompanionBuilder = ArticlesCompanion Function({
   Value<String> plainLower,
   Value<int> publishedAt,
   Value<int> fetchedAt,
+  Value<int> changedAt,
   Value<bool> isRead,
   Value<int> rowid,
 });
@@ -2604,11 +1995,6 @@ class $$ArticlesTableFilterComposer extends Composer<_$AppDb, $ArticlesTable> {
   });
   ColumnFilters<String> get id => $composableBuilder(
     column: $table.id,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get guid => $composableBuilder(
-    column: $table.guid,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2649,6 +2035,11 @@ class $$ArticlesTableFilterComposer extends Composer<_$AppDb, $ArticlesTable> {
 
   ColumnFilters<int> get fetchedAt => $composableBuilder(
     column: $table.fetchedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get changedAt => $composableBuilder(
+    column: $table.changedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2695,11 +2086,6 @@ class $$ArticlesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get guid => $composableBuilder(
-    column: $table.guid,
-    builder: (column) => ColumnOrderings(column),
-  );
-
   ColumnOrderings<String> get title => $composableBuilder(
     column: $table.title,
     builder: (column) => ColumnOrderings(column),
@@ -2737,6 +2123,11 @@ class $$ArticlesTableOrderingComposer
 
   ColumnOrderings<int> get fetchedAt => $composableBuilder(
     column: $table.fetchedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get changedAt => $composableBuilder(
+    column: $table.changedAt,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -2781,9 +2172,6 @@ class $$ArticlesTableAnnotationComposer
   GeneratedColumn<String> get id =>
       $composableBuilder(column: $table.id, builder: (column) => column);
 
-  GeneratedColumn<String> get guid =>
-      $composableBuilder(column: $table.guid, builder: (column) => column);
-
   GeneratedColumn<String> get title =>
       $composableBuilder(column: $table.title, builder: (column) => column);
 
@@ -2813,6 +2201,9 @@ class $$ArticlesTableAnnotationComposer
 
   GeneratedColumn<int> get fetchedAt =>
       $composableBuilder(column: $table.fetchedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get changedAt =>
+      $composableBuilder(column: $table.changedAt, builder: (column) => column);
 
   GeneratedColumn<bool> get isRead =>
       $composableBuilder(column: $table.isRead, builder: (column) => column);
@@ -2871,7 +2262,6 @@ class $$ArticlesTableTableManager
               ({
                 Value<String> id = const Value.absent(),
                 Value<String> feedId = const Value.absent(),
-                Value<String> guid = const Value.absent(),
                 Value<String> title = const Value.absent(),
                 Value<String> link = const Value.absent(),
                 Value<String> author = const Value.absent(),
@@ -2880,12 +2270,12 @@ class $$ArticlesTableTableManager
                 Value<String> plainLower = const Value.absent(),
                 Value<int> publishedAt = const Value.absent(),
                 Value<int> fetchedAt = const Value.absent(),
+                Value<int> changedAt = const Value.absent(),
                 Value<bool> isRead = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ArticlesCompanion(
                 id: id,
                 feedId: feedId,
-                guid: guid,
                 title: title,
                 link: link,
                 author: author,
@@ -2894,6 +2284,7 @@ class $$ArticlesTableTableManager
                 plainLower: plainLower,
                 publishedAt: publishedAt,
                 fetchedAt: fetchedAt,
+                changedAt: changedAt,
                 isRead: isRead,
                 rowid: rowid,
               ),
@@ -2901,7 +2292,6 @@ class $$ArticlesTableTableManager
               ({
                 required String id,
                 required String feedId,
-                required String guid,
                 required String title,
                 Value<String> link = const Value.absent(),
                 Value<String> author = const Value.absent(),
@@ -2910,12 +2300,12 @@ class $$ArticlesTableTableManager
                 Value<String> plainLower = const Value.absent(),
                 required int publishedAt,
                 required int fetchedAt,
+                Value<int> changedAt = const Value.absent(),
                 Value<bool> isRead = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ArticlesCompanion.insert(
                 id: id,
                 feedId: feedId,
-                guid: guid,
                 title: title,
                 link: link,
                 author: author,
@@ -2924,6 +2314,7 @@ class $$ArticlesTableTableManager
                 plainLower: plainLower,
                 publishedAt: publishedAt,
                 fetchedAt: fetchedAt,
+                changedAt: changedAt,
                 isRead: isRead,
                 rowid: rowid,
               ),
@@ -3126,345 +2517,6 @@ typedef $$SettingsTableProcessedTableManager =
       Setting,
       PrefetchHooks Function()
     >;
-typedef $$ArticleReadsTableCreateCompanionBuilder =
-    ArticleReadsCompanion Function({
-      required String feedUrl,
-      required String guid,
-      required bool isRead,
-      required int updateAt,
-      Value<int> rowid,
-    });
-typedef $$ArticleReadsTableUpdateCompanionBuilder =
-    ArticleReadsCompanion Function({
-      Value<String> feedUrl,
-      Value<String> guid,
-      Value<bool> isRead,
-      Value<int> updateAt,
-      Value<int> rowid,
-    });
-
-class $$ArticleReadsTableFilterComposer
-    extends Composer<_$AppDb, $ArticleReadsTable> {
-  $$ArticleReadsTableFilterComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnFilters<String> get feedUrl => $composableBuilder(
-    column: $table.feedUrl,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get guid => $composableBuilder(
-    column: $table.guid,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<bool> get isRead => $composableBuilder(
-    column: $table.isRead,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get updateAt => $composableBuilder(
-    column: $table.updateAt,
-    builder: (column) => ColumnFilters(column),
-  );
-}
-
-class $$ArticleReadsTableOrderingComposer
-    extends Composer<_$AppDb, $ArticleReadsTable> {
-  $$ArticleReadsTableOrderingComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnOrderings<String> get feedUrl => $composableBuilder(
-    column: $table.feedUrl,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get guid => $composableBuilder(
-    column: $table.guid,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<bool> get isRead => $composableBuilder(
-    column: $table.isRead,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get updateAt => $composableBuilder(
-    column: $table.updateAt,
-    builder: (column) => ColumnOrderings(column),
-  );
-}
-
-class $$ArticleReadsTableAnnotationComposer
-    extends Composer<_$AppDb, $ArticleReadsTable> {
-  $$ArticleReadsTableAnnotationComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  GeneratedColumn<String> get feedUrl =>
-      $composableBuilder(column: $table.feedUrl, builder: (column) => column);
-
-  GeneratedColumn<String> get guid =>
-      $composableBuilder(column: $table.guid, builder: (column) => column);
-
-  GeneratedColumn<bool> get isRead =>
-      $composableBuilder(column: $table.isRead, builder: (column) => column);
-
-  GeneratedColumn<int> get updateAt =>
-      $composableBuilder(column: $table.updateAt, builder: (column) => column);
-}
-
-class $$ArticleReadsTableTableManager
-    extends
-        RootTableManager<
-          _$AppDb,
-          $ArticleReadsTable,
-          ArticleRead,
-          $$ArticleReadsTableFilterComposer,
-          $$ArticleReadsTableOrderingComposer,
-          $$ArticleReadsTableAnnotationComposer,
-          $$ArticleReadsTableCreateCompanionBuilder,
-          $$ArticleReadsTableUpdateCompanionBuilder,
-          (
-            ArticleRead,
-            BaseReferences<_$AppDb, $ArticleReadsTable, ArticleRead>,
-          ),
-          ArticleRead,
-          PrefetchHooks Function()
-        > {
-  $$ArticleReadsTableTableManager(_$AppDb db, $ArticleReadsTable table)
-    : super(
-        TableManagerState(
-          db: db,
-          table: table,
-          createFilteringComposer: () =>
-              $$ArticleReadsTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () =>
-              $$ArticleReadsTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () =>
-              $$ArticleReadsTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback:
-              ({
-                Value<String> feedUrl = const Value.absent(),
-                Value<String> guid = const Value.absent(),
-                Value<bool> isRead = const Value.absent(),
-                Value<int> updateAt = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
-              }) => ArticleReadsCompanion(
-                feedUrl: feedUrl,
-                guid: guid,
-                isRead: isRead,
-                updateAt: updateAt,
-                rowid: rowid,
-              ),
-          createCompanionCallback:
-              ({
-                required String feedUrl,
-                required String guid,
-                required bool isRead,
-                required int updateAt,
-                Value<int> rowid = const Value.absent(),
-              }) => ArticleReadsCompanion.insert(
-                feedUrl: feedUrl,
-                guid: guid,
-                isRead: isRead,
-                updateAt: updateAt,
-                rowid: rowid,
-              ),
-          withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$ArticleReadsTable, ArticleRead>(table),
-                  BaseReferences<_$AppDb, $ArticleReadsTable, ArticleRead>(
-                    db,
-                    table,
-                    e,
-                  ),
-                ),
-              )
-              .toList(),
-          prefetchHooksCallback: null,
-        ),
-      );
-}
-
-typedef $$ArticleReadsTableProcessedTableManager =
-    ProcessedTableManager<
-      _$AppDb,
-      $ArticleReadsTable,
-      ArticleRead,
-      $$ArticleReadsTableFilterComposer,
-      $$ArticleReadsTableOrderingComposer,
-      $$ArticleReadsTableAnnotationComposer,
-      $$ArticleReadsTableCreateCompanionBuilder,
-      $$ArticleReadsTableUpdateCompanionBuilder,
-      (ArticleRead, BaseReferences<_$AppDb, $ArticleReadsTable, ArticleRead>),
-      ArticleRead,
-      PrefetchHooks Function()
-    >;
-typedef $$FeedTombstonesTableCreateCompanionBuilder =
-    FeedTombstonesCompanion Function({
-      required String url,
-      required int deletedAt,
-      Value<int> rowid,
-    });
-typedef $$FeedTombstonesTableUpdateCompanionBuilder =
-    FeedTombstonesCompanion Function({
-      Value<String> url,
-      Value<int> deletedAt,
-      Value<int> rowid,
-    });
-
-class $$FeedTombstonesTableFilterComposer
-    extends Composer<_$AppDb, $FeedTombstonesTable> {
-  $$FeedTombstonesTableFilterComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnFilters<String> get url => $composableBuilder(
-    column: $table.url,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get deletedAt => $composableBuilder(
-    column: $table.deletedAt,
-    builder: (column) => ColumnFilters(column),
-  );
-}
-
-class $$FeedTombstonesTableOrderingComposer
-    extends Composer<_$AppDb, $FeedTombstonesTable> {
-  $$FeedTombstonesTableOrderingComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  ColumnOrderings<String> get url => $composableBuilder(
-    column: $table.url,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get deletedAt => $composableBuilder(
-    column: $table.deletedAt,
-    builder: (column) => ColumnOrderings(column),
-  );
-}
-
-class $$FeedTombstonesTableAnnotationComposer
-    extends Composer<_$AppDb, $FeedTombstonesTable> {
-  $$FeedTombstonesTableAnnotationComposer({
-    required super.$db,
-    required super.$table,
-    super.joinBuilder,
-    super.$addJoinBuilderToRootComposer,
-    super.$removeJoinBuilderFromRootComposer,
-  });
-  GeneratedColumn<String> get url =>
-      $composableBuilder(column: $table.url, builder: (column) => column);
-
-  GeneratedColumn<int> get deletedAt =>
-      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
-}
-
-class $$FeedTombstonesTableTableManager
-    extends
-        RootTableManager<
-          _$AppDb,
-          $FeedTombstonesTable,
-          FeedTombstone,
-          $$FeedTombstonesTableFilterComposer,
-          $$FeedTombstonesTableOrderingComposer,
-          $$FeedTombstonesTableAnnotationComposer,
-          $$FeedTombstonesTableCreateCompanionBuilder,
-          $$FeedTombstonesTableUpdateCompanionBuilder,
-          (
-            FeedTombstone,
-            BaseReferences<_$AppDb, $FeedTombstonesTable, FeedTombstone>,
-          ),
-          FeedTombstone,
-          PrefetchHooks Function()
-        > {
-  $$FeedTombstonesTableTableManager(_$AppDb db, $FeedTombstonesTable table)
-    : super(
-        TableManagerState(
-          db: db,
-          table: table,
-          createFilteringComposer: () =>
-              $$FeedTombstonesTableFilterComposer($db: db, $table: table),
-          createOrderingComposer: () =>
-              $$FeedTombstonesTableOrderingComposer($db: db, $table: table),
-          createComputedFieldComposer: () =>
-              $$FeedTombstonesTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback:
-              ({
-                Value<String> url = const Value.absent(),
-                Value<int> deletedAt = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
-              }) => FeedTombstonesCompanion(
-                url: url,
-                deletedAt: deletedAt,
-                rowid: rowid,
-              ),
-          createCompanionCallback:
-              ({
-                required String url,
-                required int deletedAt,
-                Value<int> rowid = const Value.absent(),
-              }) => FeedTombstonesCompanion.insert(
-                url: url,
-                deletedAt: deletedAt,
-                rowid: rowid,
-              ),
-          withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable<$FeedTombstonesTable, FeedTombstone>(table),
-                  BaseReferences<_$AppDb, $FeedTombstonesTable, FeedTombstone>(
-                    db,
-                    table,
-                    e,
-                  ),
-                ),
-              )
-              .toList(),
-          prefetchHooksCallback: null,
-        ),
-      );
-}
-
-typedef $$FeedTombstonesTableProcessedTableManager =
-    ProcessedTableManager<
-      _$AppDb,
-      $FeedTombstonesTable,
-      FeedTombstone,
-      $$FeedTombstonesTableFilterComposer,
-      $$FeedTombstonesTableOrderingComposer,
-      $$FeedTombstonesTableAnnotationComposer,
-      $$FeedTombstonesTableCreateCompanionBuilder,
-      $$FeedTombstonesTableUpdateCompanionBuilder,
-      (
-        FeedTombstone,
-        BaseReferences<_$AppDb, $FeedTombstonesTable, FeedTombstone>,
-      ),
-      FeedTombstone,
-      PrefetchHooks Function()
-    >;
 
 class $AppDbManager {
   final _$AppDb _db;
@@ -3475,8 +2527,4 @@ class $AppDbManager {
       $$ArticlesTableTableManager(_db, _db.articles);
   $$SettingsTableTableManager get settings =>
       $$SettingsTableTableManager(_db, _db.settings);
-  $$ArticleReadsTableTableManager get articleReads =>
-      $$ArticleReadsTableTableManager(_db, _db.articleReads);
-  $$FeedTombstonesTableTableManager get feedTombstones =>
-      $$FeedTombstonesTableTableManager(_db, _db.feedTombstones);
 }

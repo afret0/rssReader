@@ -160,13 +160,17 @@ class _FeedManagePageState extends State<FeedManagePage> {
                       [
                         if (feed.groupName.isNotEmpty) feed.groupName,
                         if (unread > 0) '未读 $unread',
+                        if (feed.errorCount > 0) '抓取失败 ${feed.errorCount} 次',
                         feed.lastFetchAt > 0
                             ? '抓取于 ${relativeTime(feed.lastFetchAt, DateTime.now().millisecondsSinceEpoch)}'
                             : '未抓取',
                       ].join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: t.inkMuted),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: feed.errorCount > 0 ? t.danger : t.inkMuted,
+                      ),
                     ),
                     if (error != null && error.isNotEmpty) ...[
                       const SizedBox(height: 2),
@@ -223,7 +227,7 @@ class _FeedManagePageState extends State<FeedManagePage> {
         backgroundColor: t.surface,
         title: Text('删除订阅', style: TextStyle(fontSize: 16, color: t.ink)),
         content: Text(
-          '将同时删除「${store.feedDisplayTitle(feed)}」的全部文章，确定删除？',
+          '将从服务器删除「${store.feedDisplayTitle(feed)}」，服务器停止抓取该源，所有设备的订阅与本地文章缓存一并移除，确定删除？',
           style: TextStyle(fontSize: 13, color: t.inkMuted),
         ),
         actions: [
@@ -245,10 +249,31 @@ class _FeedManagePageState extends State<FeedManagePage> {
   }
 }
 
+Future<void> showFeedEditDialog(
+  BuildContext context, {
+  required AppStore store,
+  Feed? feed,
+  bool urlEditable = true,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _FeedDialog(
+      store: store,
+      feed: feed,
+      urlEditable: urlEditable,
+    ),
+  );
+}
+
 class _FeedDialog extends StatefulWidget {
   final AppStore store;
   final Feed? feed;
-  const _FeedDialog({required this.store, this.feed});
+  final bool urlEditable;
+  const _FeedDialog({
+    required this.store,
+    this.feed,
+    this.urlEditable = true,
+  });
 
   @override
   State<_FeedDialog> createState() => _FeedDialogState();
@@ -268,7 +293,7 @@ class _FeedDialogState extends State<_FeedDialog> {
   void initState() {
     super.initState();
     _url = TextEditingController(text: feed?.url ?? '');
-    _title = TextEditingController(text: feed?.customTitle ?? '');
+    _title = TextEditingController(text: feed?.title ?? '');
     _group = TextEditingController(text: feed?.groupName ?? '');
   }
 
@@ -293,7 +318,7 @@ class _FeedDialogState extends State<_FeedDialog> {
         await store.editFeed(
           feed!.id,
           url: _url.text,
-          customTitle: _title.text,
+          title: _title.text,
           groupName: _group.text,
         );
       }
@@ -329,7 +354,8 @@ class _FeedDialogState extends State<_FeedDialog> {
           children: [
             TextField(
               controller: _url,
-              autofocus: true,
+              enabled: widget.urlEditable,
+              autofocus: feed == null,
               decoration: deco('Feed URL（RSS / Atom / RSSHub）'),
               onSubmitted: (_) {
                 _url.clearComposing();
@@ -340,7 +366,8 @@ class _FeedDialogState extends State<_FeedDialog> {
               const SizedBox(height: RssSpacing.md),
               TextField(
                 controller: _title,
-                decoration: deco('显示名称（可空，默认用源标题）'),
+                autofocus: true,
+                decoration: deco('标题（保存后写入服务器）'),
                 onSubmitted: (_) {
                   _title.clearComposing();
                   _submit();

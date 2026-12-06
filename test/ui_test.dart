@@ -101,9 +101,8 @@ void main() {
     );
     await store.db.insertArticlesBatch([
       ArticlesCompanion.insert(
-        id: 'a1',
+        id: 'mf-11',
         feedId: 'f1',
-        guid: 'g1',
         title: 'T',
         contentHtml: const Value(
           '<p>hello <a href="https://example.com/target">world</a></p>',
@@ -113,7 +112,7 @@ void main() {
       ),
     ]);
     await store.reloadArticles();
-    await store.openArticle('a1');
+    await store.openArticle('mf-11');
     await tester.pumpWidget(
       MaterialApp(
         theme: buildRssTheme(Brightness.dark),

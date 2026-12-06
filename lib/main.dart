@@ -1,10 +1,8 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
 import 'state/app_store.dart';
 import 'state/bg_state.dart';
-import 'state/sync_state.dart';
 import 'synthetic_paste.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
@@ -28,15 +26,6 @@ Future<void> main() async {
   SyntheticPaste.install();
   final db = AppDb.open();
   final store = AppStore(db);
-  if (!kIsWeb) {
-    final sync = SyncState(
-      read: db.readSetting,
-      write: db.writeSetting,
-      db: db,
-    );
-    await sync.init();
-    store.sync = sync;
-  }
   await store.init();
   final bg = BgState(read: db.readSetting, write: db.writeSetting);
   await bg.init();

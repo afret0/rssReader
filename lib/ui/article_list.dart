@@ -71,14 +71,22 @@ class ArticleListPane extends StatelessWidget {
                     label: '刷新全部',
                     onPressed: () async {
                       final messenger = ScaffoldMessenger.of(context);
-                      final s = await store.refreshAll(manual: true);
-                      messenger.showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            '刷新完成，新增 ${s.totalNew} 篇${s.failedFeeds > 0 ? '，${s.failedFeeds} 个源失败' : ''}',
+                      if (!store.minifluxConfigured) {
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text('先在设置 → 服务器里配置 Miniflux'),
                           ),
-                        ),
-                      );
+                        );
+                        return;
+                      }
+                      final s = await store.refreshAll(manual: true);
+                      final text = s != null
+                          ? '刷新完成，新增 ${s.newArticles} 篇'
+                                '${s.failedFeeds > 0 ? '，${s.failedFeeds} 个源抓取失败' : ''}'
+                          : store.lastRefreshError.isEmpty
+                          ? '刷新未完成'
+                          : store.lastRefreshError;
+                      messenger.showSnackBar(SnackBar(content: Text(text)));
                     },
                   ),
                 RssIconButton(
@@ -146,6 +154,8 @@ class ArticleListPane extends StatelessWidget {
                           ? '正在刷新…'
                           : store.query.isNotEmpty
                           ? '没有匹配的文章'
+                          : !store.minifluxConfigured
+                          ? '先在设置 → 服务器里配置 Miniflux'
                           : '暂无文章',
                       style: TextStyle(fontSize: 13, color: t.inkFaint),
                     ),

@@ -5,7 +5,8 @@ import 'package:http/http.dart' as http;
 
 class MinifluxException implements Exception {
   final String message;
-  MinifluxException(this.message);
+  final int? statusCode;
+  MinifluxException(this.message, {this.statusCode});
 
   @override
   String toString() => message;
@@ -16,6 +17,7 @@ class MinifluxFeed {
   final String title;
   final String feedUrl;
   final String siteUrl;
+  final int categoryId;
   final String categoryTitle;
   final int checkedAtMs;
   final String parsingError;
@@ -26,6 +28,7 @@ class MinifluxFeed {
     required this.title,
     required this.feedUrl,
     required this.siteUrl,
+    required this.categoryId,
     required this.categoryTitle,
     required this.checkedAtMs,
     required this.parsingError,
@@ -39,40 +42,81 @@ class MinifluxFeed {
       title: json['title'] as String? ?? '',
       feedUrl: json['feed_url'] as String? ?? '',
       siteUrl: json['site_url'] as String? ?? '',
+      categoryId: category is Map<String, dynamic>
+          ? (category['id'] as num? ?? 0).toInt()
+          : 0,
       categoryTitle: category is Map<String, dynamic>
           ? category['title'] as String? ?? ''
           : '',
-      checkedAtMs:
-          DateTime.tryParse(json['checked_at'] as String? ?? '')
-              ?.millisecondsSinceEpoch ??
-          0,
+      checkedAtMs: _parseTimeMs(json['checked_at']),
       parsingError: json['parsing_error_message'] as String? ?? '',
       parsingErrorCount: (json['parsing_error_count'] as num? ?? 0).toInt(),
     );
   }
 }
 
-const List<String> rsshubEquivalentAuthorities = [
-  '127.0.0.1:1200',
-  '121.40.66.234:11200',
-];
+int _parseTimeMs(dynamic raw) =>
+    DateTime.tryParse(raw as String? ?? '')?.millisecondsSinceEpoch ?? 0;
 
-String feedMatchKey(String raw) {
-  var url = raw.trim();
-  if (url.isEmpty) return '';
-  if (!url.contains('://')) url = 'https://$url';
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.host.isEmpty) return url.toLowerCase();
-  var authority = '${uri.host.toLowerCase()}:${uri.port}';
-  if (rsshubEquivalentAuthorities.contains(authority)) {
-    authority = rsshubEquivalentAuthorities.first;
+class MinifluxCategory {
+  final int id;
+  final String title;
+  MinifluxCategory({required this.id, required this.title});
+
+  factory MinifluxCategory.fromJson(Map<String, dynamic> json) =>
+      MinifluxCategory(
+        id: (json['id'] as num).toInt(),
+        title: json['title'] as String? ?? '',
+      );
+}
+
+class MinifluxEntry {
+  final int id;
+  final int feedId;
+  final String title;
+  final String url;
+  final String author;
+  final String content;
+  final bool isRead;
+  final int publishedAtMs;
+  final int changedAtMs;
+  final int createdAtMs;
+
+  MinifluxEntry({
+    required this.id,
+    required this.feedId,
+    required this.title,
+    required this.url,
+    required this.author,
+    required this.content,
+    required this.isRead,
+    required this.publishedAtMs,
+    required this.changedAtMs,
+    required this.createdAtMs,
+  });
+
+  factory MinifluxEntry.fromJson(Map<String, dynamic> json) {
+    final published = _parseTimeMs(json['published_at']);
+    final created = _parseTimeMs(json['created_at']);
+    return MinifluxEntry(
+      id: (json['id'] as num).toInt(),
+      feedId: (json['feed_id'] as num).toInt(),
+      title: json['title'] as String? ?? '',
+      url: json['url'] as String? ?? '',
+      author: json['author'] as String? ?? '',
+      content: json['content'] as String? ?? '',
+      isRead: json['status'] == 'read',
+      publishedAtMs: published > 0 ? published : created,
+      changedAtMs: _parseTimeMs(json['changed_at']),
+      createdAtMs: created,
+    );
   }
-  var path = uri.path;
-  while (path.length > 1 && path.endsWith('/')) {
-    path = path.substring(0, path.length - 1);
-  }
-  final key = '${uri.scheme.toLowerCase()}://$authority$path';
-  return uri.query.isEmpty ? key : '$key?${uri.query}';
+}
+
+class MinifluxEntryPage {
+  final int total;
+  final List<MinifluxEntry> entries;
+  MinifluxEntryPage({required this.total, required this.entries});
 }
 
 class MinifluxClient {
@@ -88,6 +132,20 @@ class MinifluxClient {
     required this.password,
     http.Client? client,
   }) : client = client ?? http.Client();
+
+  static String normalizeFeedUrl(String raw) {
+    var url = raw.trim();
+    if (url.isEmpty) throw MinifluxException('feed URL is empty');
+    if (!url.contains('://')) url = 'https://$url';
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) {
+      throw MinifluxException('invalid feed URL');
+    }
+    if (uri.scheme != 'http' && uri.scheme != 'https') {
+      throw MinifluxException('only http/https URLs are supported');
+    }
+    return uri.toString();
+  }
 
   static String normalizeBaseUrl(String raw) {
     var url = raw.trim();
@@ -136,10 +194,174 @@ class MinifluxClient {
     _ensure(resp, const {204});
   }
 
-  Future<http.Response> _send(String method, String path) async {
-    final uri = Uri.parse('$baseUrl$path');
+  static const entryPageLimit = 100;
+
+  Future<MinifluxEntryPage> entriesPage({
+    int offset = 0,
+    int? changedAfterMs,
+    int? feedId,
+  }) async {
+    final resp = await _send('GET', '/v1/entries', query: {
+      'limit': '$entryPageLimit',
+      'offset': '$offset',
+      'order': 'changed_at',
+      'direction': 'asc',
+      if (changedAfterMs != null)
+        'changed_after': '${changedAfterMs ~/ 1000}',
+      if (feedId != null) 'feed_id': '$feedId',
+    });
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw MinifluxException('unexpected response from server');
+    }
+    final raw = decoded['entries'];
+    return MinifluxEntryPage(
+      total: (decoded['total'] as num? ?? 0).toInt(),
+      entries: raw is List
+          ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(MinifluxEntry.fromJson)
+              .toList()
+          : [],
+    );
+  }
+
+  Future<List<MinifluxCategory>> listCategories() async {
+    final resp = await _send('GET', '/v1/categories');
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is! List) {
+      throw MinifluxException('unexpected response from server');
+    }
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(MinifluxCategory.fromJson)
+        .toList();
+  }
+
+  Future<int> createCategory(String title) async {
+    final resp = await _send(
+      'POST',
+      '/v1/categories',
+      body: {'title': title},
+    );
+    _ensure(resp, const {200, 201});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is Map<String, dynamic> && decoded['id'] is num) {
+      return (decoded['id'] as num).toInt();
+    }
+    throw MinifluxException('unexpected response from server');
+  }
+
+  Future<void> renameCategory(int id, String title) async {
+    final resp = await _send(
+      'PUT',
+      '/v1/categories/$id',
+      body: {'title': title},
+    );
+    _ensure(resp, const {200, 201});
+  }
+
+  Future<int> createFeed(String feedUrl, int categoryId) async {
+    final resp = await _send(
+      'POST',
+      '/v1/feeds',
+      body: {'feed_url': feedUrl, 'category_id': categoryId},
+    );
+    _ensure(resp, const {200, 201});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is Map<String, dynamic> && decoded['feed_id'] is num) {
+      return (decoded['feed_id'] as num).toInt();
+    }
+    throw MinifluxException('unexpected response from server');
+  }
+
+  Future<void> updateFeed(
+    int id, {
+    String? title,
+    int? categoryId,
+    String? feedUrl,
+  }) async {
+    final resp = await _send('PUT', '/v1/feeds/$id', body: {
+      'title': ?title,
+      'category_id': ?categoryId,
+      'feed_url': ?feedUrl,
+    });
+    _ensure(resp, const {200, 201});
+  }
+
+  Future<void> setEntriesStatus(List<int> ids, String status) async {
+    if (ids.isEmpty) return;
+    final resp = await _send(
+      'PUT',
+      '/v1/entries',
+      body: {'entry_ids': ids, 'status': status},
+    );
+    _ensure(resp, const {204});
+  }
+
+  Future<void> markFeedRead(int feedId) async {
+    final resp = await _send('PUT', '/v1/feeds/$feedId/mark-all-as-read');
+    _ensure(resp, const {204});
+  }
+
+  Future<void> markCategoryRead(int categoryId) async {
+    final resp = await _send(
+      'PUT',
+      '/v1/categories/$categoryId/mark-all-as-read',
+    );
+    _ensure(resp, const {204});
+  }
+
+  Future<void> markUserRead(int userId) async {
+    final resp = await _send('PUT', '/v1/users/$userId/mark-all-as-read');
+    _ensure(resp, const {204});
+  }
+
+  Future<int> userId() async {
+    final resp = await _send('GET', '/v1/me');
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is Map<String, dynamic> && decoded['id'] is num) {
+      return (decoded['id'] as num).toInt();
+    }
+    throw MinifluxException('unexpected response from server');
+  }
+
+  Future<void> importOpml(String xml) async {
+    final resp = await _send('POST', '/v1/import', rawBody: xml);
+    _ensure(resp, const {200, 201});
+  }
+
+  Future<String> exportOpml() async {
+    final resp = await _send('GET', '/v1/export');
+    _ensure(resp, const {200});
+    return utf8.decode(resp.bodyBytes);
+  }
+
+  void close() => client.close();
+
+  Future<http.Response> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    String? rawBody,
+  }) async {
+    final base = Uri.parse('$baseUrl$path');
+    final uri = query == null || query.isEmpty
+        ? base
+        : base.replace(queryParameters: {...base.queryParameters, ...query});
     try {
       final request = http.Request(method, uri)..headers.addAll(_authHeaders);
+      if (body != null) {
+        request.headers['Content-Type'] = 'application/json';
+        request.body = jsonEncode(body);
+      } else if (rawBody != null) {
+        request.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+        request.bodyBytes = utf8.encode(rawBody);
+      }
       final streamed = await client.send(request).timeout(requestTimeout);
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
@@ -152,13 +374,20 @@ class MinifluxClient {
   void _ensure(http.Response resp, Set<int> ok) {
     if (ok.contains(resp.statusCode)) return;
     if (resp.statusCode == 401 || resp.statusCode == 403) {
-      throw MinifluxException('invalid username or password');
+      throw MinifluxException(
+        'invalid username or password',
+        statusCode: resp.statusCode,
+      );
     }
     if (resp.statusCode == 404) {
-      throw MinifluxException('feed not found on server');
+      throw MinifluxException(
+        'feed not found on server',
+        statusCode: resp.statusCode,
+      );
     }
     throw MinifluxException(
       'server returned HTTP ${resp.statusCode}${_serverMessage(resp)}',
+      statusCode: resp.statusCode,
     );
   }
 

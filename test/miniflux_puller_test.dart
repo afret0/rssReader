@@ -1,0 +1,223 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/miniflux_client.dart';
+import 'package:rss_reader/data/miniflux_puller.dart';
+
+import 'fake_miniflux_server.dart';
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late AppDb db;
+  late FakeMinifluxServer server;
+  late MinifluxPuller puller;
+  late MinifluxClient client;
+
+  setUp(() {
+    db = AppDb(NativeDatabase.memory());
+    server = FakeMinifluxServer();
+    puller = MinifluxPuller(db);
+    client = MinifluxClient(
+      baseUrl: 'http://fake',
+      username: 'u',
+      password: 'p',
+      client: MockClient(server.handle),
+    );
+  });
+  tearDown(() async {
+    await db.close();
+  });
+
+  test('first pull mirrors feeds and entries, sets cursor with skew',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f', title: '源A');
+    server.addEntry(
+      feedId: fid,
+      title: '一',
+      publishedAtMs: now - 500000,
+      changedAtMs: now - 100000,
+      createdAtMs: now - 400000,
+    );
+    server.addEntry(
+      feedId: fid,
+      title: '二',
+      status: 'read',
+      publishedAtMs: now - 490000,
+      changedAtMs: now - 50000,
+      createdAtMs: now - 390000,
+    );
+
+    final summary = await puller.pull(client);
+
+    expect(summary.serverFeeds, 1);
+    expect(summary.newArticles, 2);
+    expect(summary.updatedArticles, 0);
+    expect(summary.cleanedArticles, 0);
+    final feed = (await db.feedById('mf-$fid'))!;
+    expect(feed.serverId, fid);
+    expect(feed.title, '源A');
+    final page = await db.articlesPage();
+    expect(page.length, 2);
+    final second = page.firstWhere((r) => r.article.title == '二');
+    expect(second.article.isRead, true);
+    expect(second.article.fetchedAt, now - 390000);
+    expect(second.article.plainLower, contains('正文'));
+    expect(
+      await db.readSetting(MinifluxPuller.cursorKey),
+      '${now - 50000 - MinifluxPuller.boundSkewMs}',
+    );
+  });
+
+  test('second pull is incremental and overwrites changed entries', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final e1 = server.addEntry(
+      feedId: fid,
+      title: '旧标题',
+      changedAtMs: now - 100000,
+    );
+    server.addEntry(feedId: fid, title: '不动', changedAtMs: now - 500000);
+    await puller.pull(client);
+
+    server.requests.clear();
+    server.entries[e1]!['title'] = '新标题';
+    server.entries[e1]!['status'] = 'read';
+    server.entries[e1]!['changed_at'] = iso(now);
+    final summary = await puller.pull(client);
+
+    expect(summary.newArticles, 0);
+    expect(summary.updatedArticles, 1);
+    final entriesReq = server.requests.firstWhere(
+      (r) => r.url.path == '/v1/entries',
+    );
+    expect(
+      entriesReq.url.queryParameters['changed_after'],
+      '${(now - 100000 - MinifluxPuller.boundSkewMs) ~/ 1000}',
+    );
+    final rows = await db.articlesPage();
+    final changed = rows.firstWhere((r) => r.article.id == 'mf-$e1');
+    expect(changed.article.title, '新标题');
+    expect(changed.article.isRead, true);
+    expect(rows.length, 2);
+  });
+
+  test('feeds removed on server are deleted locally with articles', () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    server.addEntry(feedId: fid);
+    await puller.pull(client);
+    expect(await db.allFeeds(), isNotEmpty);
+
+    server.feeds.remove(fid);
+    server.entries.clear();
+    final summary = await puller.pull(client);
+
+    expect(summary.serverFeeds, 0);
+    expect(await db.allFeeds(), isEmpty);
+    expect(await db.articlesPage(), isEmpty);
+
+    final readded = server.addFeed(url: 'https://e.com/f');
+    server.addEntry(feedId: readded, title: '新');
+    await puller.pull(client);
+    final mirrored = await db.allFeeds();
+    expect(mirrored.single.id, 'mf-$readded');
+    expect((await db.articlesPage()).single.article.title, '新');
+  });
+
+  test('entries of unknown feeds are skipped', () async {
+    server.addFeed(url: 'https://e.com/f');
+    server.addEntry(feedId: 99999, title: '孤儿');
+    final summary = await puller.pull(client);
+    expect(summary.newArticles, 0);
+    expect(await db.articlesPage(), isEmpty);
+  });
+
+  test('failed feeds surface error count in summary and mirror', () async {
+    server.addFeed(
+      url: 'https://e.com/bad',
+      error: 'timeout',
+      errorCount: 3,
+    );
+    final summary = await puller.pull(client);
+    expect(summary.failedFeeds, 1);
+    final feed = (await db.allFeeds()).single;
+    expect(feed.errorCount, 3);
+    expect(feed.lastError, 'timeout');
+  });
+
+  test('flushReadOps keeps order, batches same-status entries only',
+      () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final e1 = server.addEntry(feedId: fid);
+    final e2 = server.addEntry(feedId: fid);
+    final e3 = server.addEntry(feedId: fid);
+    await db.appendReadOps([
+      const ReadOp.feed(7),
+      ReadOp.entry(e1, 'unread'),
+      ReadOp.entry(e2, 'unread'),
+      ReadOp.entry(e3, 'read'),
+      const ReadOp.category(1),
+      const ReadOp.user(),
+    ]);
+
+    await puller.flushReadOps(client);
+
+    final puts = server.requests.where((r) => r.method == 'PUT').toList();
+    expect(puts.map((r) => r.url.path).toList(), [
+      '/v1/feeds/7/mark-all-as-read',
+      '/v1/entries',
+      '/v1/entries',
+      '/v1/categories/1/mark-all-as-read',
+      '/v1/users/42/mark-all-as-read',
+    ]);
+    expect(jsonDecode(puts[1].body), {
+      'entry_ids': [e1, e2],
+      'status': 'unread',
+    });
+    expect(jsonDecode(puts[2].body), {
+      'entry_ids': [e3],
+      'status': 'read',
+    });
+    expect(await db.pendingReadOps(), isEmpty);
+  });
+
+  test('flush failure keeps the remainder queued in order', () async {
+    await db.appendReadOps([
+      const ReadOp.feed(7),
+      const ReadOp.entry(11, 'read'),
+    ]);
+    server.failStatus = 500;
+    server.failPathPrefix = '/v1/entries';
+
+    await expectLater(
+      puller.flushReadOps(client),
+      throwsA(isA<MinifluxException>()),
+    );
+
+    final left = await db.pendingReadOps();
+    expect(left.single.kind, 'entry');
+    expect(left.single.id, 11);
+  });
+
+  test('pull flushes queued ops before mirroring server state', () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(feedId: fid, status: 'unread');
+    await db.appendReadOps([ReadOp.entry(eid, 'read')]);
+
+    await puller.pull(client);
+
+    final putIndex = server.requests.indexWhere(
+      (r) => r.method == 'PUT' && r.url.path == '/v1/entries',
+    );
+    final getIndex = server.requests.indexWhere(
+      (r) => r.url.path == '/v1/entries' && r.method == 'GET',
+    );
+    expect(putIndex, greaterThanOrEqualTo(0));
+    expect(putIndex, lessThan(getIndex));
+    expect((await db.articleById('mf-$eid'))!.isRead, true);
+  });
+}

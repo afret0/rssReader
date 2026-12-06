@@ -1,163 +1,163 @@
 import 'dart:convert';
 
-import 'package:drift/drift.dart' hide isNull;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
-import 'package:rss_reader/data/feed_fetcher.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/feed_manage_page.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 
-const twoItemBody = '''
-<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel><title>源</title>
-<item><title>一</title><guid>g1</guid><description>a</description></item>
-<item><title>二</title><guid>g2</guid><description>b</description></item>
-</channel></rss>
-''';
+import 'fake_miniflux_server.dart';
 
-http.Response okFeed() => http.Response.bytes(
-  utf8.encode(twoItemBody),
-  200,
-  headers: {'content-type': 'application/xml'},
-);
+typedef Fixture = (AppDb, FakeMinifluxServer, AppStore);
+
+Fixture fresh() {
+  final db = AppDb(NativeDatabase.memory());
+  final server = FakeMinifluxServer();
+  final store = AppStore(db, httpClient: MockClient(server.handle));
+  store.minifluxBaseUrl = 'http://fake';
+  store.minifluxUsername = 'u';
+  store.minifluxPassword = 'p';
+  return (db, server, store);
+}
 
 void main() {
-  test('editFeed url change keeps articles, resets etag, fetches incrementally',
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  test('editFeed url change writes server and keeps mirrored articles',
       () async {
-    final db = AppDb(NativeDatabase.memory());
-    final requests = <http.Request>[];
-    final store = AppStore(
-      db,
-      fetcher: FeedFetcher(db, client: MockClient((req) async {
-        requests.add(req);
-        return okFeed();
-      })),
+    final (db, server, store) = fresh();
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '源');
+    server.addEntry(feedId: fid, title: '一', status: 'read');
+    await store.refreshAll(manual: true);
+
+    await store.editFeed('mf-$fid', url: 'https://e.com/feed?limit=50');
+
+    expect(
+      server.feeds[fid]!['feed_url'],
+      'https://e.com/feed?limit=50',
     );
-    await db.insertFeed(FeedsCompanion.insert(
-      id: 'f1',
-      url: 'https://e.com/feed',
-      createAt: 1,
-      etag: const Value('W/"old"'),
-      lastModified: const Value('old-date'),
-    ));
-    await db.insertArticlesBatch([
-      ArticlesCompanion.insert(
-        id: 'a1',
-        feedId: 'f1',
-        guid: 'g1',
-        title: '一',
-        publishedAt: 1,
-        fetchedAt: 1,
-        isRead: const Value(true),
-      ),
-    ]);
-
-    await store.editFeed('f1', url: 'https://e.com/feed?limit=50');
-
-    final row = (await db.feedById('f1'))!;
+    final put = server.requests.lastWhere(
+      (r) => r.method == 'PUT' && r.url.path == '/v1/feeds/$fid',
+    );
+    final body = jsonDecode(put.body) as Map<String, dynamic>;
+    expect(body['feed_url'], 'https://e.com/feed?limit=50');
+    expect(body.containsKey('title'), isFalse);
+    final row = (await db.feedById('mf-$fid'))!;
     expect(row.url, 'https://e.com/feed?limit=50');
-    expect(requests.length, 2);
-    expect(
-      requests.every(
-        (r) => r.url.toString() == 'https://e.com/feed?limit=50',
-      ),
-      isTrue,
-    );
-    expect(
-      requests.every((r) => !r.headers.containsKey('If-None-Match')),
-      isTrue,
-    );
     final page = await db.articlesPage();
-    expect(page.length, 2);
-    expect(
-      page.firstWhere((r) => r.article.id == 'a1').article.isRead,
-      isTrue,
-    );
+    expect(page.single.article.isRead, isTrue);
     store.dispose();
     await db.close();
   });
 
-  test('editFeed to an already subscribed url is rejected', () async {
-    final db = AppDb(NativeDatabase.memory());
-    final store = AppStore(
-      db,
-      fetcher: FeedFetcher(db, client: MockClient((req) async {
-        throw StateError('no fetch expected');
-      })),
-    );
-    await db.insertFeed(FeedsCompanion.insert(
-      id: 'f1',
-      url: 'https://e.com/feed',
-      createAt: 1,
-    ));
-    await db.insertFeed(FeedsCompanion.insert(
-      id: 'f2',
-      url: 'https://e.com/other',
-      createAt: 1,
-    ));
+  test('editFeed to an already subscribed url is rejected before server',
+      () async {
+    final (db, server, store) = fresh();
+    final f1 = server.addFeed(url: 'https://e.com/feed');
+    server.addFeed(url: 'https://e.com/other');
+    await store.refreshAll(manual: true);
+    server.requests.clear();
 
     await expectLater(
-      store.editFeed('f1', url: 'https://e.com/other'),
+      store.editFeed('mf-$f1', url: 'https://e.com/other'),
       throwsA(predicate((e) => '$e'.contains('feed already subscribed'))),
     );
-    expect((await db.feedById('f1'))!.url, 'https://e.com/feed');
+    expect(server.requests, isEmpty);
+    expect((await db.feedById('mf-$f1'))!.url, 'https://e.com/feed');
     store.dispose();
     await db.close();
   });
 
-  test('editFeed with unchanged url patches title/group without fetching',
+  test('editFeed title and group write server feed and category', () async {
+    final (db, server, store) = fresh();
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '旧名');
+    await store.refreshAll(manual: true);
+
+    await store.editFeed('mf-$fid', title: '新名', groupName: '新组');
+
+    expect(server.feeds[fid]!['title'], '新名');
+    expect((server.feeds[fid]!['category'] as Map)['title'], '新组');
+    final row = (await db.feedById('mf-$fid'))!;
+    expect(row.title, '新名');
+    expect(row.groupName, '新组');
+    store.dispose();
+    await db.close();
+  });
+
+  test('addFeed creates missing category and mirrors the new feed', () async {
+    final (db, server, store) = fresh();
+    final feed = await store.addFeed('https://e.com/new', groupName: '新组');
+
+    expect(feed.url, 'https://e.com/new');
+    expect(feed.groupName, '新组');
+    final categoryPost = server.requests.firstWhere(
+      (r) => r.method == 'POST' && r.url.path == '/v1/categories',
+    );
+    expect(jsonDecode(categoryPost.body)['title'], '新组');
+    expect(server.feeds.values.any((f) => f['feed_url'] == 'https://e.com/new'),
+        isTrue);
+    store.dispose();
+    await db.close();
+  });
+
+  test('addFeed duplicate url is rejected before server', () async {
+    final (db, server, store) = fresh();
+    server.addFeed(url: 'https://e.com/feed');
+    await store.refreshAll(manual: true);
+    server.requests.clear();
+
+    await expectLater(
+      store.addFeed('https://e.com/feed'),
+      throwsA(predicate((e) => '$e'.contains('feed already subscribed'))),
+    );
+    expect(server.requests, isEmpty);
+    store.dispose();
+    await db.close();
+  });
+
+  test('removeFeed deletes on server; 404 falls back to local-only',
       () async {
-    final db = AppDb(NativeDatabase.memory());
-    final store = AppStore(
-      db,
-      fetcher: FeedFetcher(db, client: MockClient((req) async {
-        throw StateError('no fetch expected');
-      })),
-    );
-    await db.insertFeed(FeedsCompanion.insert(
-      id: 'f1',
-      url: 'https://e.com/feed',
-      createAt: 1,
-      etag: const Value('W/"old"'),
-    ));
+    final (db, server, store) = fresh();
+    final fid = server.addFeed(url: 'https://e.com/feed');
+    server.addEntry(feedId: fid);
+    await store.refreshAll(manual: true);
 
-    await store.editFeed(
-      'f1',
-      url: 'https://e.com/feed',
-      customTitle: '名',
-      groupName: '组',
-    );
+    await store.removeFeed('mf-$fid');
+    expect(server.feeds, isEmpty);
+    expect(await db.feedById('mf-$fid'), isNull);
+    expect(await db.articlesPage(), isEmpty);
 
-    final row = (await db.feedById('f1'))!;
-    expect(row.url, 'https://e.com/feed');
-    expect(row.customTitle, '名');
-    expect(row.groupName, '组');
-    expect(row.etag, 'W/"old"');
+    final gone = server.addFeed(url: 'https://e.com/gone');
+    await store.refreshAll(manual: true);
+    server.feeds.remove(gone);
+    await store.removeFeed('mf-$gone');
+    expect(await db.feedById('mf-$gone'), isNull);
     store.dispose();
     await db.close();
   });
 
-  testWidgets('settings entry opens manage page and url is editable',
+  testWidgets('settings entry opens manage page and url save writes server',
       (tester) async {
-    final db = AppDb(NativeDatabase.memory());
-    final store = AppStore(
-      db,
-      fetcher: FeedFetcher(db, client: MockClient((req) async => okFeed())),
-    );
+    final (db, server, store) = fresh();
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '源');
     await db.insertFeed(FeedsCompanion.insert(
-      id: 'f1',
+      id: 'mf-$fid',
+      serverId: Value(fid),
       url: 'https://e.com/feed',
       title: const Value('源'),
+      categoryId: const Value(1),
       createAt: 1,
     ));
     await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
 
     await tester.pumpWidget(MaterialApp(
       theme: buildRssTheme(Brightness.dark),
@@ -165,7 +165,7 @@ void main() {
     ));
     await tester.pump();
 
-    final manageButton = find.text('打开管理页').first;
+    final manageButton = find.text('打开管理页');
     await tester.scrollUntilVisible(
       manageButton,
       200,
@@ -197,8 +197,58 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
-    expect((await db.feedById('f1'))!.url, 'https://e.com/feed?limit=50');
+    expect(server.feeds[fid]!['feed_url'], 'https://e.com/feed?limit=50');
+    expect((await db.feedById('mf-$fid'))!.url, 'https://e.com/feed?limit=50');
     expect(find.text('https://e.com/feed?limit=50'), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('sidebar edit dialog keeps url read-only', (tester) async {
+    final (db, server, store) = fresh();
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '源');
+    await db.insertFeed(FeedsCompanion.insert(
+      id: 'mf-$fid',
+      serverId: Value(fid),
+      url: 'https://e.com/feed',
+      title: const Value('源'),
+      createAt: 1,
+    ));
+    final feed = (await db.feedById('mf-$fid'))!;
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => showFeedEditDialog(
+                context,
+                store: store,
+                feed: feed,
+                urlEditable: false,
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    final urlField = tester.widget<TextField>(fields.first);
+    expect(urlField.enabled, isFalse);
+    expect(urlField.controller!.text, 'https://e.com/feed');
+    final titleField = tester.widget<TextField>(fields.at(1));
+    expect(titleField.enabled, isNot(false));
+    expect(titleField.controller!.text, '源');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

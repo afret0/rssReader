@@ -6,14 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/bg_theme.dart';
-import '../data/opml.dart';
 import '../state/app_store.dart';
 import '../state/bg_state.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
 import 'feed_manage_page.dart';
-import 'miniflux_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -41,17 +39,6 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _minifluxPass;
   bool _hidePassword = true;
   bool _savingConfig = false;
-  String _syncProvider = '';
-  late final TextEditingController _s3Endpoint;
-  late final TextEditingController _s3Region;
-  late final TextEditingController _s3Bucket;
-  late final TextEditingController _s3Access;
-  late final TextEditingController _s3Secret;
-  late final TextEditingController _davUrl;
-  late final TextEditingController _davUser;
-  late final TextEditingController _davPass;
-  bool _hideSyncSecret = true;
-  bool _savingSync = false;
 
   AppStore get store => widget.store;
 
@@ -63,16 +50,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
-    final sync = store.sync;
-    _syncProvider = sync?.provider ?? '';
-    _s3Endpoint = TextEditingController(text: sync?.s3Endpoint ?? '');
-    _s3Region = TextEditingController(text: sync?.s3Region ?? '');
-    _s3Bucket = TextEditingController(text: sync?.s3Bucket ?? '');
-    _s3Access = TextEditingController(text: sync?.s3AccessKey ?? '');
-    _s3Secret = TextEditingController(text: sync?.s3SecretKey ?? '');
-    _davUrl = TextEditingController(text: sync?.webdavUrl ?? '');
-    _davUser = TextEditingController(text: sync?.webdavUser ?? '');
-    _davPass = TextEditingController(text: sync?.webdavPass ?? '');
   }
 
   @override
@@ -81,14 +58,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUrl.dispose();
     _minifluxUser.dispose();
     _minifluxPass.dispose();
-    _s3Endpoint.dispose();
-    _s3Region.dispose();
-    _s3Bucket.dispose();
-    _s3Access.dispose();
-    _s3Secret.dispose();
-    _davUrl.dispose();
-    _davUser.dispose();
-    _davPass.dispose();
     super.dispose();
   }
 
@@ -305,9 +274,15 @@ class _SettingsPageState extends State<SettingsPage> {
           'OPML',
           Row(
             children: [
-              TextButton(onPressed: _importOpml, child: const Text('导入')),
+              TextButton(
+                onPressed: store.minifluxConfigured ? _importOpml : null,
+                child: const Text('导入'),
+              ),
               const SizedBox(width: RssSpacing.sm),
-              TextButton(onPressed: _exportOpml, child: const Text('导出')),
+              TextButton(
+                onPressed: store.minifluxConfigured ? _exportOpml : null,
+                child: const Text('导出'),
+              ),
             ],
           ),
         ),
@@ -315,7 +290,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           '保留策略',
           Text(
-            '文章保留 90 天（按入库时间）',
+            '本地缓存保留 90 天（按入库时间），服务器不受影响',
             style: TextStyle(fontSize: 13, color: t.inkMuted),
           ),
         ),
@@ -323,7 +298,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _card(context, '订阅管理', [
         _row(
           context,
-          '本地订阅',
+          '服务器订阅',
           Row(
             children: [
               TextButton(
@@ -334,11 +309,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         Text(
-          '管理本 App 的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅。',
+          '管理服务器上的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅，查看抓取失败的源。改动对所有设备生效。',
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
-      _card(context, 'RSSHub 管理', [
+      _card(context, '服务器', [
         TextField(
           controller: _minifluxUrl,
           decoration: const InputDecoration(
@@ -378,20 +353,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     )
                   : const Text('保存并验证'),
             ),
-            const SizedBox(width: RssSpacing.md),
-            TextButton(
-              onPressed: store.minifluxConfigured ? _openMinifluxPage : null,
-              child: const Text('打开管理页'),
-            ),
           ],
         ),
         const SizedBox(height: RssSpacing.sm),
         Text(
-          '管理家里 Miniflux 采集端的订阅：列出全部源、标记 App 未订阅的源、删除后服务器停止抓取。',
+          '家里 Miniflux 采集端：负责抓取全部订阅源，App 从它拉取文章与已读状态，多设备自动一致。',
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
-      if (store.sync != null) _syncCard(context),
       _card(context, '关于', [
         FutureBuilder<String>(
           future: loadAppVersion(),
@@ -508,213 +477,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _syncCard(BuildContext context) {
-    final t = inkOf(context);
-    final sync = store.sync!;
-    return _card(context, '云同步', [
-      _row(
-        context, '方式',
-        DropdownButton<String>(
-          value: _syncProvider,
-          isExpanded: true,
-          underline: const SizedBox.shrink(),
-          style: TextStyle(fontSize: 13, color: t.ink),
-          dropdownColor: t.surface,
-          items: const [
-            DropdownMenuItem(value: '', child: Text('不启用')),
-            DropdownMenuItem(value: 's3', child: Text('S3 兼容对象存储')),
-            DropdownMenuItem(value: 'webdav', child: Text('WebDAV')),
-          ],
-          onChanged: (v) {
-            if (v != null) setState(() => _syncProvider = v);
-          },
-        ),
-      ),
-      if (_syncProvider == 's3') ...[
-        TextField(
-          controller: _s3Endpoint,
-          decoration: const InputDecoration(
-            labelText: 'Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Region,
-          decoration: const InputDecoration(
-            labelText: 'Region（如 cn-hangzhou，可留空）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Bucket,
-          decoration: const InputDecoration(labelText: 'Bucket'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Access,
-          decoration: const InputDecoration(labelText: 'AccessKey ID'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Secret,
-          obscureText: _hideSyncSecret,
-          decoration: InputDecoration(
-            labelText: 'AccessKey Secret',
-            suffixIcon: RssIconButton(
-              icon: _hideSyncSecret
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              label: _hideSyncSecret ? '显示密钥' : '隐藏密钥',
-              onPressed: () =>
-                  setState(() => _hideSyncSecret = !_hideSyncSecret),
-            ),
-          ),
-        ),
-      ],
-      if (_syncProvider == 'webdav') ...[
-        TextField(
-          controller: _davUrl,
-          decoration: const InputDecoration(
-            labelText: '服务器目录（如 https://dav.jianguoyun.com/dav/rssReader）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _davUser,
-          decoration: const InputDecoration(labelText: '账号'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _davPass,
-          obscureText: _hideSyncSecret,
-          decoration: InputDecoration(
-            labelText: '密码',
-            suffixIcon: RssIconButton(
-              icon: _hideSyncSecret
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              label: _hideSyncSecret ? '显示密码' : '隐藏密码',
-              onPressed: () =>
-                  setState(() => _hideSyncSecret = !_hideSyncSecret),
-            ),
-          ),
-        ),
-      ],
-      const SizedBox(height: RssSpacing.md),
-      ListenableBuilder(
-        listenable: sync,
-        builder: (context, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                FilledButton(
-                  onPressed: _savingSync ? null : _saveSyncConfig,
-                  child: _savingSync
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('保存并验证'),
-                ),
-                const SizedBox(width: RssSpacing.md),
-                TextButton(
-                  onPressed: sync.enabled && !sync.syncing && !_savingSync
-                      ? _syncNow
-                      : null,
-                  child: const Text('立即同步'),
-                ),
-              ],
-            ),
-            const SizedBox(height: RssSpacing.sm),
-            Text(
-              sync.syncing
-                  ? '同步中…'
-                  : sync.lastError.isNotEmpty
-                  ? '上次失败：${sync.lastError}'
-                  : sync.lastOkAt > 0
-                  ? '上次同步 ${fullTime(sync.lastOkAt)}'
-                  : '尚未同步',
-              style: TextStyle(
-                fontSize: 12,
-                color: sync.lastError.isNotEmpty && !sync.syncing
-                    ? t.danger
-                    : t.inkMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: RssSpacing.sm),
-      Text(
-        '订阅与已读状态云同步（不含文章正文）。各设备填同一存储即可，启动与每次刷新后自动同步。',
-        style: TextStyle(fontSize: 12, color: t.inkMuted),
-      ),
-    ]);
-  }
-
-  Future<void> _saveSyncConfig() async {
-    final sync = store.sync;
-    if (sync == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _savingSync = true);
-    try {
-      await sync.saveConfig(
-        provider: _syncProvider,
-        endpoint: _s3Endpoint.text,
-        region: _s3Region.text,
-        bucket: _s3Bucket.text,
-        accessKey: _s3Access.text,
-        secretKey: _s3Secret.text,
-        webdavUrl: _davUrl.text,
-        webdavUser: _davUser.text,
-        webdavPass: _davPass.text,
-      );
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            _syncProvider.isEmpty ? '已关闭云同步' : '已连接并保存同步配置',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: Text('$e')));
-    } finally {
-      if (mounted) setState(() => _savingSync = false);
-    }
-  }
-
-  Future<void> _syncNow() async {
-    final sync = store.sync;
-    if (sync == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    final result = await sync.syncNow();
-    if (!mounted) return;
-    if (result != null) {
-      await store.reloadArticles();
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            '同步完成：订阅 +${result.feedsAdded} -${result.feedsRemoved}，'
-            '已读应用 ${result.readsApplied} 条',
-          ),
-        ),
-      );
-    } else if (sync.syncing) {
-      messenger.showSnackBar(const SnackBar(content: Text('同步进行中')));
-    } else {
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(sync.lastError.isEmpty ? '同步未完成' : sync.lastError),
-        ),
-      );
-    }
-  }
-
   Future<void> _openFeedManage() async {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => FeedManagePage(store: store)),
@@ -743,13 +505,6 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _openMinifluxPage() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => MinifluxPage(store: store)),
-    );
-    if (mounted) _focus.requestFocus();
-  }
-
   Future<void> _importFont() async {
     final messenger = ScaffoldMessenger.of(context);
     final file = await FilePicker.pickFile(
@@ -773,31 +528,31 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (file == null) return;
     try {
-      final outcome = await importOpml(
-        store.db,
+      await store.importOpml(
         utf8.decode(await file.readAsBytes(), allowMalformed: true),
       );
-      await store.reloadArticles();
       messenger.showSnackBar(
-        SnackBar(
-          content: Text('导入 ${outcome.imported} 个订阅，跳过 ${outcome.skipped} 个'),
-        ),
+        const SnackBar(content: Text('已导入服务器（已存在的订阅自动跳过）')),
       );
-    } on OpmlFormatException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 
   Future<void> _exportOpml() async {
     final messenger = ScaffoldMessenger.of(context);
-    final xml = await exportOpml(store.db);
-    final target = await FilePicker.saveFile(
-      dialogTitle: '导出 OPML',
-      fileName: 'rssReader.opml',
-      bytes: Uint8List.fromList(utf8.encode(xml)),
-    );
-    if (target != null) {
-      messenger.showSnackBar(const SnackBar(content: Text('已导出 OPML')));
+    try {
+      final xml = await store.exportOpml();
+      final target = await FilePicker.saveFile(
+        dialogTitle: '导出 OPML',
+        fileName: 'rssReader.opml',
+        bytes: Uint8List.fromList(utf8.encode(xml)),
+      );
+      if (target != null) {
+        messenger.showSnackBar(const SnackBar(content: Text('已导出 OPML')));
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
   }
 }

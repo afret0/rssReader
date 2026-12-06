@@ -2,17 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
-import 'package:uuid/uuid.dart';
 
 import '../data/app_db.dart';
-import '../data/feed_fetcher.dart';
 import '../data/miniflux_client.dart';
-import 'sync_state.dart';
+import '../data/miniflux_puller.dart';
 
 enum ScopeKind { all, unread, feed, group }
 
@@ -37,9 +34,8 @@ class ViewScope {
 
 class AppStore extends ChangeNotifier {
   final AppDb db;
-  final FeedFetcher fetcher;
-  SyncState? sync;
-  static const _uuid = Uuid();
+  final MinifluxPuller puller;
+  final http.Client httpClient;
   static const refreshInterval = Duration(minutes: 30);
 
   static const darkKey = 'theme.dark';
@@ -79,7 +75,8 @@ class AppStore extends ChangeNotifier {
   bool refreshing = false;
   String? selectedArticleId;
   ArticleWithFeed? selected;
-  RefreshSummary? lastRefresh;
+  PullSummary? lastRefresh;
+  String lastRefreshError = '';
 
   Timer? _refreshTimer;
   Timer? _searchDebounce;
@@ -87,9 +84,17 @@ class AppStore extends ChangeNotifier {
   StreamSubscription? _feedsSub;
   StreamSubscription? _unreadSub;
   bool _disposed = false;
+  Future<void> _serverLane = Future.value();
 
-  AppStore(this.db, {FeedFetcher? fetcher})
-    : fetcher = fetcher ?? FeedFetcher(db);
+  AppStore(this.db, {MinifluxPuller? puller, http.Client? httpClient})
+    : puller = puller ?? MinifluxPuller(db),
+      httpClient = httpClient ?? http.Client();
+
+  Future<T> _serialized<T>(Future<T> Function() op) {
+    final run = _serverLane.then((_) => op());
+    _serverLane = run.then((_) {}, onError: (_) {});
+    return run;
+  }
 
   int get totalUnread => unreadByFeed.values.fold(0, (sum, n) => sum + n);
 
@@ -107,12 +112,7 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  String feedDisplayTitle(Feed f) =>
-      (f.customTitle != null && f.customTitle!.isNotEmpty)
-      ? f.customTitle!
-      : f.title.isNotEmpty
-      ? f.title
-      : f.url;
+  String feedDisplayTitle(Feed f) => f.title.isNotEmpty ? f.title : f.url;
 
   String scopeTitle() {
     switch (scope.kind) {
@@ -364,10 +364,22 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(scopeArticleKey, id);
     if (markRead && !row.isRead) {
       await db.setRead(id, true);
+      _pushEntryStatus(int.parse(id.substring(3)), 'read');
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
     _safeNotify();
+  }
+
+  void _pushEntryStatus(int entryId, String status) {
+    unawaited(_serialized(() async {
+      try {
+        await minifluxClient().setEntriesStatus([entryId], status);
+      } catch (e) {
+        await db.appendReadOps([ReadOp.entry(entryId, status)]);
+        debugPrint('skip, 已读推送失败转离线队列, entryId: $entryId, err: $e');
+      }
+    }));
   }
 
   void _patchItemRead(String id, bool value) {
@@ -384,6 +396,7 @@ class AppStore extends ChangeNotifier {
     if (item == null) return;
     final target = !item.article.isRead;
     await db.setRead(id, target);
+    _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
     _patchItemRead(id, target);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -398,113 +411,177 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<int> markAllReadInScope() async {
-    final n = await db.markAllRead(
-      feedId: scope.kind == ScopeKind.feed ? scope.feedId : null,
-      groupName: scope.kind == ScopeKind.group ? scope.groupName : null,
-      queryLower: query.isEmpty ? null : query,
+    final feedId = scope.kind == ScopeKind.feed ? scope.feedId : null;
+    final groupName = scope.kind == ScopeKind.group ? scope.groupName : null;
+    final queryLower = query.isEmpty ? null : query;
+    final changedIds = await db.markAllRead(
+      feedId: feedId,
+      groupName: groupName,
+      queryLower: queryLower,
     );
+    if (changedIds.isNotEmpty) {
+      final feed = feedId == null ? null : await db.feedById(feedId);
+      final categoryId = groupName == null
+          ? null
+          : feeds.where((f) => f.groupName == groupName).firstOrNull?.categoryId;
+      unawaited(_serialized(() async {
+        final entryOps = [
+          for (final id in changedIds)
+            ReadOp.entry(int.parse(id.substring(3)), 'read'),
+        ];
+        try {
+          final client = minifluxClient();
+          if (queryLower != null) {
+            for (var i = 0; i < entryOps.length; i += 100) {
+              final chunk = entryOps.skip(i).take(100).toList();
+              await client.setEntriesStatus(
+                [for (final op in chunk) op.id],
+                'read',
+              );
+            }
+          } else if (feed != null) {
+            await client.markFeedRead(feed.serverId);
+          } else if (categoryId != null) {
+            await client.markCategoryRead(categoryId);
+          } else {
+            await client.markUserRead(await client.userId());
+          }
+        } catch (e) {
+          final ops = queryLower != null
+              ? entryOps
+              : feed != null
+              ? [ReadOp.feed(feed.serverId)]
+              : categoryId != null
+              ? [ReadOp.category(categoryId)]
+              : [const ReadOp.user()];
+          await db.appendReadOps(ops);
+          debugPrint('skip, 全部已读推送失败转离线队列, count: ${ops.length}, err: $e');
+        }
+      }));
+    }
     await reloadArticles();
     _safeNotify();
-    return n;
+    return changedIds.length;
   }
 
-  Future<RefreshSummary> refreshAll({required bool manual}) async {
-    if (refreshing) {
-      return lastRefresh ??
-          RefreshSummary(
-            totalNew: 0,
-            failedFeeds: 0,
-            cleanedArticles: 0,
-            outcomes: [],
-          );
+  void _requireServer() {
+    if (!minifluxConfigured) {
+      throw MinifluxException('configure the Miniflux server in settings first');
     }
+  }
+
+  Future<PullSummary?> refreshAll({required bool manual}) async {
+    if (!minifluxConfigured || refreshing) return null;
     refreshing = true;
     _safeNotify();
-    final summary = await fetcher.refreshAll();
-    lastRefresh = summary;
+    PullSummary? summary;
+    try {
+      summary = await _serialized(() => puller.pull(minifluxClient()));
+      lastRefresh = summary;
+      lastRefreshError = '';
+    } catch (e) {
+      lastRefreshError = '$e';
+      debugPrint('fail, 拉取服务器失败, err: $e');
+    }
     await reloadArticles();
     refreshing = false;
     _safeNotify();
-    final s = sync;
-    if (s != null && s.enabled) {
-      final result = await s.syncNow();
-      if (result != null) {
-        await reloadArticles();
-        _safeNotify();
-      }
-    }
     return summary;
   }
 
   Future<void> refreshSingle(String feedId) async {
     final feed = await db.feedById(feedId);
-    if (feed == null) return;
-    await fetcher.refreshFeed(feed);
+    if (feed == null || !minifluxConfigured) return;
+    try {
+      await _serialized(() => puller.pull(minifluxClient(), feedId: feed.serverId));
+    } catch (e) {
+      lastRefreshError = '$e';
+      debugPrint('fail, 拉取单源失败, serverId: ${feed.serverId}, err: $e');
+    }
     await reloadArticles();
     _safeNotify();
   }
 
   Future<Feed> addFeed(String url, {String groupName = ''}) async {
-    final normalized = FeedFetcher.normalizeFeedUrl(url);
+    _requireServer();
+    final normalized = MinifluxClient.normalizeFeedUrl(url);
     final existing = await db.feedByUrl(normalized);
     if (existing != null) throw Exception('feed already subscribed');
-    final preview = await fetcher.fetchPreview(normalized);
-    final feed = FeedsCompanion.insert(
-      id: _uuid.v4(),
-      url: normalized,
-      title: Value(preview.title),
-      groupName: Value(groupName.trim()),
-      createAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    await db.insertFeed(feed);
-    final row = (await db.feedByUrl(normalized))!;
-    await fetcher.refreshFeed(row);
-    await reloadArticles();
-    _safeNotify();
-    return row;
+    return _serialized(() async {
+      final client = minifluxClient();
+      final group = groupName.trim();
+      final categories = await client.listCategories();
+      final match = categories.where((c) => c.title == group).firstOrNull;
+      final categoryId = match?.id ??
+          (group.isEmpty
+              ? categories.first.id
+              : await client.createCategory(group));
+      final serverId = await client.createFeed(normalized, categoryId);
+      await puller.pull(client);
+      await reloadArticles();
+      _safeNotify();
+      return (await db.feedById('mf-$serverId'))!;
+    });
   }
 
   Future<void> editFeed(
     String id, {
-    String? customTitle,
+    String? title,
     String? groupName,
     String? url,
   }) async {
-    var patch = FeedsCompanion(
-      customTitle: customTitle == null
-          ? const Value.absent()
-          : Value(customTitle.trim().isEmpty ? null : customTitle.trim()),
-      groupName: groupName == null
-          ? const Value.absent()
-          : Value(groupName.trim()),
-    );
-    var urlChanged = false;
+    _requireServer();
+    final current = (await db.feedById(id))!;
+    String? newUrl;
     if (url != null) {
-      final normalized = FeedFetcher.normalizeFeedUrl(url);
-      final current = (await db.feedById(id))!;
+      final normalized = MinifluxClient.normalizeFeedUrl(url);
       if (normalized != current.url) {
         final existing = await db.feedByUrl(normalized);
         if (existing != null) throw Exception('feed already subscribed');
-        await fetcher.fetchPreview(normalized);
-        patch = patch.copyWith(
-          url: Value(normalized),
-          etag: const Value(null),
-          lastModified: const Value(null),
-        );
-        urlChanged = true;
+        newUrl = normalized;
       }
     }
-    await db.patchFeed(id, patch);
-    if (urlChanged) {
-      final row = (await db.feedById(id))!;
-      await fetcher.refreshFeed(row);
+    final newTitle = title?.trim() ?? '';
+    final group = groupName?.trim();
+    final groupChanged = group != null && group != current.groupName;
+    final titleChanged = newTitle.isNotEmpty && newTitle != current.title;
+    if (!titleChanged && !groupChanged && newUrl == null) return;
+    await _serialized(() async {
+      final client = minifluxClient();
+      int? categoryId;
+      if (groupChanged) {
+        final categories = await client.listCategories();
+        final match = categories.where((c) => c.title == group).firstOrNull;
+        categoryId = match?.id ??
+            (group.isEmpty
+                ? categories.first.id
+                : await client.createCategory(group));
+      }
+      await client.updateFeed(
+        current.serverId,
+        title: titleChanged ? newTitle : null,
+        categoryId: categoryId,
+        feedUrl: newUrl,
+      );
+      await puller.pull(client);
       await reloadArticles();
-    }
-    _safeNotify();
+      _safeNotify();
+    });
   }
 
   Future<void> removeFeed(String id) async {
-    await db.deleteFeed(id);
+    _requireServer();
+    final feed = await db.feedById(id);
+    if (feed == null) return;
+    await _serialized(() async {
+      try {
+        await minifluxClient().deleteFeed(feed.serverId);
+      } on MinifluxException catch (e) {
+        if (e.statusCode != 404) rethrow;
+        debugPrint('hit, 服务器上已不存在该源, 仅删本地镜像, serverId: ${feed.serverId}');
+      }
+      await db.deleteFeed(id);
+    });
     if (scope.kind == ScopeKind.feed && scope.feedId == id) {
       await setScope(ViewScope.all);
     }
@@ -519,7 +596,13 @@ class AppStore extends ChangeNotifier {
   Future<void> renameGroup(String from, String to) async {
     final target = to.trim();
     if (target.isEmpty || target == from) return;
-    await db.renameGroup(from, target);
+    _requireServer();
+    final feed = feeds.where((f) => f.groupName == from).firstOrNull;
+    if (feed == null) return;
+    await _serialized(() async {
+      await minifluxClient().renameCategory(feed.categoryId, target);
+      await db.renameGroup(from, target);
+    });
     if (scope.kind == ScopeKind.group && scope.groupName == from) {
       scope = ViewScope(ScopeKind.group, groupName: target);
       await db.writeSetting(scopeGroupKey, target);
@@ -536,6 +619,17 @@ class AppStore extends ChangeNotifier {
             .toList()
           ..sort();
     return names;
+  }
+
+  Future<PullSummary?> importOpml(String xml) async {
+    _requireServer();
+    await _serialized(() => minifluxClient().importOpml(xml));
+    return refreshAll(manual: true);
+  }
+
+  Future<String> exportOpml() {
+    _requireServer();
+    return _serialized(() => minifluxClient().exportOpml());
   }
 
   Future<void> setDark(bool value) async {
@@ -572,7 +666,7 @@ class AppStore extends ChangeNotifier {
     baseUrl: minifluxBaseUrl,
     username: minifluxUsername,
     password: minifluxPassword,
-    client: httpClient,
+    client: httpClient ?? this.httpClient,
   );
 
   Future<void> saveMinifluxConfig({
@@ -596,12 +690,20 @@ class AppStore extends ChangeNotifier {
     } finally {
       if (httpClient == null) client.client.close();
     }
+    final serverChanged = normalized != minifluxBaseUrl ||
+        user != minifluxUsername ||
+        password != minifluxPassword;
     minifluxBaseUrl = normalized;
     minifluxUsername = user;
     minifluxPassword = password;
     await db.writeSetting(minifluxBaseUrlKey, normalized);
     await db.writeSetting(minifluxUsernameKey, user);
     await db.writeSetting(minifluxPasswordKey, password);
+    if (serverChanged) {
+      await db.wipeMirror();
+      await setScope(ViewScope.all);
+      unawaited(refreshAll(manual: false));
+    }
     _safeNotify();
   }
 
@@ -621,6 +723,7 @@ class AppStore extends ChangeNotifier {
     _searchDebounce?.cancel();
     _feedsSub?.cancel();
     _unreadSub?.cancel();
+    httpClient.close();
     super.dispose();
   }
 }

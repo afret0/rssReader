@@ -1,4 +1,6 @@
-import 'package:drift/drift.dart' hide isNull;
+import 'dart:convert';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
@@ -14,9 +16,12 @@ void main() {
     await db.close();
   });
 
+  var nextServerId = 1;
+
   Future<void> addFeed(String id, {String group = '', String? url}) async {
     await db.insertFeed(FeedsCompanion.insert(
       id: id,
+      serverId: Value(nextServerId++),
       url: url ?? 'https://example.com/$id.xml',
       groupName: Value(group),
       createAt: 1000,
@@ -26,7 +31,6 @@ void main() {
   Future<void> addArticle(
     String id, {
     String feedId = 'f1',
-    String? guid,
     String title = 'title',
     String plainLower = 'title',
     int publishedAt = 1000,
@@ -37,7 +41,6 @@ void main() {
       ArticlesCompanion.insert(
         id: id,
         feedId: feedId,
-        guid: guid ?? id,
         title: title,
         plainLower: Value(plainLower),
         publishedAt: publishedAt,
@@ -105,12 +108,23 @@ void main() {
     expect(barePct.single.article.id, 'a1');
   });
 
-  test('unique (feedId, guid) ignores duplicates', () async {
+  test('batch insert ignores id duplicates, upsert overwrites', () async {
     await addFeed('f1');
-    await addArticle('a1', guid: 'g1', title: 'first');
-    await addArticle('a2', guid: 'g1', title: 'dupe');
-    final rows = await db.articlesPage();
+    await addArticle('a1', title: 'first');
+    await addArticle('a1', title: 'dupe');
+    var rows = await db.articlesPage();
     expect(rows.single.article.title, 'first');
+    await db.upsertArticle(ArticlesCompanion.insert(
+      id: 'a1',
+      feedId: 'f1',
+      title: 'updated',
+      publishedAt: 1000,
+      fetchedAt: 1000,
+      changedAt: const Value(555),
+    ));
+    rows = await db.articlesPage();
+    expect(rows.single.article.title, 'updated');
+    expect(await db.maxArticleChangedAt(), 555);
   });
 
   test('markAllRead scoped and global, unread counts stream', () async {
@@ -121,13 +135,14 @@ void main() {
     await db.setRead('a2', true);
     var counts = await db.watchUnreadByFeed().first;
     expect(counts, {'f1': 1});
-    await db.markAllRead(feedId: 'f1');
+    expect(await db.markAllRead(feedId: 'f1'), ['a1']);
     counts = await db.watchUnreadByFeed().first;
     expect(counts, isEmpty);
     await db.setRead('a1', false);
     await db.setRead('a2', false);
-    final n = await db.markAllRead();
-    expect(n, 2);
+    final changed = await db.markAllRead();
+    expect(changed.toSet(), {'a1', 'a2'});
+    expect(await db.markAllRead(), isEmpty);
   });
 
   test('cleanup deletes unread older than 90d, keeps boundary', () async {
@@ -166,78 +181,55 @@ void main() {
     expect(await db.feedByUrl('https://example.com/none'), isNull);
   });
 
-  test('setRead stamps sync read records with feed url', () async {
-    await addFeed('f1', url: 'https://example.com/feed');
-    await addArticle('a1', guid: 'g1');
-    await db.setRead('a1', true, nowMs: 500);
-    var records = await db.allReadRecords();
-    expect(records.single.feedUrl, 'https://example.com/feed');
-    expect(records.single.guid, 'g1');
-    expect(records.single.isRead, true);
-    expect(records.single.updateAt, 500);
-    await db.setRead('a1', false, nowMs: 600);
-    records = await db.allReadRecords();
-    expect(records.single.isRead, false);
-    expect(records.single.updateAt, 600);
+  test('read op queue: ordered append, roundtrip, replace, corrupt reset',
+      () async {
+    expect(await db.pendingReadOps(), isEmpty);
+    await db.appendReadOps([
+      const ReadOp.feed(7),
+      const ReadOp.entry(11, 'unread'),
+      const ReadOp.category(3),
+      const ReadOp.user(),
+    ]);
+    await db.appendReadOps([const ReadOp.entry(12, 'read')]);
+    final ops = await db.pendingReadOps();
+    expect(ops.map((o) => o.kind).toList(),
+        ['feed', 'entry', 'category', 'user', 'entry']);
+    expect(ops[1].id, 11);
+    expect(ops[1].status, 'unread');
+    expect(ops[4].id, 12);
+    await db.setReadOps([const ReadOp.entry(13, 'read')]);
+    expect((await db.pendingReadOps()).single.id, 13);
+    await db.setReadOps([]);
+    expect(await db.pendingReadOps(), isEmpty);
+    await db.writeSetting(AppDb.pendingReadsKey, '{corrupt');
+    expect(await db.pendingReadOps(), isEmpty);
+    await db.writeSetting(
+      AppDb.pendingReadsKey,
+      jsonEncode([
+        {'t': 'entry', 'id': 1, 's': 'bogus'},
+        {'t': 'entry', 'id': 2, 's': 'read'},
+        {'t': 'wat'},
+      ]),
+    );
+    final salvaged = await db.pendingReadOps();
+    expect(salvaged.single.id, 2);
   });
 
-  test('markAllRead stamps records only for changed articles', () async {
+  test('wipeMirror clears feeds, articles, cursor and pending ops', () async {
     await addFeed('f1');
-    await addFeed('f2');
-    await addArticle('a1', feedId: 'f1');
-    await addArticle('a2', feedId: 'f2', isRead: true);
-    final n = await db.markAllRead(nowMs: 700);
-    expect(n, 1);
-    final records = await db.allReadRecords();
-    expect(records.single.guid, 'a1');
-    expect(records.single.updateAt, 700);
+    await addArticle('a1');
+    await db.writeSetting('miniflux.cursorMs', '123');
+    await db.appendReadOps([const ReadOp.user()]);
+    await db.writeSetting('bgTheme', 'keep-me');
+    await db.wipeMirror();
+    expect(await db.allFeeds(), isEmpty);
+    expect(await db.articlesPage(), isEmpty);
+    expect(await db.readSetting('miniflux.cursorMs'), '');
+    expect(await db.pendingReadOps(), isEmpty);
+    expect(await db.readSetting('bgTheme'), 'keep-me');
   });
 
-  test('deleteFeed writes tombstone and clears the feed read records',
-      () async {
-    await addFeed('f1', url: 'https://example.com/feed');
-    await addArticle('a1', guid: 'g1');
-    await db.setRead('a1', true, nowMs: 500);
-    await db.deleteFeed('f1', nowMs: 800);
-    final tombs = await db.allFeedTombstones();
-    expect(tombs.single.url, 'https://example.com/feed');
-    expect(tombs.single.deletedAt, 800);
-    expect(await db.allReadRecords(), isEmpty);
-  });
-
-  test('renameGroup stamps updateAt on moved feeds only', () async {
-    await addFeed('f1', group: 'old', url: 'https://example.com/1');
-    await addFeed('f2', group: 'new', url: 'https://example.com/2');
-    await db.renameGroup('old', 'new', nowMs: 900);
-    expect((await db.feedById('f1'))!.updateAt, 900);
-    expect((await db.feedById('f2'))!.updateAt, 0);
-  });
-
-  test('purgeSyncHistory prunes reads at 90d and tombs at 30d, keeps edge',
-      () async {
-    const now = 10000000000000;
-    await db.upsertReadRecord(
-      feedUrl: 'u',
-      guid: 'old',
-      isRead: true,
-      updateAt: now - retentionDays * dayMs - 1,
-    );
-    await db.upsertReadRecord(
-      feedUrl: 'u',
-      guid: 'edge',
-      isRead: true,
-      updateAt: now - retentionDays * dayMs,
-    );
-    await db.upsertFeedTombstone('t-old', now - feedTombstoneDays * dayMs - 1);
-    await db.upsertFeedTombstone('t-edge', now - feedTombstoneDays * dayMs);
-    final purged = await db.purgeSyncHistory(now);
-    expect(purged.reads, 1);
-    expect(purged.tombs, 1);
-    expect((await db.allReadRecords()).single.guid, 'edge');
-    expect((await db.allFeedTombstones()).single.url, 't-edge');
-  });
-
-  test('v1 to v2 migration adds sync tables and backfills', () async {
+  test('v1 to v3 migration wipes article mirror, keeps settings', () async {
     final old = AppDb(NativeDatabase.memory(setup: (raw) {
       raw.execute('CREATE TABLE feeds (id TEXT NOT NULL PRIMARY KEY, '
           'url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT \'\', '
@@ -254,6 +246,8 @@ void main() {
           'plain_lower TEXT NOT NULL DEFAULT \'\', '
           'published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL, '
           'is_read INTEGER NOT NULL DEFAULT 0)');
+      raw.execute('CREATE UNIQUE INDEX articles_feed_guid '
+          'ON articles (feed_id, guid)');
       raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
           'value TEXT NOT NULL)');
       raw.execute('PRAGMA user_version = 1');
@@ -262,17 +256,64 @@ void main() {
       raw.execute("INSERT INTO articles (id, feed_id, guid, title, "
           "published_at, fetched_at, is_read) "
           "VALUES ('a1', 'f1', 'g1', 't', 1, 222, 1)");
-      raw.execute("INSERT INTO articles (id, feed_id, guid, title, "
-          "published_at, fetched_at, is_read) "
-          "VALUES ('a2', 'f1', 'g2', 't', 1, 222, 0)");
+      raw.execute("INSERT INTO settings (key, value) VALUES ('bgTheme', 'x')");
     }));
-    final feeds = await old.allFeeds();
-    expect(feeds.single.updateAt, 111);
-    final reads = await old.allReadRecords();
-    expect(reads.single.feedUrl, 'https://e.com/x');
-    expect(reads.single.guid, 'g1');
-    expect(reads.single.isRead, true);
-    expect(reads.single.updateAt, 222);
+    expect(await old.allFeeds(), isEmpty);
+    expect(await old.articlesPage(), isEmpty);
+    expect(await old.readSetting('bgTheme'), 'x');
+    await old.insertFeed(FeedsCompanion.insert(
+      id: 'mf-9',
+      serverId: const Value(9),
+      url: 'https://e.com/new',
+      createAt: 1,
+    ));
+    expect((await old.feedById('mf-9'))!.serverId, 9);
+    await old.close();
+  });
+
+  test('v2 to v3 migration drops sync tables and wipes mirror', () async {
+    final old = AppDb(NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE feeds (id TEXT NOT NULL PRIMARY KEY, '
+          'url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT \'\', '
+          'custom_title TEXT, group_name TEXT NOT NULL DEFAULT \'\', '
+          'etag TEXT, last_modified TEXT, '
+          'last_fetch_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, '
+          'error_count INTEGER NOT NULL DEFAULT 0, '
+          'update_at INTEGER NOT NULL DEFAULT 0, '
+          'create_at INTEGER NOT NULL)');
+      raw.execute('CREATE TABLE articles (id TEXT NOT NULL PRIMARY KEY, '
+          'feed_id TEXT NOT NULL REFERENCES feeds (id), '
+          'guid TEXT NOT NULL, title TEXT NOT NULL, '
+          'link TEXT NOT NULL DEFAULT \'\', author TEXT NOT NULL DEFAULT \'\', '
+          'content_html TEXT NOT NULL DEFAULT \'\', '
+          'plain TEXT NOT NULL DEFAULT \'\', '
+          'plain_lower TEXT NOT NULL DEFAULT \'\', '
+          'published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL, '
+          'is_read INTEGER NOT NULL DEFAULT 0)');
+      raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
+          'value TEXT NOT NULL)');
+      raw.execute('CREATE TABLE article_reads (feed_url TEXT NOT NULL, '
+          'guid TEXT NOT NULL, is_read INTEGER NOT NULL, '
+          'update_at INTEGER NOT NULL, PRIMARY KEY (feed_url, guid))');
+      raw.execute('CREATE TABLE feed_tombstones (url TEXT NOT NULL PRIMARY KEY, '
+          'update_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL)');
+      raw.execute('PRAGMA user_version = 2');
+      raw.execute("INSERT INTO feeds (id, url, create_at, update_at) "
+          "VALUES ('f1', 'https://e.com/x', 111, 111)");
+      raw.execute("INSERT INTO articles (id, feed_id, guid, title, "
+          "published_at, fetched_at) VALUES ('a1', 'f1', 'g1', 't', 1, 222)");
+      raw.execute("INSERT INTO article_reads VALUES ('https://e.com/x', 'g1', 1, 5)");
+      raw.execute("INSERT INTO feed_tombstones VALUES ('t', 1, 1)");
+    }));
+    expect(await old.allFeeds(), isEmpty);
+    expect(await old.articlesPage(), isEmpty);
+    final tables = await old
+        .customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table' "
+          "AND name IN ('article_reads', 'feed_tombstones')",
+        )
+        .get();
+    expect(tables, isEmpty);
     await old.close();
   });
 }

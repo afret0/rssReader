@@ -9,6 +9,7 @@ import '../state/bg_state.dart';
 import '../update/update_prefs.dart';
 import '../window_setup.dart';
 import 'article_list.dart';
+import 'feed_manage_page.dart';
 import 'reader.dart';
 import 'rss_widgets.dart';
 import 'settings.dart';
@@ -244,121 +245,13 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Future<void> _feedDialog({Feed? feed}) async {
-    final url = TextEditingController(text: feed?.url ?? '');
-    final title = TextEditingController(text: feed?.customTitle ?? '');
-    final group = TextEditingController(text: feed?.groupName ?? '');
-    var busy = false;
-    String? error;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) {
-          final t = inkOf(dialogContext);
-          Future<void> submit() async {
-            if (busy) return;
-            setDialogState(() {
-              busy = true;
-              error = null;
-            });
-            try {
-              if (feed == null) {
-                await store.addFeed(url.text, groupName: group.text);
-              } else {
-                await store.editFeed(
-                  feed.id,
-                  customTitle: title.text,
-                  groupName: group.text,
-                );
-              }
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-            } catch (e) {
-              setDialogState(() {
-                busy = false;
-                error = e.toString().replaceFirst('Exception: ', '');
-              });
-            }
-          }
-
-          InputDecoration deco(String label) => InputDecoration(
-            labelText: label,
-            isDense: true,
-            border: const OutlineInputBorder(),
-          );
-          return AlertDialog(
-            backgroundColor: t.surface,
-            title: Text(
-              feed == null ? '添加订阅' : '编辑订阅',
-              style: TextStyle(fontSize: 16, color: t.ink),
-            ),
-            content: SizedBox(
-              width: 420,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: url,
-                    enabled: feed == null,
-                    autofocus: feed == null,
-                    decoration: deco('Feed URL（RSS / Atom / RSSHub）'),
-                    onSubmitted: (_) {
-                      url.clearComposing();
-                      submit();
-                    },
-                  ),
-                  const SizedBox(height: RssSpacing.md),
-                  TextField(
-                    controller: title,
-                    autofocus: feed != null,
-                    decoration: deco('显示名称（可空，默认用源标题）'),
-                    onSubmitted: (_) {
-                      title.clearComposing();
-                      submit();
-                    },
-                  ),
-                  const SizedBox(height: RssSpacing.md),
-                  TextField(
-                    controller: group,
-                    decoration: deco('分组（可空）'),
-                    onSubmitted: (_) {
-                      group.clearComposing();
-                      submit();
-                    },
-                  ),
-                  if (error != null) ...[
-                    const SizedBox(height: RssSpacing.md),
-                    Text(
-                      error!,
-                      style: TextStyle(fontSize: 12, color: t.danger),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: busy ? null : () => Navigator.pop(dialogContext),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: busy ? null : submit,
-                child: busy
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(feed == null ? '添加' : '保存'),
-              ),
-            ],
-          );
-        },
-      ),
+  Future<void> _feedDialog({Feed? feed}) {
+    return showFeedEditDialog(
+      context,
+      store: store,
+      feed: feed,
+      urlEditable: feed == null,
     );
-    url.dispose();
-    title.dispose();
-    group.dispose();
   }
 
   Future<void> _deleteFeed(Feed feed) async {
@@ -369,7 +262,7 @@ class _HomeShellState extends State<HomeShell> {
         backgroundColor: t.surface,
         title: Text('删除订阅', style: TextStyle(fontSize: 16, color: t.ink)),
         content: Text(
-          '将同时删除「${store.feedDisplayTitle(feed)}」的全部文章，确定删除？',
+          '将从服务器删除「${store.feedDisplayTitle(feed)}」，服务器停止抓取该源，所有设备的订阅与本地文章缓存一并移除，确定删除？',
           style: TextStyle(fontSize: 13, color: t.inkMuted),
         ),
         actions: [

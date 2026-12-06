@@ -138,26 +138,27 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
 | `https://www.theverge.com/rss/index.xml` | The Verge |
 
-### 路径 B：加进 rssReader App（本仓库客户端）
+### 路径 B：rssReader App（本仓库客户端，1.0.6 起 Miniflux 后端模式）
 
-**注意：本 App 是客户端直抓、无服务端，feed URL 必须从运行 App 的设备可达。** RSSHub/Miniflux 本身只监听服务器回环，手机/电脑抓不到 `127.0.0.1:1200`。
+**2026-12-06 拍板：App 不再客户端直抓，改为 app ← Miniflux ← RSSHub。** 服务器是唯一权威：订阅、分组、已读状态都在 Miniflux 上，App 只从服务器拉取镜像到本地 SQLite（离线可读、中文搜索走本地 plainLower+instr——服务器 Postgres english 分词对中文无效）。多设备一致性由服务器天然保证，原 S3/WebDAV 云同步已随 1.0.6 撤下。
 
-**2026-12-06 已按方案 1 暴露 RSSHub**：frpc 加了 `rss-rsshub-1200`（127.0.0.1:1200 → ECS 11200），App 里 feed URL 前缀用 **`http://121.40.66.234:11200`**（已实测 readhub/topic 200、30 条 item）。RSSHub 由此无鉴权公开到公网，介意在 ECS 安全组限源 IP。两种暴露方式备查：
+配置：设置 → 「服务器」卡片，填 Miniflux 地址（frp 公网 `http://121.40.66.234:18080`，家里局域网 `http://192.168.31.122:8080`）与账号密码（`.env` 里的 admin），点「保存并验证」（走 `GET /v1/me` 验通才落库，密码明文存本地 settings 表不上云）。换服务器/账号会清空本地镜像重新拉取。CORS 为 `*`，web 端可直连。
+
+- **刷新只拉服务器最新**（`GET /v1/entries?order=changed_at&direction=asc&changed_after=<游标>`，100/页增量），不触发服务器抓取；服务器自己每小时轮询。启动 + 手动 + 每 30 分钟。
+- **订阅管理**（设置 → 订阅管理 → 打开管理页）：整表展示服务器全部订阅（`GET /v1/feeds` 上游无分页、全量返回，是既有分页契约的例外）；编辑（含 URL）/删除/添加都直接写服务器（PUT/DELETE/POST），对所有设备生效；抓取失败的源带红色徽标（失败次数 + 最近错误）。分组 = Miniflux 分类 1:1，重命名分组写服务器分类。侧栏「编辑订阅」弹窗 URL 仍只读。
+- 已读/全部已读即时推服务器（单条 `PUT /v1/entries`、按源/分类/用户 `mark-all-as-read`）；离线时进本地队列，下次联网按序补推。
+- OPML 导入导出走服务器（`POST /v1/import`（重复 URL 自动跳过）/ `GET /v1/export`），不再需要 `127.0.0.1:1200` → 公网前缀替换。
+- 本地文章缓存仍按入库时间（服务器 created_at）保留 90 天，未读也删，只影响本地、不动服务器。
+- 升级 1.0.6 时本地旧直抓文章库整体清空（保留外观等 settings），首次配置后从服务器重建镜像。
+
+**RSSHub 对 App 不再需要直接可达**（App 只连 Miniflux 18080）；下文 frp 暴露 11200 的配置保留给其它直抓客户端用。
+
+**2026-12-06 已按方案 1 暴露 RSSHub**：frpc 加了 `rss-rsshub-1200`（127.0.0.1:1200 → ECS 11200），直抓客户端 feed URL 前缀用 **`http://121.40.66.234:11200`**（已实测 readhub/topic 200、30 条 item）。RSSHub 由此无鉴权公开到公网，介意在 ECS 安全组限源 IP。两种暴露方式备查：
 
 1. **frp 公网**（在外也能用）：`/etc/frp/frpc.toml` 加一段 tcp 代理（照抄 `rss-miniflux-8080` 那段，`localPort = 1200`、选个空闲 `remotePort`），重启 frpc；feed URL 用 `http://121.40.66.234:<remotePort>/...`。注意这会把 RSSHub 公开到公网（无鉴权），介意的话在 ECS 上加防火墙限源 IP。坑：ssh 本身走 frp，`systemctl restart frpc` 会掐断当前 ssh 连接（`closed by remote host`），属预期，重连再验证即可。
 2. **仅家里局域网**：compose 里 RSSHub 的 `LISTEN_INADDR_ANY` 改 `"1"`（监听 0.0.0.0）后 `docker compose up -d rsshub`；feed URL 用 `http://192.168.31.122:1200/...`（WSL mirrored，家里 IP 变了跟着变）。
 
-从 Miniflux 导 OPML 给 App 用时（设置 → 导出），记得把 `127.0.0.1:1200` 批量替换成 `121.40.66.234:11200`。
-
-改已订阅源的 URL（如给 readhub 补 `?limit=50`）：设置 → 订阅管理 → 打开管理页 → 编辑，URL 可直接改，已入库文章保留、保存后立即增量抓取；侧栏右键的「编辑订阅」弹窗 URL 只读，改不了。
-
-### App 内管理服务器订阅（RSSHub 管理页）
-
-设置 → 「RSSHub 管理」卡片：填 Miniflux 地址（frp 公网 `http://121.40.66.234:18080`，家里局域网 `http://192.168.31.122:8080`）与账号密码（`.env` 里的 admin），点「保存并验证」（走 `GET /v1/me` 验通才落库，密码存本地 settings 表），再「打开管理页」：
-
-- 列出服务器全部订阅（`GET /v1/feeds`；该 API 上游无分页、一次全量返回，管理页整表展示），标记 **App 未订阅** 的源——按 URL 匹配，`127.0.0.1:1200` 与 `121.40.66.234:11200` 两个 RSSHub 前缀视为同一源。
-- 抓取失败的源带红色徽标（失败次数 + 最近错误信息），方便清理死源。
-- 删除走 `DELETE /v1/feeds/<id>`：Miniflux 停止抓取并删其库存文章，**不影响 App 本地已入库文章**；行尾删除按钮 / 右键（移动端长按）菜单均可，删除前有确认弹窗。
+给服务器加源时 RSSHub URL 用服务器视角的 `http://127.0.0.1:1200/...`（容器网络内可达），改 readhub 条数补 `?limit=50` 同理在订阅管理页改 URL 即可。
 
 ## b站 Cookie 维护
 
@@ -179,12 +180,12 @@ docker exec rss-postgres-1 psql -U miniflux -tAc \
 备份（在服务器上打包后 scp 回 mac）：
 
 ```bash
-d=/tmp/rss_backup_$(date +%F); mkdir -p $d
+d=/tmp/rss_backup_$(date +%F_%H%M); mkdir -p $d
 docker exec rss-postgres-1 pg_dump -U miniflux -d miniflux | gzip > $d/miniflux.sql.gz
-cp /opt/rss/compose.yaml /opt/rss/.env /opt/rss/bili_cookie.env /opt/rss/feeds_rewritten.opml.xml $d/
+cp /opt/rss/compose.yaml /opt/rss/.env /opt/rss/bili_cookie.env /opt/rss/feeds_rewritten.opml.xml /etc/frp/frpc.toml $d/
 cd /tmp && tar czf $(basename $d).tar.gz $(basename $d)
 ```
 
-恢复：解包到 `/opt/rss` → `docker compose up -d` → `gunzip -c miniflux.sql.gz | docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。
+恢复：解包，配置回 `/opt/rss`（`frpc.toml` 回 `/etc/frp/`）→ `docker compose up -d` → `gunzip -c miniflux.sql.gz | docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。
 
-首次全量备份在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`（含凭据，勿外传）。
+备份含 `/etc/frp/frpc.toml`（frp 端口映射，迁移必需）；同日多次备份文件名带 `_HHMM` 时间戳，不覆盖旧包。首次全量备份在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`（含凭据，勿外传）。
