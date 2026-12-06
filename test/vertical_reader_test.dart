@@ -320,6 +320,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(inner().position.pixels, greaterThan(0));
     expect(store.selectedArticleId, 'mf-1');
+    expect((await store.db.articleById('mf-1'))!.isRead, isTrue);
 
     var flipped = false;
     for (var i = 0; i < 20 && !flipped; i++) {
@@ -328,6 +329,51 @@ void main() {
       flipped = store.selectedArticleId == 'mf-2';
     }
     expect(flipped, isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('medium article marks read at bottom shorter than title', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longSecond: 9);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    final pane = find.byKey(const ValueKey('mf-2'));
+    final scrollView = find.descendant(
+      of: pane,
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView).controller!;
+    final max = inner().position.maxScrollExtent;
+    final titleHeight = tester
+        .getSize(
+          find.descendant(
+            of: pane,
+            matching: find.textContaining('T2', findRichText: true),
+          ),
+        )
+        .height;
+    expect(max, greaterThan(0), reason: 'max=$max title=$titleHeight');
+    expect(max, lessThan(titleHeight), reason: 'max=$max title=$titleHeight');
+    expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
+
+    inner().jumpTo(max);
+    await tester.pumpAndSettle();
+    expect((await store.db.articleById('mf-2'))!.isRead, isTrue);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

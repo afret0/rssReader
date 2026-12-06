@@ -597,7 +597,12 @@ class _ReaderPaneState extends State<ReaderPane> {
     }
     final box = _titleKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    if (position.pixels >= box.size.height) {
+    final threshold = clampDouble(
+      box.size.height,
+      0,
+      position.maxScrollExtent,
+    );
+    if (position.pixels >= threshold) {
       _readFired = true;
       widget.onReadThreshold!();
     }
