@@ -15,6 +15,7 @@ class Feeds extends Table {
   IntColumn get lastFetchAt => integer().withDefault(const Constant(0))();
   TextColumn get lastError => text().nullable()();
   IntColumn get createAt => integer()();
+  IntColumn get updateAt => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -49,6 +50,24 @@ class Settings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
+class ArticleReads extends Table {
+  TextColumn get feedUrl => text()();
+  TextColumn get guid => text()();
+  BoolColumn get isRead => boolean()();
+  IntColumn get updateAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {feedUrl, guid};
+}
+
+class FeedTombstones extends Table {
+  TextColumn get url => text()();
+  IntColumn get deletedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {url};
+}
+
 class ArticleWithFeed {
   final Article article;
   final Feed feed;
@@ -57,8 +76,10 @@ class ArticleWithFeed {
 
 const int articlePageLength = 200;
 const int retentionDays = 90;
+const int feedTombstoneDays = 30;
+const int dayMs = 24 * 3600 * 1000;
 
-@DriftDatabase(tables: [Feeds, Articles, Settings])
+@DriftDatabase(tables: [Feeds, Articles, Settings, ArticleReads, FeedTombstones])
 class AppDb extends _$AppDb {
   AppDb(super.executor);
 
@@ -77,12 +98,26 @@ class AppDb extends _$AppDb {
       );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
+        },
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.addColumn(feeds, feeds.updateAt);
+            await m.createTable(articleReads);
+            await m.createTable(feedTombstones);
+            await customStatement(
+                'UPDATE feeds SET update_at = create_at WHERE update_at = 0');
+            await customStatement(
+                'INSERT INTO article_reads (feed_url, guid, is_read, update_at) '
+                'SELECT f.url, a.guid, a.is_read, a.fetched_at '
+                'FROM articles a JOIN feeds f ON f.id = a.feed_id '
+                'WHERE a.is_read = 1');
+          }
         },
       );
 
@@ -109,14 +144,29 @@ class AppDb extends _$AppDb {
   Future<void> patchFeed(String id, FeedsCompanion patch) =>
       (update(feeds)..where((t) => t.id.equals(id))).write(patch);
 
-  Future<void> deleteFeed(String id) async {
+  Future<void> deleteFeed(String id, {int? nowMs}) async {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final feed = await feedById(id);
     await (delete(articles)..where((t) => t.feedId.equals(id))).go();
     await (delete(feeds)..where((t) => t.id.equals(id))).go();
+    if (feed != null) {
+      await into(feedTombstones).insertOnConflictUpdate(
+        FeedTombstonesCompanion.insert(url: feed.url, deletedAt: now),
+      );
+      await (delete(articleReads)
+            ..where((t) => t.feedUrl.equals(feed.url)))
+          .go();
+    }
   }
 
-  Future<void> renameGroup(String from, String to) =>
-      (update(feeds)..where((t) => t.groupName.equals(from)))
-          .write(FeedsCompanion(groupName: Value(to)));
+  Future<void> renameGroup(String from, String to, {int? nowMs}) =>
+      (update(feeds)..where((t) => t.groupName.equals(from))).write(
+        FeedsCompanion(
+          groupName: Value(to),
+          updateAt:
+              Value(nowMs ?? DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
 
   Stream<Map<String, int>> watchUnreadByFeed() {
     final count = articles.id.count();
@@ -208,28 +258,79 @@ class AppDb extends _$AppDb {
     return (select(articles)..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
-  Future<void> setRead(String id, bool value) =>
-      (update(articles)..where((t) => t.id.equals(id)))
-          .write(ArticlesCompanion(isRead: Value(value)));
+  Future<void> setRead(String id, bool value, {int? nowMs}) async {
+    final n = await (update(articles)..where((t) => t.id.equals(id)))
+        .write(ArticlesCompanion(isRead: Value(value)));
+    if (n == 0) return;
+    await _stampReads(
+      [(feedUrl: '', guid: id, isRead: value)],
+      nowMs ?? DateTime.now().millisecondsSinceEpoch,
+      byId: true,
+    );
+  }
+
+  Future<void> _stampReads(
+    List<({String feedUrl, String guid, bool isRead})> entries,
+    int now, {
+    bool byId = false,
+  }) async {
+    if (entries.isEmpty) return;
+    if (byId) {
+      await transaction(() async {
+        for (final e in entries) {
+          await customStatement(
+            'INSERT INTO article_reads (feed_url, guid, is_read, update_at) '
+            'SELECT f.url, a.guid, ?, ? FROM articles a '
+            'JOIN feeds f ON f.id = a.feed_id WHERE a.id = ? '
+            'ON CONFLICT(feed_url, guid) DO UPDATE SET '
+            'is_read = excluded.is_read, update_at = excluded.update_at',
+            [e.isRead ? 1 : 0, now, e.guid],
+          );
+        }
+      });
+      return;
+    }
+    await batch((b) {
+      for (final e in entries) {
+        b.insert(
+          articleReads,
+          ArticleReadsCompanion.insert(
+            feedUrl: e.feedUrl,
+            guid: e.guid,
+            isRead: e.isRead,
+            updateAt: now,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+      }
+    });
+  }
 
   Future<int> markAllRead({
     String? feedId,
     String? groupName,
     String? queryLower,
+    int? nowMs,
   }) async {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final scopeIds = await _scopeArticleIds(
       feedId: feedId,
       groupName: groupName,
       queryLower: queryLower,
     );
-    if (scopeIds == null) {
-      return (update(articles)..where((t) => t.isRead.equals(false)))
-          .write(const ArticlesCompanion(isRead: Value(true)));
+    final q = update(articles)..where((t) => t.isRead.equals(false));
+    if (scopeIds != null) {
+      if (scopeIds.isEmpty) return 0;
+      q.where((t) => t.id.isIn(scopeIds));
     }
-    if (scopeIds.isEmpty) return 0;
-    return (update(articles)
-          ..where((t) => t.id.isIn(scopeIds) & t.isRead.equals(false)))
-        .write(const ArticlesCompanion(isRead: Value(true)));
+    final changed =
+        await q.writeReturning(const ArticlesCompanion(isRead: Value(true)));
+    await _stampReads(
+      [for (final r in changed) (feedUrl: '', guid: r.id, isRead: true)],
+      now,
+      byId: true,
+    );
+    return changed.length;
   }
 
   Future<List<String>?> _scopeArticleIds({
@@ -301,5 +402,79 @@ class AppDb extends _$AppDb {
     return (select(settings)..where((t) => t.key.equals(key)))
         .watchSingleOrNull()
         .map((row) => row?.value);
+  }
+
+  Future<List<Feed>> allFeeds() => select(feeds).get();
+
+  Future<List<ArticleRead>> allReadRecords() => select(articleReads).get();
+
+  Future<List<FeedTombstone>> allFeedTombstones() =>
+      select(feedTombstones).get();
+
+  Future<List<ArticleRead>> readRecordsForFeed(String feedUrl) =>
+      (select(articleReads)..where((t) => t.feedUrl.equals(feedUrl))).get();
+
+  Future<void> upsertReadRecord({
+    required String feedUrl,
+    required String guid,
+    required bool isRead,
+    required int updateAt,
+  }) =>
+      into(articleReads).insertOnConflictUpdate(
+        ArticleReadsCompanion.insert(
+          feedUrl: feedUrl,
+          guid: guid,
+          isRead: isRead,
+          updateAt: updateAt,
+        ),
+      );
+
+  Future<int> applyArticleRead({
+    required String feedUrl,
+    required String guid,
+    required bool isRead,
+  }) {
+    return customUpdate(
+      'UPDATE articles SET is_read = ? WHERE guid = ? '
+      'AND feed_id IN (SELECT id FROM feeds WHERE url = ?)',
+      variables: [
+        Variable<bool>(isRead),
+        Variable<String>(guid),
+        Variable<String>(feedUrl),
+      ],
+      updates: {articles},
+      updateKind: UpdateKind.update,
+    );
+  }
+
+  Future<void> deleteReadRecord(String feedUrl, String guid) =>
+      (delete(articleReads)
+            ..where((t) => t.feedUrl.equals(feedUrl) & t.guid.equals(guid)))
+          .go();
+
+  Future<int> deleteReadRecordsForFeed(String feedUrl) =>
+      (delete(articleReads)..where((t) => t.feedUrl.equals(feedUrl))).go();
+
+  Future<void> upsertFeedTombstone(String url, int deletedAt) =>
+      into(feedTombstones).insertOnConflictUpdate(
+        FeedTombstonesCompanion.insert(url: url, deletedAt: deletedAt),
+      );
+
+  Future<void> deleteFeedTombstone(String url) =>
+      (delete(feedTombstones)..where((t) => t.url.equals(url))).go();
+
+  Future<List<Article>> articlesOfFeed(String feedId) =>
+      (select(articles)..where((t) => t.feedId.equals(feedId))).get();
+
+  Future<({int reads, int tombs})> purgeSyncHistory(int nowMs) async {
+    final reads = await (delete(articleReads)
+          ..where((t) =>
+              t.updateAt.isSmallerThanValue(nowMs - retentionDays * dayMs)))
+        .go();
+    final tombs = await (delete(feedTombstones)
+          ..where((t) => t.deletedAt
+              .isSmallerThanValue(nowMs - feedTombstoneDays * dayMs)))
+        .go();
+    return (reads: reads, tombs: tombs);
   }
 }

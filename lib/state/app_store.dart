@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import '../data/app_db.dart';
 import '../data/feed_fetcher.dart';
 import '../data/miniflux_client.dart';
+import 'sync_state.dart';
 
 enum ScopeKind { all, unread, feed, group }
 
@@ -37,6 +38,7 @@ class ViewScope {
 class AppStore extends ChangeNotifier {
   final AppDb db;
   final FeedFetcher fetcher;
+  SyncState? sync;
   static const _uuid = Uuid();
   static const refreshInterval = Duration(minutes: 30);
 
@@ -423,6 +425,14 @@ class AppStore extends ChangeNotifier {
     await reloadArticles();
     refreshing = false;
     _safeNotify();
+    final s = sync;
+    if (s != null && s.enabled) {
+      final result = await s.syncNow();
+      if (result != null) {
+        await reloadArticles();
+        _safeNotify();
+      }
+    }
     return summary;
   }
 
