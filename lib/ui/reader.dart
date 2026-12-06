@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import 'package:http/http.dart' as http;
 import '../data/app_db.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
+import 'image_fallback.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -921,7 +923,7 @@ class _ReaderPaneState extends State<ReaderPane> {
             onLoaded: () {
               if (_needAnchor) _scheduleAnchor();
             },
-            onOpen: () => _openLink(block.imageUrl),
+            onOpen: (url) => _openLink(url),
           ),
         );
       case BlockKind.pre:
@@ -1170,15 +1172,62 @@ class _ReaderPaneState extends State<ReaderPane> {
   }
 }
 
-class _ImageBlock extends StatelessWidget {
+class _ImageBlock extends StatefulWidget {
   final String url;
   final VoidCallback onLoaded;
-  final VoidCallback onOpen;
+  final void Function(String url) onOpen;
   const _ImageBlock({
     required this.url,
     required this.onLoaded,
     required this.onOpen,
   });
+
+  @override
+  State<_ImageBlock> createState() => _ImageBlockState();
+}
+
+class _ImageBlockState extends State<_ImageBlock> {
+  late String _activeUrl = widget.url;
+  late List<String> _fallbackL = imageUrlFallbackL(widget.url);
+  int _attempt = 0;
+  bool _fallbackDoneLogged = false;
+  bool _gaveUpLogged = false;
+
+  @override
+  void didUpdateWidget(_ImageBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _activeUrl = widget.url;
+      _fallbackL = imageUrlFallbackL(widget.url);
+      _attempt = 0;
+      _fallbackDoneLogged = false;
+      _gaveUpLogged = false;
+    }
+  }
+
+  void _onImageError(Object error) {
+    final failedUrl = _activeUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _activeUrl != failedUrl) return;
+      if (_attempt >= _fallbackL.length) {
+        if (!_gaveUpLogged) {
+          _gaveUpLogged = true;
+          developer.log(
+            'fail, 图片加载失败且兜底已用尽, url: $_activeUrl, attempt: ${_attempt + 1}, err: $error',
+          );
+        }
+        return;
+      }
+      final next = _fallbackL[_attempt];
+      developer.log(
+        'hit, 图片加载失败换兜底重试, attempt: ${_attempt + 1}, $_activeUrl -> $next, err: $error',
+      );
+      setState(() {
+        _activeUrl = next;
+        _attempt++;
+      });
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1188,17 +1237,24 @@ class _ImageBlock extends StatelessWidget {
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
-          onTap: onOpen,
+          onTap: () => widget.onOpen(_activeUrl),
           onLongPressStart: (d) => _menu(context, d.globalPosition),
           onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 480),
             child: Image.network(
-              url,
+              _activeUrl,
+              headers: imageRequestHeaders(_activeUrl),
               frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
                 if (frame != null) {
+                  if (_attempt > 0 && !_fallbackDoneLogged) {
+                    _fallbackDoneLogged = true;
+                    developer.log(
+                      'done, 图片兜底加载成功, url: $_activeUrl, attempt: ${_attempt + 1}',
+                    );
+                  }
                   WidgetsBinding.instance.addPostFrameCallback(
-                    (_) => onLoaded(),
+                    (_) => widget.onLoaded(),
                   );
                 }
                 return child;
@@ -1220,6 +1276,7 @@ class _ImageBlock extends StatelessWidget {
                 );
               },
               errorBuilder: (context, error, stack) {
+                _onImageError(error);
                 return Container(
                   padding: const EdgeInsets.all(RssSpacing.md),
                   decoration: BoxDecoration(
@@ -1260,13 +1317,17 @@ class _ImageBlock extends StatelessWidget {
     if (!context.mounted) return;
     switch (action) {
       case 'open':
-        onOpen();
+        widget.onOpen(_activeUrl);
       case 'copy':
-        await copyText(context, url);
+        await copyText(context, _activeUrl);
       case 'save':
-        final fileName = Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'image';
+        final fileName =
+            Uri.tryParse(_activeUrl)?.pathSegments.lastOrNull ?? 'image';
         try {
-          final resp = await http.get(Uri.parse(url));
+          final resp = await http.get(
+            Uri.parse(_activeUrl),
+            headers: imageRequestHeaders(_activeUrl),
+          );
           if (resp.statusCode != 200) {
             throw Exception('HTTP ${resp.statusCode}');
           }
