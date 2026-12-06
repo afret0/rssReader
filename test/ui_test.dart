@@ -356,6 +356,49 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('title hover shows hand cursor without modifier', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final store = await _store();
+    await _seedArticle(
+      store,
+      link: 'https://example.com/original',
+      title: 'HeadlineTitle',
+    );
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    final gesture = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      pointer: 1,
+    );
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await tester.pump();
+    MouseCursor? activeCursor() =>
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
+    final title = find.textContaining('HeadlineTitle', findRichText: true);
+    await gesture.moveTo(
+      tester.getRect(title.first).topLeft + const Offset(10, 8),
+    );
+    await tester.pump();
+    expect(activeCursor(), SystemMouseCursors.click);
+    final body = find.textContaining('hello', findRichText: true);
+    await gesture.moveTo(
+      tester.getRect(body.first).topLeft + const Offset(10, 8),
+    );
+    await tester.pump();
+    expect(activeCursor(), SystemMouseCursors.text);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('title long press opens original menu', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     final fake = _FakeLauncher();

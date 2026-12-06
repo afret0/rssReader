@@ -730,7 +730,10 @@ class _ReaderPaneState extends State<ReaderPane> {
         },
         onLongPressStart: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
         onSecondaryTapUp: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
-        child: text,
+        child: DefaultSelectionStyle.merge(
+          mouseCursor: SystemMouseCursors.click,
+          child: text,
+        ),
       ),
     );
   }
