@@ -20,6 +20,21 @@ class _PagerPhysics extends PageScrollPhysics {
   bool shouldAcceptUserOffset(ScrollMetrics position) => false;
 }
 
+class _SnapCurve extends Curve {
+  const _SnapCurve();
+
+  static const double _linearPart = 0.8;
+  static const double rate = 2 / (_linearPart + 1);
+
+  @override
+  double transformInternal(double t) {
+    if (t <= _linearPart) return rate * t;
+    final u = (t - _linearPart) / (1 - _linearPart);
+    const linearDone = rate * _linearPart;
+    return linearDone + (1 - linearDone) * (1 - (1 - u) * (1 - u));
+  }
+}
+
 class VerticalReaderPage extends StatefulWidget {
   final AppStore store;
   final String initialArticleId;
@@ -34,7 +49,7 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
-  static const double _maxSnapVelocity = 1800;
+  static const double _maxSnapVelocity = 2600;
   static const double _flingVelocity = 800;
   static const double _commitFraction = 0.25;
 
@@ -151,12 +166,13 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final position = _page.position;
     final distance =
         (target * position.viewportDimension - position.pixels).abs();
-    final ms = (2000 * distance / _maxSnapVelocity).ceil();
+    if (distance < 0.5) return;
+    final ms = (1000 * _SnapCurve.rate * distance / _maxSnapVelocity).ceil();
     unawaited(
       _page.animateToPage(
         target,
         duration: Duration(milliseconds: ms < 1 ? 1 : ms),
-        curve: Curves.easeOutQuad,
+        curve: const _SnapCurve(),
       ),
     );
   }
@@ -241,11 +257,13 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _dragOnPage = false;
     final flung = velocity.abs() >= _flingVelocity;
     final dragged = offset.abs() >= viewport * _commitFraction;
-    if (!flung && !dragged || _items.isEmpty) return;
-    final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
     final origin = (_pageDragStart / viewport).round();
-    final target = (origin + dir).clamp(0, _items.length - 1);
-    if (target != origin) _snapTo(target);
+    var target = origin;
+    if ((flung || dragged) && _items.isNotEmpty) {
+      final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
+      target = (origin + dir).clamp(0, _items.length - 1);
+    }
+    _snapTo(target);
   }
 
   void _onDragCancel() {

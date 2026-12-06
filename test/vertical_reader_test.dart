@@ -112,8 +112,11 @@ void main() {
       prev = now;
     }
     expect(store.selectedArticleId, 'mf-2');
-    expect(maxStep, lessThan(35));
-    expect(settledAt, greaterThan(450));
+    expect(maxStep, lessThan(45));
+    expect(settledAt, greaterThan(120));
+    expect(settledAt, lessThan(450));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(page.position.pixels, 600);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
