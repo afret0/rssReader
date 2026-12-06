@@ -39,3 +39,14 @@ String makePlainLower(String title, String contentHtml) {
   final plain = htmlToPlain(contentHtml);
   return '$title\n$plain'.toLowerCase();
 }
+
+const truncationMarkers = [
+  '查看全文',
+  '阅读原文',
+  '阅读全文',
+  'read more',
+  'continue reading',
+];
+
+bool hasTruncationMarker(String plainLower) =>
+    truncationMarkers.any(plainLower.contains);

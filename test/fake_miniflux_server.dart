@@ -11,6 +11,7 @@ class FakeMinifluxServer {
   ];
   final feeds = <int, Map<String, dynamic>>{};
   final entries = <int, Map<String, dynamic>>{};
+  final fullContent = <int, String>{};
   final requests = <http.Request>[];
   int nextFeedId = 100;
   int nextCategoryId = 10;
@@ -18,6 +19,7 @@ class FakeMinifluxServer {
   int userIdValue = 42;
   int? failStatus;
   String? failPathPrefix;
+  Duration fetchContentDelay = Duration.zero;
   String? importedOpml;
   String exportBody = '<opml version="2.0"><body/></opml>';
 
@@ -171,9 +173,33 @@ class FakeMinifluxServer {
       final body = _body(req);
       for (final id in (body['entry_ids'] as List).cast<num>()) {
         final e = entries[id.toInt()];
-        if (e != null) e['status'] = body['status'];
+        if (e != null) {
+          e['status'] = body['status'];
+          e['changed_at'] = iso(DateTime.now().millisecondsSinceEpoch);
+        }
       }
       return http.Response('', 204);
+    }
+    if (method == 'GET' &&
+        path.startsWith('/v1/entries/') &&
+        path.endsWith('/fetch-content')) {
+      final eid = int.parse(path.split('/')[3]);
+      final e = entries[eid];
+      if (e == null) return _json({'error_message': 'not found'}, 404);
+      if (fetchContentDelay > Duration.zero) {
+        await Future<void>.delayed(fetchContentDelay);
+      }
+      final content = fullContent[eid] ?? e['content'] as String;
+      if (req.url.queryParameters['update_content'] == 'true') {
+        e['content'] = content;
+      }
+      return _json({'content': content, 'reading_time': 1});
+    }
+    if (method == 'GET' && path.startsWith('/v1/entries/')) {
+      final eid = int.tryParse(path.split('/')[3]);
+      final e = entries[eid];
+      if (e == null) return _json({'error_message': 'not found'}, 404);
+      return _json(e);
     }
     if (method == 'GET' && path == '/v1/categories') {
       return _json(categories);

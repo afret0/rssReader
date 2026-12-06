@@ -26,4 +26,19 @@ void main() {
     expect(lower, contains('def 100% _x'));
     expect(lower.contains('ABC'), isFalse);
   });
+  test('截断标记词判定：命中中英文标记，全文不误判', () {
+    expect(
+      hasTruncationMarker(makePlainLower('文', '<a href="x">查看全文</a>')),
+      true,
+    );
+    expect(hasTruncationMarker('正文 阅读原文'), true);
+    expect(hasTruncationMarker('正文 阅读全文'), true);
+    expect(
+      hasTruncationMarker(makePlainLower('Post', '<a>Read More</a>')),
+      true,
+    );
+    expect(hasTruncationMarker('continue reading here'), true);
+    expect(hasTruncationMarker('完整正文第一段 第二段'), false);
+    expect(hasTruncationMarker(''), false);
+  });
 }

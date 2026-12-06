@@ -9,6 +9,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import '../data/app_db.dart';
+import '../data/html_plain.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
 import 'image_viewer.dart';
@@ -431,6 +432,7 @@ typedef _PaneSnapshot = ({
   String author,
   String link,
   int publishedAt,
+  String contentHtml,
 });
 
 class _ReaderPaneState extends State<ReaderPane> {
@@ -442,8 +444,10 @@ class _ReaderPaneState extends State<ReaderPane> {
   final List<GlobalKey> _paragraphKeys = [];
   List<RssBlock> _blocks = [];
   String? _parsedArticleId;
+  String? _parsedContentHtml;
   String _anchoredQuery = '';
   bool _needAnchor = false;
+  bool _fetchingFull = false;
   _PaneSnapshot? _rendered;
 
   AppStore get store => widget.store;
@@ -510,22 +514,31 @@ class _ReaderPaneState extends State<ReaderPane> {
     author: item.article.author,
     link: item.article.link,
     publishedAt: item.article.publishedAt,
+    contentHtml: item.article.contentHtml,
   );
 
   void _onStore() {
     if (widget.item != null) {
       final snapshot = _snapshotOf(_effectiveItem!);
-      if (snapshot != _rendered && mounted) setState(() {});
+      if (snapshot != _rendered && mounted) {
+        _reparseIfNeeded();
+        setState(() {});
+      }
       return;
     }
-    final id = store.selected?.article.id;
-    if (id != _parsedArticleId) {
+    final selected = store.selected;
+    final idChanged = selected?.article.id != _parsedArticleId;
+    final contentChanged = selected != null &&
+        !identical(selected.article.contentHtml, _parsedContentHtml);
+    if (idChanged || contentChanged) {
       _reparseIfNeeded();
       if (mounted) setState(() {});
-      _needAnchor = store.query.isNotEmpty;
-      _anchoredQuery = store.query;
-      _scheduleAnchor();
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      if (idChanged) {
+        _needAnchor = store.query.isNotEmpty;
+        _anchoredQuery = store.query;
+        _scheduleAnchor();
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+      }
     } else if (store.query != _anchoredQuery && store.query.isNotEmpty) {
       _anchoredQuery = store.query;
       _needAnchor = true;
@@ -539,13 +552,31 @@ class _ReaderPaneState extends State<ReaderPane> {
     if (selected == null) {
       _blocks = [];
       _parsedArticleId = null;
+      _parsedContentHtml = null;
       return;
     }
-    if (selected.article.id == _parsedArticleId) return;
+    if (selected.article.id == _parsedArticleId &&
+        identical(selected.article.contentHtml, _parsedContentHtml)) {
+      return;
+    }
     _parsedArticleId = selected.article.id;
+    _parsedContentHtml = selected.article.contentHtml;
     _blocks = parseHtmlBlocks(selected.article.contentHtml, _holder);
     while (_paragraphKeys.length < _blocks.length) {
       _paragraphKeys.add(GlobalKey());
+    }
+  }
+
+  Future<void> _fetchFull(String id) async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _fetchingFull = true);
+    try {
+      await store.fetchFullContent(id);
+      messenger.showSnackBar(const SnackBar(content: Text('已获取全文')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('获取全文失败: $e')));
+    } finally {
+      if (mounted) setState(() => _fetchingFull = false);
     }
   }
 
@@ -786,6 +817,23 @@ class _ReaderPaneState extends State<ReaderPane> {
                     onTap: () => _openFeedList(selected.feed),
                   ),
                 ),
+                if (hasTruncationMarker(article.plainLower)) ...[
+                  if (_fetchingFull)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: RssSpacing.sm),
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  else
+                    RssIconButton(
+                      icon: Icons.article_outlined,
+                      label: '获取全文',
+                      onPressed: () => _fetchFull(article.id),
+                    ),
+                ],
                 RssIconButton(
                   icon: article.isRead
                       ? Icons.mark_email_unread_outlined

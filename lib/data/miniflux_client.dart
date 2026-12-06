@@ -125,6 +125,7 @@ class MinifluxClient {
   final String password;
   final http.Client client;
   static const requestTimeout = Duration(seconds: 15);
+  static const fetchContentTimeout = Duration(seconds: 90);
 
   MinifluxClient({
     required this.baseUrl,
@@ -225,6 +226,31 @@ class MinifluxClient {
               .toList()
           : [],
     );
+  }
+
+  Future<String> fetchEntryContent(int entryId) async {
+    final resp = await _send(
+      'GET',
+      '/v1/entries/$entryId/fetch-content',
+      query: {'update_content': 'true'},
+      timeout: fetchContentTimeout,
+    );
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is Map<String, dynamic> && decoded['content'] is String) {
+      return decoded['content'] as String;
+    }
+    throw MinifluxException('unexpected response from server');
+  }
+
+  Future<MinifluxEntry> entry(int id) async {
+    final resp = await _send('GET', '/v1/entries/$id');
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is Map<String, dynamic>) {
+      return MinifluxEntry.fromJson(decoded);
+    }
+    throw MinifluxException('unexpected response from server');
   }
 
   Future<List<MinifluxCategory>> listCategories() async {
@@ -348,6 +374,7 @@ class MinifluxClient {
     Map<String, String>? query,
     Map<String, dynamic>? body,
     String? rawBody,
+    Duration? timeout,
   }) async {
     final base = Uri.parse('$baseUrl$path');
     final uri = query == null || query.isEmpty
@@ -362,7 +389,8 @@ class MinifluxClient {
         request.headers['Content-Type'] = 'application/x-www-form-urlencoded';
         request.bodyBytes = utf8.encode(rawBody);
       }
-      final streamed = await client.send(request).timeout(requestTimeout);
+      final streamed =
+          await client.send(request).timeout(timeout ?? requestTimeout);
       return await http.Response.fromStream(streamed);
     } on TimeoutException {
       throw MinifluxException('request timeout');

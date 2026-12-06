@@ -20,6 +20,22 @@ class PullSummary {
   });
 }
 
+ArticlesCompanion articleCompanionOf(MinifluxEntry e, String localFeedId) =>
+    ArticlesCompanion.insert(
+      id: 'mf-${e.id}',
+      feedId: localFeedId,
+      title: e.title,
+      link: Value(e.url),
+      author: Value(e.author),
+      contentHtml: Value(e.content),
+      plain: Value(htmlToPlain(e.content)),
+      plainLower: Value(makePlainLower(e.title, e.content)),
+      publishedAt: e.publishedAtMs,
+      fetchedAt: e.createdAtMs > 0 ? e.createdAtMs : e.publishedAtMs,
+      changedAt: Value(e.changedAtMs),
+      isRead: Value(e.isRead),
+    );
+
 class MinifluxPuller {
   final AppDb db;
   static const cursorKey = 'miniflux.cursorMs';
@@ -92,20 +108,7 @@ class MinifluxPuller {
         }
         final id = 'mf-${e.id}';
         final existed = await db.articleById(id) != null;
-        await db.upsertArticle(ArticlesCompanion.insert(
-          id: id,
-          feedId: localFeedId,
-          title: e.title,
-          link: Value(e.url),
-          author: Value(e.author),
-          contentHtml: Value(e.content),
-          plain: Value(htmlToPlain(e.content)),
-          plainLower: Value(makePlainLower(e.title, e.content)),
-          publishedAt: e.publishedAtMs,
-          fetchedAt: e.createdAtMs > 0 ? e.createdAtMs : e.publishedAtMs,
-          changedAt: Value(e.changedAtMs),
-          isRead: Value(e.isRead),
-        ));
+        await db.upsertArticle(articleCompanionOf(e, localFeedId));
         if (existed) {
           updated++;
         } else {

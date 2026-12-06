@@ -467,6 +467,42 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> fetchFullContent(String id) async {
+    final serverId = int.parse(id.substring(3));
+    await _serialized(() async {
+      try {
+        final client = minifluxClient();
+        await client.fetchEntryContent(serverId);
+        final row = await db.articleById(id);
+        if (row == null) {
+          debugPrint('skip, 取全文时本地镜像无此文, id: $id');
+          return;
+        }
+        await client.setEntriesStatus(
+          [serverId],
+          row.isRead ? 'read' : 'unread',
+        );
+        final e = await client.entry(serverId);
+        await db.upsertArticle(articleCompanionOf(e, row.feedId));
+        final fresh = await db.articleById(id);
+        if (fresh == null) return;
+        items = [
+          for (final it in items)
+            it.article.id == id ? ArticleWithFeed(fresh, it.feed) : it,
+        ];
+        if (selectedArticleId == id && selected != null) {
+          selected = ArticleWithFeed(fresh, selected!.feed);
+        }
+        debugPrint(
+            'done, 取全文写回, entryId: $serverId, chars: ${e.content.length}');
+      } catch (e) {
+        debugPrint('fail, 取全文失败, entryId: $serverId, err: $e');
+        rethrow;
+      }
+    });
+    _safeNotify();
+  }
+
   Future<int> markAllReadInScope() async {
     final feedId = scope.kind == ScopeKind.feed ? scope.feedId : null;
     final groupName = scope.kind == ScopeKind.group ? scope.groupName : null;
