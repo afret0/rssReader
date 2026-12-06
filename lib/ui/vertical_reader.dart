@@ -1,0 +1,302 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+
+import '../data/app_db.dart';
+import '../state/app_store.dart';
+import 'floating_pager.dart';
+import 'reader.dart';
+import 'theme.dart';
+
+class _PagerPhysics extends PageScrollPhysics {
+  const _PagerPhysics({super.parent});
+
+  @override
+  _PagerPhysics applyTo(ScrollPhysics? ancestor) =>
+      _PagerPhysics(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) => false;
+}
+
+class VerticalReaderPage extends StatefulWidget {
+  final AppStore store;
+  final String initialArticleId;
+  const VerticalReaderPage({
+    super.key,
+    required this.store,
+    required this.initialArticleId,
+  });
+
+  @override
+  State<VerticalReaderPage> createState() => _VerticalReaderPageState();
+}
+
+class _VerticalReaderPageState extends State<VerticalReaderPage> {
+  final List<ArticleWithFeed> _items = [];
+  final Set<String> _seenIds = {};
+  final Map<int, ScrollController> _pageScrolls = {};
+  late final PageController _page;
+  late int _index;
+  Drag? _drag;
+  ScrollPosition? _dragPosition;
+  bool _dragOnPage = false;
+  bool _extending = false;
+  bool _noMore = false;
+
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final item in store.items) {
+      _items.add(item);
+      _seenIds.add(item.article.id);
+    }
+    var start = _items.indexWhere(
+      (e) => e.article.id == widget.initialArticleId,
+    );
+    if (start < 0) {
+      final selected = store.selected;
+      if (selected != null) {
+        _items.insert(0, selected);
+        _seenIds.add(selected.article.id);
+      }
+      start = 0;
+    }
+    _index = start;
+    _page = PageController(initialPage: start);
+    _noMore = !store.hasMore;
+    store.addListener(_onStore);
+    if (_items.isNotEmpty &&
+        store.selectedArticleId != _items[start].article.id) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(store.openArticle(_items[start].article.id));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    store.removeListener(_onStore);
+    _drag?.cancel();
+    _page.dispose();
+    for (final controller in _pageScrolls.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onStore() {
+    final byId = {for (final e in store.items) e.article.id: e};
+    var changed = false;
+    for (var i = 0; i < _items.length; i++) {
+      final fresh = byId[_items[i].article.id];
+      if (fresh != null &&
+          fresh.article.isRead != _items[i].article.isRead) {
+        _items[i] = fresh;
+        changed = true;
+      }
+    }
+    if (!store.hasMore) _noMore = true;
+    if (changed && mounted) setState(() {});
+  }
+
+  ScrollController _controllerFor(int index) =>
+      _pageScrolls.putIfAbsent(index, () => ScrollController());
+
+  Future<void> _extend() async {
+    if (_extending || _noMore || _items.isEmpty) return;
+    _extending = true;
+    final before = _items.length;
+    try {
+      await store.loadMore();
+      if (!mounted) return;
+      final known = {..._seenIds};
+      final added = <ArticleWithFeed>[];
+      for (final item in store.items) {
+        if (known.add(item.article.id)) added.add(item);
+      }
+      if (added.isNotEmpty) {
+        setState(() {
+          _items.addAll(added);
+          _seenIds.addAll(known);
+        });
+      }
+      if (!store.hasMore || _items.length == before) _noMore = true;
+    } finally {
+      _extending = false;
+    }
+  }
+
+  void _maybeExtend(int index) {
+    if (index >= _items.length - 3) unawaited(_extend());
+  }
+
+  void _onPageChanged(int index) {
+    setState(() => _index = index);
+    if (index < _items.length) {
+      unawaited(store.openArticle(_items[index].article.id));
+    }
+    _maybeExtend(index);
+  }
+
+  void _go(int delta) {
+    final target = _index + delta;
+    if (target < 0 || target >= _items.length || !_page.hasClients) return;
+    unawaited(
+      _page.animateToPage(
+        target,
+        duration: RssMotion.base,
+        curve: RssMotion.curve,
+      ),
+    );
+  }
+
+  ScrollPosition? get _innerPosition {
+    final controller = _pageScrolls[_index];
+    if (controller == null || !controller.hasClients) return null;
+    return controller.position;
+  }
+
+  void _startDrag(ScrollPosition position, DragStartDetails details) {
+    _dragPosition = position;
+    _dragOnPage = identical(position, _page.position);
+    _drag = position.drag(details, () {
+      _drag = null;
+      _dragPosition = null;
+      _dragOnPage = false;
+    });
+  }
+
+  void _onDragStart(DragStartDetails details) {
+    if (!_page.hasClients) return;
+    final inner = _innerPosition;
+    _startDrag(inner ?? _page.position, details);
+  }
+
+  void _onDragUpdate(DragUpdateDetails details) {
+    final drag = _drag;
+    final position = _dragPosition;
+    if (drag == null || position == null) return;
+    final dy = details.delta.dy;
+    if (!_dragOnPage && dy != 0) {
+      final outward = dy < 0
+          ? position.pixels >= position.maxScrollExtent
+          : position.pixels <= position.minScrollExtent;
+      if (outward && _page.hasClients) {
+        drag.end(DragEndDetails(primaryVelocity: 0));
+        _startDrag(
+          _page.position,
+          DragStartDetails(
+            globalPosition: details.globalPosition,
+            localPosition: details.localPosition,
+            sourceTimeStamp: details.sourceTimeStamp,
+          ),
+        );
+        _drag?.update(
+          DragUpdateDetails(
+            delta: details.delta,
+            primaryDelta: details.delta.dy,
+            globalPosition: details.globalPosition,
+            localPosition: details.localPosition,
+            sourceTimeStamp: details.sourceTimeStamp,
+          ),
+        );
+        return;
+      }
+    }
+    drag.update(details);
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    _drag?.end(details);
+    _drag = null;
+    _dragPosition = null;
+    _dragOnPage = false;
+  }
+
+  void _onDragCancel() {
+    _drag?.cancel();
+    _drag = null;
+    _dragPosition = null;
+    _dragOnPage = false;
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    final inner = _innerPosition;
+    if (inner != null) {
+      final target = (inner.pixels + dy).clamp(
+        inner.minScrollExtent,
+        inner.maxScrollExtent,
+      );
+      if (target != inner.pixels) {
+        inner.jumpTo(target);
+        return;
+      }
+    }
+    _go(dy > 0 ? 1 : -1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return Scaffold(
+      backgroundColor: t.paper,
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Listener(
+                onPointerSignal: _onPointerSignal,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  supportedDevices: const {
+                    PointerDeviceKind.touch,
+                    PointerDeviceKind.trackpad,
+                  },
+                  onVerticalDragStart: _onDragStart,
+                  onVerticalDragUpdate: _onDragUpdate,
+                  onVerticalDragEnd: _onDragEnd,
+                  onVerticalDragCancel: _onDragCancel,
+                  child: PageView.builder(
+                    controller: _page,
+                    scrollDirection: Axis.vertical,
+                    physics: const _PagerPhysics(),
+                    itemCount: _items.length,
+                    onPageChanged: _onPageChanged,
+                    itemBuilder: (context, index) => ReaderPane(
+                      key: ValueKey(_items[index].article.id),
+                      store: store,
+                      item: _items[index],
+                      showBack: true,
+                      pagerMode: true,
+                      scrollController: _controllerFor(index),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            FloatingPager(
+              readX: () => store.verticalPagerX,
+              readY: () => store.verticalPagerY,
+              write: (x, y) {
+                store.verticalPagerX = x;
+                store.verticalPagerY = y;
+              },
+              persist: store.persistVerticalPagerPos,
+              onPrev: _index > 0 ? () => _go(-1) : null,
+              onNext: _index < _items.length - 1 || !_noMore
+                  ? () => _go(1)
+                  : null,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

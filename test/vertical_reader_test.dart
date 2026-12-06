@@ -1,0 +1,252 @@
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/main.dart';
+import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/floating_pager.dart';
+import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/vertical_reader.dart';
+
+Future<AppStore> _store() async {
+  final db = AppDb(NativeDatabase.memory());
+  final store = AppStore(db);
+  await store.init();
+  return store;
+}
+
+Future<void> _seed(AppStore store, {int longFirst = 0}) async {
+  await store.db.insertFeed(
+    FeedsCompanion.insert(
+      id: 'f1',
+      url: 'https://f.example/feed',
+      title: const Value('F'),
+      createAt: 1,
+    ),
+  );
+  await store.db.insertArticlesBatch([
+    for (var i = 1; i <= 3; i++)
+      ArticlesCompanion.insert(
+        id: 'mf-$i',
+        feedId: 'f1',
+        title: 'T$i',
+        contentHtml: Value(
+          i == 1 && longFirst > 0
+              ? List.generate(
+                  longFirst,
+                  (p) => '<p>paragraph $p of the long article body</p>',
+                ).join()
+              : '<p>body $i</p>',
+        ),
+        publishedAt: 1000 - i,
+        fetchedAt: 1,
+      ),
+  ]);
+  await store.reloadArticles();
+}
+
+void main() {
+  testWidgets('narrow tap opens vertical pager, swipe and buttons flip pages', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isTrue);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-3');
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.tap(find.byIcon(Icons.arrow_back).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(find.byType(VerticalReaderPage), findsNothing);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('long article scrolls inside page before flipping', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    expect(inner().position.maxScrollExtent, greaterThan(0));
+
+    await tester.drag(find.byType(PageView), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    var flipped = false;
+    for (var i = 0; i < 20 && !flipped; i++) {
+      await tester.drag(find.byType(PageView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      flipped = store.selectedArticleId == 'mf-2';
+    }
+    expect(flipped, isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('wide floating pager flips selection and persists drag', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(FloatingPager), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_up));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+
+    IconButton button(IconData icon) => tester.widget<IconButton>(
+      find.descendant(
+        of: find.byType(FloatingPager),
+        matching: find.ancestor(
+          of: find.byIcon(icon),
+          matching: find.byType(IconButton),
+        ),
+      ),
+    );
+    expect(button(Icons.keyboard_arrow_up).onPressed, isNull);
+
+    final pill = find.byIcon(Icons.keyboard_arrow_up);
+    await tester.drag(pill, const Offset(-120, -80));
+    await tester.pumpAndSettle();
+    expect(store.readerPagerX, lessThan(1));
+    expect(store.readerPagerY, lessThan(1));
+    final saved = await store.db.readSetting(AppStore.readerPagerKey);
+    expect(saved, '${store.readerPagerX},${store.readerPagerY}');
+
+    final store2 = AppStore(store.db);
+    await store2.init();
+    expect(store2.readerPagerX, store.readerPagerX);
+    expect(store2.readerPagerY, store.readerPagerY);
+    store2.dispose();
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop arrow keys scroll content first then flip', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await store.openArticle('mf-1');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .controller!;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    var flipped = false;
+    for (var i = 0; i < 20 && !flipped; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      flipped = store.selectedArticleId == 'mf-2';
+    }
+    expect(flipped, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  test('pager position parse clamps and falls back', () async {
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.readerPagerKey, '0.25,0.75');
+    await db.writeSetting(AppStore.verticalPagerKey, '2,-1');
+    final store = AppStore(db);
+    await store.init();
+    expect(store.readerPagerX, 0.25);
+    expect(store.readerPagerY, 0.75);
+    expect(store.verticalPagerX, 1);
+    expect(store.verticalPagerY, 0);
+    store.dispose();
+
+    await db.writeSetting(AppStore.readerPagerKey, 'garbage');
+    final store2 = AppStore(db);
+    await store2.init();
+    expect(store2.readerPagerX, 1);
+    expect(store2.readerPagerY, 1);
+    store2.dispose();
+    await db.close();
+  });
+}
