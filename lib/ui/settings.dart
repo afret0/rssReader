@@ -12,6 +12,7 @@ import '../state/bg_state.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
+import 'miniflux_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -34,6 +35,11 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _scale;
   late double _articleSize;
   final _focus = FocusNode();
+  late final TextEditingController _minifluxUrl;
+  late final TextEditingController _minifluxUser;
+  late final TextEditingController _minifluxPass;
+  bool _hidePassword = true;
+  bool _savingConfig = false;
 
   AppStore get store => widget.store;
 
@@ -42,11 +48,17 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _scale = store.fontScale;
     _articleSize = store.articleFontSize;
+    _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
+    _minifluxUser = TextEditingController(text: store.minifluxUsername);
+    _minifluxPass = TextEditingController(text: store.minifluxPassword);
   }
 
   @override
   void dispose() {
     _focus.dispose();
+    _minifluxUrl.dispose();
+    _minifluxUser.dispose();
+    _minifluxPass.dispose();
     super.dispose();
   }
 
@@ -278,6 +290,59 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
       ]),
+      _card(context, 'RSSHub 管理', [
+        TextField(
+          controller: _minifluxUrl,
+          decoration: const InputDecoration(
+            labelText: 'Miniflux 地址（如 http://121.40.66.234:18080）',
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _minifluxUser,
+          decoration: const InputDecoration(labelText: '账号'),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _minifluxPass,
+          obscureText: _hidePassword,
+          decoration: InputDecoration(
+            labelText: '密码',
+            suffixIcon: RssIconButton(
+              icon: _hidePassword
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              label: _hidePassword ? '显示密码' : '隐藏密码',
+              onPressed: () => setState(() => _hidePassword = !_hidePassword),
+            ),
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        Row(
+          children: [
+            FilledButton(
+              onPressed: _savingConfig ? null : _saveMinifluxConfig,
+              child: _savingConfig
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('保存并验证'),
+            ),
+            const SizedBox(width: RssSpacing.md),
+            TextButton(
+              onPressed: store.minifluxConfigured ? _openMinifluxPage : null,
+              child: const Text('打开管理页'),
+            ),
+          ],
+        ),
+        const SizedBox(height: RssSpacing.sm),
+        Text(
+          '管理家里 Miniflux 采集端的订阅：列出全部源、标记 App 未订阅的源、删除后服务器停止抓取。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+      ]),
       _card(context, '关于', [
         FutureBuilder<String>(
           future: loadAppVersion(),
@@ -392,6 +457,34 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _saveMinifluxConfig() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _savingConfig = true);
+    try {
+      await store.saveMinifluxConfig(
+        baseUrl: _minifluxUrl.text,
+        username: _minifluxUser.text,
+        password: _minifluxPass.text,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('已连接并保存 Miniflux 配置')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _savingConfig = false);
+    }
+  }
+
+  Future<void> _openMinifluxPage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => MinifluxPage(store: store)),
+    );
+    if (mounted) _focus.requestFocus();
   }
 
   Future<void> _importFont() async {

@@ -5,11 +5,13 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../data/app_db.dart';
 import '../data/feed_fetcher.dart';
+import '../data/miniflux_client.dart';
 
 enum ScopeKind { all, unread, feed, group }
 
@@ -50,6 +52,9 @@ class AppStore extends ChangeNotifier {
   static const scopeGroupKey = 'scope.group';
   static const scopeArticleKey = 'scope.article';
   static const skippedVersionKey = 'update.skippedVersion';
+  static const minifluxBaseUrlKey = 'miniflux.baseUrl';
+  static const minifluxUsernameKey = 'miniflux.username';
+  static const minifluxPasswordKey = 'miniflux.password';
 
   bool dark = true;
   double fontScale = 1.0;
@@ -58,6 +63,9 @@ class AppStore extends ChangeNotifier {
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   double listWidth = 380;
+  String minifluxBaseUrl = '';
+  String minifluxUsername = '';
+  String minifluxPassword = '';
 
   List<Feed> feeds = [];
   Map<String, int> unreadByFeed = {};
@@ -146,6 +154,9 @@ class AppStore extends ChangeNotifier {
       520,
       380,
     );
+    minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
+    minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
+    minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
     await _loadImportedFonts();
     await _restoreScope();
     _feedsSub = db.watchFeeds().listen((rows) {
@@ -519,6 +530,48 @@ class AppStore extends ChangeNotifier {
     if (!availableSans.contains(family)) return;
     sans = family;
     await db.writeSetting(sansKey, family);
+    _safeNotify();
+  }
+
+  bool get minifluxConfigured =>
+      minifluxBaseUrl.isNotEmpty &&
+      minifluxUsername.isNotEmpty &&
+      minifluxPassword.isNotEmpty;
+
+  MinifluxClient minifluxClient({http.Client? httpClient}) => MinifluxClient(
+    baseUrl: minifluxBaseUrl,
+    username: minifluxUsername,
+    password: minifluxPassword,
+    client: httpClient,
+  );
+
+  Future<void> saveMinifluxConfig({
+    required String baseUrl,
+    required String username,
+    required String password,
+    http.Client? httpClient,
+  }) async {
+    final normalized = MinifluxClient.normalizeBaseUrl(baseUrl);
+    final user = username.trim();
+    if (user.isEmpty) throw MinifluxException('username is empty');
+    if (password.isEmpty) throw MinifluxException('password is empty');
+    final client = MinifluxClient(
+      baseUrl: normalized,
+      username: user,
+      password: password,
+      client: httpClient,
+    );
+    try {
+      await client.verify();
+    } finally {
+      if (httpClient == null) client.client.close();
+    }
+    minifluxBaseUrl = normalized;
+    minifluxUsername = user;
+    minifluxPassword = password;
+    await db.writeSetting(minifluxBaseUrlKey, normalized);
+    await db.writeSetting(minifluxUsernameKey, user);
+    await db.writeSetting(minifluxPasswordKey, password);
     _safeNotify();
   }
 
