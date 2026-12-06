@@ -268,6 +268,33 @@ class _SettingsPageState extends State<SettingsPage> {
           (v) => store.setArticleFontSize(v),
         ),
       ]),
+      if (!kIsWeb)
+        _card(context, '阅读', [
+          _row(
+            context,
+            '链接打开方式',
+            DropdownButton<String>(
+              value: store.linkOpenMode.name,
+              isExpanded: true,
+              underline: const SizedBox.shrink(),
+              style: TextStyle(fontSize: 13, color: t.ink),
+              dropdownColor: t.surface,
+              items: const [
+                DropdownMenuItem(value: 'app', child: Text('跳转 app')),
+                DropdownMenuItem(value: 'browser', child: Text('系统浏览器')),
+                DropdownMenuItem(value: 'inApp', child: Text('应用内浏览器')),
+              ],
+              onChanged: (v) {
+                final mode = LinkOpenMode.values.asNameMap()[v];
+                if (mode != null) store.setLinkOpenMode(mode);
+              },
+            ),
+          ),
+          Text(
+            '跳转 app：优先用目标应用打开（仅 Android），未安装时回落浏览器；应用内浏览器仅 Android 生效，其余平台走系统浏览器。',
+            style: TextStyle(fontSize: 12, color: t.inkMuted),
+          ),
+        ]),
       _card(context, '数据', [
         _row(
           context,

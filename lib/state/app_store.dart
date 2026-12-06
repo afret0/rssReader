@@ -13,6 +13,8 @@ import '../data/miniflux_puller.dart';
 
 enum ScopeKind { all, unread, feed, group }
 
+enum LinkOpenMode { app, browser, inApp }
+
 class ViewScope {
   final ScopeKind kind;
   final String? feedId;
@@ -42,6 +44,7 @@ class AppStore extends ChangeNotifier {
   static const fontScaleKey = 'ui.fontScale';
   static const articleFontSizeKey = 'ui.articleFontSize';
   static const sansKey = 'ui.sans';
+  static const linkOpenModeKey = 'ui.linkOpenMode';
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
   static const listWidthKey = 'pane.list';
@@ -58,6 +61,7 @@ class AppStore extends ChangeNotifier {
   double fontScale = 1.0;
   double articleFontSize = 18;
   String sans = 'MiSans';
+  LinkOpenMode linkOpenMode = LinkOpenMode.app;
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   double listWidth = 380;
@@ -143,6 +147,10 @@ class AppStore extends ChangeNotifier {
       18,
     );
     sans = (await db.readSetting(sansKey)) ?? 'MiSans';
+    linkOpenMode = LinkOpenMode.values.asNameMap()[await db.readSetting(
+          linkOpenModeKey,
+        )] ??
+        LinkOpenMode.app;
     importedFonts = _decodeFonts(await db.readSetting(importedFontsKey));
     sidebarWidth = _clampScale(
       double.tryParse(await db.readSetting(sidebarWidthKey) ?? ''),
@@ -654,6 +662,12 @@ class AppStore extends ChangeNotifier {
     if (!availableSans.contains(family)) return;
     sans = family;
     await db.writeSetting(sansKey, family);
+    _safeNotify();
+  }
+
+  Future<void> setLinkOpenMode(LinkOpenMode mode) async {
+    linkOpenMode = mode;
+    await db.writeSetting(linkOpenModeKey, mode.name);
     _safeNotify();
   }
 

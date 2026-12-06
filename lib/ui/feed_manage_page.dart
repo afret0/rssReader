@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
@@ -8,7 +9,8 @@ import 'theme.dart';
 
 class FeedManagePage extends StatefulWidget {
   final AppStore store;
-  const FeedManagePage({super.key, required this.store});
+  final String? focusFeedId;
+  const FeedManagePage({super.key, required this.store, this.focusFeedId});
 
   @override
   State<FeedManagePage> createState() => _FeedManagePageState();
@@ -16,8 +18,24 @@ class FeedManagePage extends StatefulWidget {
 
 class _FeedManagePageState extends State<FeedManagePage> {
   final _focus = FocusNode();
+  final _focusRowKey = GlobalKey();
 
   AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focusFeedId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _revealFocusRow());
+    }
+  }
+
+  void _revealFocusRow() {
+    if (!mounted) return;
+    final ctx = _focusRowKey.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(ctx, alignment: 0.2);
+  }
 
   @override
   void dispose() {
@@ -100,8 +118,17 @@ class _FeedManagePageState extends State<FeedManagePage> {
                       }
                       return ListView.builder(
                         padding: const EdgeInsets.all(RssSpacing.lg),
+                        scrollCacheExtent: widget.focusFeedId != null
+                            ? const ScrollCacheExtent.pixels(1000000)
+                            : null,
                         itemCount: feeds.length,
-                        itemBuilder: (context, index) => _row(t, feeds[index]),
+                        itemBuilder: (context, index) {
+                          final f = feeds[index];
+                          final row = _row(t, f);
+                          return f.id == widget.focusFeedId
+                              ? KeyedSubtree(key: _focusRowKey, child: row)
+                              : row;
+                        },
                       );
                     },
                   ),
@@ -117,6 +144,7 @@ class _FeedManagePageState extends State<FeedManagePage> {
   Widget _row(RssTokens t, Feed feed) {
     final unread = store.unreadByFeed[feed.id] ?? 0;
     final error = feed.lastError;
+    final focused = feed.id == widget.focusFeedId;
     return Padding(
       key: ValueKey('feed-manage-${feed.id}'),
       padding: const EdgeInsets.only(bottom: RssSpacing.sm),
@@ -131,6 +159,7 @@ class _FeedManagePageState extends State<FeedManagePage> {
           decoration: BoxDecoration(
             color: t.surface,
             borderRadius: RssRadius.card,
+            border: focused ? Border.all(color: t.accent, width: 1.4) : null,
           ),
           child: Row(
             children: [

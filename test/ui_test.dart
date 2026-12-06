@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' hide isNull;
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -17,6 +17,9 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 
 class _FakeLauncher extends UrlLauncherPlatform {
   final launched = <String>[];
+  final modes = <PreferredLaunchMode>[];
+  final failModes = <PreferredLaunchMode>{};
+  final throwModes = <PreferredLaunchMode>{};
 
   @override
   LinkDelegate? get linkDelegate => null;
@@ -26,6 +29,11 @@ class _FakeLauncher extends UrlLauncherPlatform {
 
   @override
   Future<bool> launchUrl(String url, LaunchOptions options) async {
+    modes.add(options.mode);
+    if (throwModes.contains(options.mode)) {
+      throw PlatformException(code: 'NOT_AVAILABLE');
+    }
+    if (failModes.contains(options.mode)) return false;
     launched.add(url);
     return true;
   }
@@ -36,6 +44,34 @@ Future<AppStore> _store() async {
   final store = AppStore(db);
   await store.init();
   return store;
+}
+
+Future<void> _seedArticle(
+  AppStore store, {
+  String link = '',
+  String title = 'T',
+  String contentHtml = '<p>hello body</p>',
+}) async {
+  await store.db.insertFeed(
+    FeedsCompanion.insert(
+      id: 'f1',
+      url: 'https://f.example/feed',
+      title: const Value('F'),
+      createAt: 1,
+    ),
+  );
+  await store.db.insertArticlesBatch([
+    ArticlesCompanion.insert(
+      id: 'mf-11',
+      feedId: 'f1',
+      title: title,
+      link: Value(link),
+      contentHtml: Value(contentHtml),
+      publishedAt: 1,
+      fetchedAt: 1,
+    ),
+  ]);
+  await store.reloadArticles();
 }
 
 void main() {
@@ -134,6 +170,216 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
     await tester.pump();
     expect(fake.launched, contains('https://example.com/target'));
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  test('link open mode defaults to app and persists', () async {
+    final store = await _store();
+    expect(store.linkOpenMode, LinkOpenMode.app);
+    await store.setLinkOpenMode(LinkOpenMode.browser);
+    store.dispose();
+    final reopened = AppStore(store.db);
+    await reopened.init();
+    expect(reopened.linkOpenMode, LinkOpenMode.browser);
+    reopened.dispose();
+    await store.db.close();
+  });
+
+  test('link open modes map to launch modes per platform', () async {
+    final store = await _store();
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    const url = 'https://example.com/x';
+    final cases = [
+      (TargetPlatform.android, LinkOpenMode.app, [
+        PreferredLaunchMode.externalNonBrowserApplication,
+      ]),
+      (TargetPlatform.android, LinkOpenMode.browser, [
+        PreferredLaunchMode.externalApplication,
+      ]),
+      (TargetPlatform.android, LinkOpenMode.inApp, [
+        PreferredLaunchMode.inAppBrowserView,
+      ]),
+      (TargetPlatform.macOS, LinkOpenMode.app, [
+        PreferredLaunchMode.externalApplication,
+      ]),
+      (TargetPlatform.macOS, LinkOpenMode.inApp, [
+        PreferredLaunchMode.externalApplication,
+      ]),
+      (TargetPlatform.windows, LinkOpenMode.browser, [
+        PreferredLaunchMode.externalApplication,
+      ]),
+    ];
+    for (final (platform, mode, expected) in cases) {
+      debugDefaultTargetPlatformOverride = platform;
+      await store.setLinkOpenMode(mode);
+      fake.modes.clear();
+      await openRssLink(store, url);
+      expect(fake.modes, expected, reason: '$platform $mode');
+    }
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await store.setLinkOpenMode(LinkOpenMode.app);
+    fake.modes.clear();
+    await openRssLink(store, 'mailto:a@b.c');
+    expect(fake.modes, [PreferredLaunchMode.externalApplication]);
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await store.db.close();
+  });
+
+  test('android app mode falls back when no target app', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final store = await _store();
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    const url = 'https://example.com/x';
+    fake.failModes.add(PreferredLaunchMode.externalNonBrowserApplication);
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalNonBrowserApplication,
+      PreferredLaunchMode.externalApplication,
+    ]);
+    expect(fake.launched, [url]);
+    fake.modes.clear();
+    fake.launched.clear();
+    fake.failModes.clear();
+    fake.throwModes.add(PreferredLaunchMode.externalNonBrowserApplication);
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalNonBrowserApplication,
+      PreferredLaunchMode.externalApplication,
+    ]);
+    expect(fake.launched, [url]);
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await store.db.close();
+  });
+
+  testWidgets('long press on body link opens link menu', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seedArticle(
+      store,
+      link: 'https://example.com/article',
+      contentHtml:
+          '<p>hello <a href="https://example.com/target">worldlink</a></p>',
+    );
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    final rich = find.textContaining('worldlink', findRichText: true);
+    final rect = tester.getRect(rich.first);
+    await tester.longPressAt(rect.topLeft + Offset(150, rect.height / 2));
+    await tester.pumpAndSettle();
+    expect(find.text('打开链接'), findsOneWidget);
+    await tester.tap(find.text('打开链接'));
+    await tester.pumpAndSettle();
+    expect(fake.launched, contains('https://example.com/target'));
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('long press on plain body keeps selection', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final store = await _store();
+    await _seedArticle(store, link: 'https://example.com/article');
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    final rich = find.textContaining('hello', findRichText: true);
+    final rect = tester.getRect(rich.first);
+    await tester.longPressAt(rect.topLeft + const Offset(10, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('打开链接'), findsNothing);
+    expect(find.text('打开原文'), findsNothing);
+    final selectable = tester.state<SelectableRegionState>(
+      find.byType(SelectableRegion),
+    );
+    expect(selectable.selectionOverlay, isNotNull);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('cmd+click on title opens original', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seedArticle(
+      store,
+      link: 'https://example.com/original',
+      title: 'HeadlineTitle',
+    );
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    final rich = find.textContaining('HeadlineTitle', findRichText: true);
+    final rect = tester.getRect(rich.first);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    final gesture = await tester.startGesture(
+      rect.topLeft + const Offset(10, 8),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.up();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump();
+    expect(fake.launched, contains('https://example.com/original'));
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('title long press opens original menu', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seedArticle(
+      store,
+      link: 'https://example.com/original',
+      title: 'HeadlineTitle',
+    );
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    final rich = find.textContaining('HeadlineTitle', findRichText: true);
+    final rect = tester.getRect(rich.first);
+    await tester.longPressAt(rect.topLeft + const Offset(10, 8));
+    await tester.pumpAndSettle();
+    expect(find.text('打开原文'), findsOneWidget);
+    await tester.tap(find.text('打开原文'));
+    await tester.pumpAndSettle();
+    expect(fake.launched, contains('https://example.com/original'));
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();

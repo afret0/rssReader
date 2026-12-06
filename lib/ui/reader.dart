@@ -9,9 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import '../state/app_store.dart';
+import 'feed_manage_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -61,6 +61,17 @@ class RssLinkSpan extends TextSpan implements MouseTrackerAnnotation {
 
 class RssCodeSpan extends TextSpan {
   const RssCodeSpan({super.text, super.style});
+}
+
+class _LinkLongPressRecognizer extends LongPressGestureRecognizer {
+  _LinkLongPressRecognizer({required this.hitLink});
+  final bool Function(Offset globalPosition) hitLink;
+
+  @override
+  void addPointer(PointerDownEvent event) {
+    if (!hitLink(event.position)) return;
+    super.addPointer(event);
+  }
 }
 
 enum BlockKind { paragraph, heading, listItem, quote, pre, hr, image, caption }
@@ -402,6 +413,8 @@ class ReaderPane extends StatefulWidget {
 class _ReaderPaneState extends State<ReaderPane> {
   final _scroll = ScrollController();
   final _holder = LinkCursorHolder();
+  late final _LinkLongPressRecognizer _linkLongPress =
+      _LinkLongPressRecognizer(hitLink: (pos) => _linkAt(pos) != null);
   final List<GlobalKey> _paragraphKeys = [];
   List<RssBlock> _blocks = [];
   String? _parsedArticleId;
@@ -424,6 +437,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     widget.store.removeListener(_onStore);
     _scroll.dispose();
     _holder.dispose();
+    _linkLongPress.dispose();
     super.dispose();
   }
 
@@ -550,11 +564,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     return found;
   }
 
-  Future<void> _openLink(String href) async {
-    final uri = Uri.tryParse(href);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
+  Future<void> _openLink(String href) => openRssLink(store, href);
 
   void _onPointerUp(PointerUpEvent event) {
     if (event.kind != PointerDeviceKind.mouse) return;
@@ -582,17 +592,74 @@ class _ReaderPaneState extends State<ReaderPane> {
   Future<void> _onSecondaryTap(TapUpDetails details) async {
     final link = _linkAt(details.globalPosition);
     if (link == null) return;
-    final action = await showRowMenu<String>(context, details.globalPosition, [
+    await _linkMenu(details.globalPosition, link.href);
+  }
+
+  void _onLinkLongPress(LongPressStartDetails details) {
+    final link = _linkAt(details.globalPosition);
+    if (link == null) return;
+    unawaited(_linkMenu(details.globalPosition, link.href));
+  }
+
+  Future<void> _linkMenu(Offset pos, String href) async {
+    final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('open', '打开链接'),
       rowMenuItem('copy', '复制链接'),
     ]);
     if (!mounted) return;
     switch (action) {
       case 'open':
-        await _openLink(link.href);
+        await _openLink(href);
       case 'copy':
-        await copyText(context, link.href);
+        await copyText(context, href);
     }
+  }
+
+  Future<void> _articleLinkMenu(Offset pos) async {
+    final link = store.selected?.article.link ?? '';
+    if (link.isEmpty) return;
+    final action = await showRowMenu<String>(context, pos, [
+      rowMenuItem('open', '打开原文'),
+      rowMenuItem('copy', '复制原文链接'),
+    ]);
+    if (!mounted) return;
+    switch (action) {
+      case 'open':
+        await _openLink(link);
+      case 'copy':
+        await copyText(context, link);
+    }
+  }
+
+  Widget _titleWidget(String title, String link) {
+    final t = inkOf(context);
+    final style = TextStyle(
+      fontFamily: serifFamily,
+      fontFamilyFallback: serifFallback,
+      fontSize: t.articleFontSize + 8,
+      height: 1.4,
+      fontWeight: FontWeight.w700,
+      color: t.ink,
+    );
+    final text = Text.rich(
+      link.isEmpty
+          ? TextSpan(text: title, style: style)
+          : RssLinkSpan(href: link, holder: _holder, text: title, style: style),
+    );
+    if (link.isEmpty) return text;
+    return Listener(
+      onPointerUp: (event) {
+        if (event.kind != PointerDeviceKind.mouse) return;
+        if (!isLinkOpenModifier) return;
+        unawaited(_openLink(link));
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPressStart: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
+        onSecondaryTapUp: (d) => unawaited(_articleLinkMenu(d.globalPosition)),
+        child: text,
+      ),
+    );
   }
 
   @override
@@ -683,31 +750,58 @@ class _ReaderPaneState extends State<ReaderPane> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text(
-                            article.title,
-                            style: TextStyle(
-                              fontFamily: serifFamily,
-                              fontFamilyFallback: serifFallback,
-                              fontSize: t.articleFontSize + 8,
-                              height: 1.4,
-                              fontWeight: FontWeight.w700,
-                              color: t.ink,
-                            ),
-                          ),
+                          _titleWidget(article.title, article.link),
                           const SizedBox(height: RssSpacing.sm),
-                          Text(
-                            [
-                              fullTime(article.publishedAt),
-                              if (article.author.isNotEmpty) article.author,
-                            ].join(' · '),
-                            style: TextStyle(fontSize: 12, color: t.inkFaint),
+                          Row(
+                            children: [
+                              Text(
+                                fullTime(article.publishedAt),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: t.inkFaint,
+                                ),
+                              ),
+                              if (article.author.isNotEmpty) ...[
+                                Text(
+                                  ' · ',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: t.inkFaint,
+                                  ),
+                                ),
+                                Flexible(
+                                  child: _FeedNameLink(
+                                    store: store,
+                                    feedId: selected.feed.id,
+                                    name: article.author,
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                           const SizedBox(height: RssSpacing.xl),
                           Listener(
                             onPointerUp: _onPointerUp,
-                            child: GestureDetector(
+                            child: RawGestureDetector(
                               behavior: HitTestBehavior.translucent,
-                              onSecondaryTapUp: _onSecondaryTap,
+                              gestures: {
+                                TapGestureRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                      TapGestureRecognizer
+                                    >(
+                                      () => TapGestureRecognizer(),
+                                      (r) =>
+                                          r.onSecondaryTapUp = _onSecondaryTap,
+                                    ),
+                                _LinkLongPressRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                      _LinkLongPressRecognizer
+                                    >(
+                                      () => _linkLongPress,
+                                      (r) =>
+                                          r.onLongPressStart = _onLinkLongPress,
+                                    ),
+                              },
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -1110,5 +1204,58 @@ class _ImageBlock extends StatelessWidget {
           messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
         }
     }
+  }
+}
+
+class _FeedNameLink extends StatefulWidget {
+  final AppStore store;
+  final String feedId;
+  final String name;
+  const _FeedNameLink({
+    required this.store,
+    required this.feedId,
+    required this.name,
+  });
+
+  @override
+  State<_FeedNameLink> createState() => _FeedNameLinkState();
+}
+
+class _FeedNameLinkState extends State<_FeedNameLink> {
+  bool _hover = false;
+
+  Future<void> _open() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => FeedManagePage(
+          store: widget.store,
+          focusFeedId: widget.feedId,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return MouseRegion(
+      key: const ValueKey('reader-feed-name'),
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _open,
+        child: Text(
+          widget.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: _hover ? t.accentText : t.inkFaint,
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -64,7 +64,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 关键环境变量（完整见 compose.yaml）：
 
-- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询用默认 60 分钟。
+- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询用默认 60 分钟；**`BASE_URL=http://121.40.66.234:18080` 必须显式配**（2026-12-06 修）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
 
 ## 出网与 Docker 的坑

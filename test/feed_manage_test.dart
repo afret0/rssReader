@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -9,6 +10,8 @@ import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/feed_manage_page.dart';
+import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_widgets.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 
@@ -24,6 +27,13 @@ Fixture fresh() {
   store.minifluxUsername = 'u';
   store.minifluxPassword = 'p';
   return (db, server, store);
+}
+
+Future<void> ready(AppStore store) async {
+  await store.init();
+  store.minifluxBaseUrl = 'http://fake';
+  store.minifluxUsername = 'u';
+  store.minifluxPassword = 'p';
 }
 
 void main() {
@@ -249,6 +259,142 @@ void main() {
     final titleField = tester.widget<TextField>(fields.at(1));
     expect(titleField.enabled, isNot(false));
     expect(titleField.controller!.text, '源');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets(
+      'reader author name opens manage page focused; delete syncs server',
+      (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    for (var i = 0; i < 40; i++) {
+      server.addFeed(url: 'https://e.com/f$i', title: '源$i');
+    }
+    final fid = server.addFeed(url: 'https://e.com/target', title: '目标源');
+    final eid = server.addEntry(feedId: fid, title: '文', author: '作者甲');
+    await store.refreshAll(manual: true);
+    await store.openArticle('mf-$eid');
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Scaffold(body: ReaderPane(store: store)),
+    ));
+    await tester.pump();
+
+    final name = find.byKey(const ValueKey('reader-feed-name'));
+    expect(name, findsOneWidget);
+    await tester.tap(name);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(FeedManagePage), findsOneWidget);
+    final rowFinder = find.byKey(ValueKey('feed-manage-mf-$fid'));
+    expect(rowFinder, findsOneWidget);
+    final rowRect = tester.getRect(rowFinder);
+    expect(rowRect.top, greaterThanOrEqualTo(0));
+    expect(rowRect.bottom, lessThanOrEqualTo(600));
+    final scrollable = tester.state<ScrollableState>(find
+        .descendant(
+          of: find.byType(FeedManagePage),
+          matching: find.byType(Scrollable),
+        )
+        .first);
+    expect(scrollable.position.pixels, greaterThan(0));
+    BoxDecoration rowBox(Finder row) => tester.widget<Container>(find
+        .descendant(
+          of: row,
+          matching: find.byType(Container, skipOffstage: false),
+          skipOffstage: false,
+        )
+        .first).decoration! as BoxDecoration;
+    expect(rowBox(rowFinder).border, isNotNull);
+    expect(
+        rowBox(find.byKey(const ValueKey('feed-manage-mf-100'),
+            skipOffstage: false)).border,
+        isNull);
+
+    await tester.tap(find.descendant(
+      of: rowFinder,
+      matching: find.byIcon(Icons.delete_outline),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+
+    expect(server.feeds.containsKey(fid), isFalse);
+    expect(await db.feedById('mf-$fid'), isNull);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('reader meta name hand cursor, hover tint and center alignment',
+      (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '源');
+    final published = DateTime(2026, 12, 6, 18).millisecondsSinceEpoch;
+    final eid = server.addEntry(
+      feedId: fid,
+      title: '文',
+      author: '作者甲',
+      publishedAtMs: published,
+    );
+    await store.refreshAll(manual: true);
+    await store.openArticle('mf-$eid');
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Scaffold(body: ReaderPane(store: store)),
+    ));
+    await tester.pump();
+
+    final name = find.byKey(const ValueKey('reader-feed-name'));
+    expect(tester.widget<MouseRegion>(name).cursor, SystemMouseCursors.click);
+
+    final dateCenter = tester.getCenter(find.text(fullTime(published))).dy;
+    final nameCenter = tester.getCenter(find.text('作者甲')).dy;
+    expect((dateCenter - nameCenter).abs(), lessThan(1.0));
+
+    final t = RssTokens.dark();
+    TextStyle nameStyle() => tester.widget<Text>(find.text('作者甲')).style!;
+    expect(nameStyle().color, t.inkFaint);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(name));
+    await tester.pump();
+    expect(nameStyle().color, t.accentText);
+    await mouse.moveTo(const Offset(5, 5));
+    await tester.pump();
+    expect(nameStyle().color, t.inkFaint);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('reader meta without author has no manage entry', (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    final fid = server.addFeed(url: 'https://e.com/feed');
+    final eid = server.addEntry(feedId: fid);
+    await store.refreshAll(manual: true);
+    await store.openArticle('mf-$eid');
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Scaffold(body: ReaderPane(store: store)),
+    ));
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('reader-feed-name')), findsNothing);
+    expect(find.text(' · '), findsNothing);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

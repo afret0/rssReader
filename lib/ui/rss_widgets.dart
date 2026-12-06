@@ -1,8 +1,50 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/app_db.dart';
+import '../state/app_store.dart';
 import 'theme.dart';
+
+bool get _isAndroid =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+bool _isHttp(Uri uri) => uri.scheme == 'http' || uri.scheme == 'https';
+
+Future<void> openRssLink(AppStore store, String href) async {
+  final uri = Uri.tryParse(href);
+  if (uri == null) return;
+  if (kIsWeb || !_isHttp(uri)) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    return;
+  }
+  switch (store.linkOpenMode) {
+    case LinkOpenMode.app:
+      if (_isAndroid) {
+        var opened = false;
+        try {
+          opened = await launchUrl(
+            uri,
+            mode: LaunchMode.externalNonBrowserApplication,
+          );
+        } on PlatformException {
+          opened = false;
+        }
+        if (opened) return;
+      }
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    case LinkOpenMode.browser:
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    case LinkOpenMode.inApp:
+      await launchUrl(
+        uri,
+        mode: _isAndroid
+            ? LaunchMode.inAppBrowserView
+            : LaunchMode.externalApplication,
+      );
+  }
+}
 
 Future<void> copyText(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));

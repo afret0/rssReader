@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../state/app_store.dart';
 import 'rss_widgets.dart';
@@ -321,10 +320,7 @@ class _ArticleCard extends StatelessWidget {
       case 'toggleRead':
         await store.toggleRead(article.id as String);
       case 'open':
-        await launchUrl(
-          Uri.parse(article.link as String),
-          mode: LaunchMode.externalApplication,
-        );
+        await openRssLink(store, article.link as String);
       case 'copy':
         await copyText(context, article.link as String);
     }
