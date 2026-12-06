@@ -462,4 +462,56 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  testWidgets('wide home sidebar hides and restores via header buttons', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(find.byIcon(Icons.menu), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.menu_open));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsNothing);
+    expect(store.sidebarHidden, isTrue);
+    expect(await store.db.readSetting(AppStore.sidebarHiddenKey), 'true');
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(store.sidebarHidden, isFalse);
+    expect(await store.db.readSetting(AppStore.sidebarHiddenKey), 'false');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('hidden sidebar stays hidden on next launch', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.sidebarHiddenKey, 'true');
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(store.sidebarHidden, isTrue);
+    expect(find.text('rssReader'), findsNothing);
+    expect(find.byIcon(Icons.menu), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
 }

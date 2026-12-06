@@ -235,9 +235,11 @@ class _HomeShellState extends State<HomeShell> {
     };
     Widget body;
     if (wide) {
+      final hidden = store.sidebarHidden;
       var sidebar = store.sidebarWidth;
       var list = store.listWidth;
-      final overflow = RssLayout.readerMin - (width - sidebar - list);
+      final overflow = RssLayout.readerMin -
+          (width - (hidden ? 0 : sidebar) - list);
       if (overflow > 0) {
         final cutList = overflow.clamp(0.0, list - RssLayout.listMin);
         list -= cutList;
@@ -253,17 +255,33 @@ class _HomeShellState extends State<HomeShell> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: sidebar, child: _sidebar()),
-              _PaneHandle(
-                onDelta: (dx) => setState(
-                  () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
-                    RssLayout.sidebarMin,
-                    RssLayout.sidebarMax,
-                  ),
+              if (!hidden) ...[
+                SizedBox(
+                  width: sidebar,
+                  child: _sidebar(onHide: _toggleSidebar),
                 ),
-                onEnd: store.persistPaneWidths,
+                _PaneHandle(
+                  onDelta: (dx) => setState(
+                    () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
+                      RssLayout.sidebarMin,
+                      RssLayout.sidebarMax,
+                    ),
+                  ),
+                  onEnd: store.persistPaneWidths,
+                ),
+              ],
+              SizedBox(
+                width: list,
+                child: _articleList(
+                  leading: hidden
+                      ? RssIconButton(
+                          icon: Icons.menu,
+                          label: '显示订阅栏',
+                          onPressed: _toggleSidebar,
+                        )
+                      : null,
+                ),
               ),
-              SizedBox(width: list, child: _articleList()),
               _PaneHandle(
                 onDelta: (dx) => setState(
                   () => store.listWidth = (store.listWidth + dx).clamp(
@@ -348,7 +366,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _sidebar({VoidCallback? onNavigated}) {
+  Widget _sidebar({VoidCallback? onNavigated, VoidCallback? onHide}) {
     return SidebarPane(
       store: store,
       onAddFeed: () => _feedDialog(),
@@ -357,6 +375,7 @@ class _HomeShellState extends State<HomeShell> {
       onDeleteFeed: _deleteFeed,
       onRenameGroup: _renameGroup,
       onNavigated: onNavigated,
+      onHide: onHide,
     );
   }
 
@@ -369,6 +388,11 @@ class _HomeShellState extends State<HomeShell> {
       onOpen: _openArticle,
       leading: leading,
     );
+  }
+
+  void _toggleSidebar() {
+    if (_queryFocus.hasFocus) _globalFocus.requestFocus();
+    unawaited(store.setSidebarHidden(!store.sidebarHidden));
   }
 
   Future<void> _feedDialog({Feed? feed}) {

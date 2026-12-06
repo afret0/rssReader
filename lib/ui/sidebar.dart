@@ -14,6 +14,7 @@ class SidebarPane extends StatelessWidget {
   final void Function(Feed feed) onDeleteFeed;
   final void Function(String group) onRenameGroup;
   final VoidCallback? onNavigated;
+  final VoidCallback? onHide;
 
   const SidebarPane({
     super.key,
@@ -24,6 +25,7 @@ class SidebarPane extends StatelessWidget {
     required this.onDeleteFeed,
     required this.onRenameGroup,
     this.onNavigated,
+    this.onHide,
   });
 
   @override
@@ -67,6 +69,12 @@ class SidebarPane extends StatelessWidget {
                     label: '添加订阅',
                     onPressed: onAddFeed,
                   ),
+                  if (onHide != null)
+                    RssIconButton(
+                      icon: Icons.menu_open,
+                      label: '隐藏订阅栏',
+                      onPressed: onHide,
+                    ),
                 ],
               ),
             ),
