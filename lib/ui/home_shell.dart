@@ -132,30 +132,30 @@ class _HomeShellState extends State<HomeShell> {
       body = Material(
         color: t.paper,
         child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(width: sidebar, child: _sidebar()),
-          _PaneHandle(
-            onDelta: (dx) => setState(
-              () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
-                RssLayout.sidebarMin,
-                RssLayout.sidebarMax,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: sidebar, child: _sidebar()),
+            _PaneHandle(
+              onDelta: (dx) => setState(
+                () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
+                  RssLayout.sidebarMin,
+                  RssLayout.sidebarMax,
+                ),
               ),
+              onEnd: store.persistPaneWidths,
             ),
-            onEnd: store.persistPaneWidths,
-          ),
-          SizedBox(width: list, child: _articleList()),
-          _PaneHandle(
-            onDelta: (dx) => setState(
-              () => store.listWidth = (store.listWidth + dx).clamp(
-                RssLayout.listMin,
-                RssLayout.listMax,
+            SizedBox(width: list, child: _articleList()),
+            _PaneHandle(
+              onDelta: (dx) => setState(
+                () => store.listWidth = (store.listWidth + dx).clamp(
+                  RssLayout.listMin,
+                  RssLayout.listMax,
+                ),
               ),
+              onEnd: store.persistPaneWidths,
             ),
-            onEnd: store.persistPaneWidths,
-          ),
-          Expanded(child: ReaderPane(store: store)),
-        ],
+            Expanded(child: ReaderPane(store: store)),
+          ],
         ),
       );
     } else {

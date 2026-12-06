@@ -7,8 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 const updateChannelName = 'rss_reader/update';
-const macUpdateAppBundleName = 'rss_reader.app';
-const windowsUpdateExeName = 'rss_reader.exe';
+const macUpdateAppBundleName = 'rssReader.app';
+const windowsUpdateExeName = 'rssReader.exe';
 
 String get updatePlatform {
   if (Platform.isMacOS) return 'macos';

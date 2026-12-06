@@ -65,21 +65,23 @@ Future<T?> showRowMenu<T>(
   );
 }
 
-PopupMenuItem<String> rowMenuItem(String value, String label,
-    {bool danger = false}) {
+PopupMenuItem<String> rowMenuItem(
+  String value,
+  String label, {
+  bool danger = false,
+}) {
   return PopupMenuItem<String>(
     value: value,
     height: 36,
-    child: Builder(builder: (context) {
-      final t = inkOf(context);
-      return Text(
-        label,
-        style: TextStyle(
-          fontSize: 13,
-          color: danger ? t.danger : t.ink,
-        ),
-      );
-    }),
+    child: Builder(
+      builder: (context) {
+        final t = inkOf(context);
+        return Text(
+          label,
+          style: TextStyle(fontSize: 13, color: danger ? t.danger : t.ink),
+        );
+      },
+    ),
   );
 }
 
@@ -124,8 +126,10 @@ class FeedAvatar extends StatelessWidget {
           fontSize: size * 0.5,
           fontWeight: FontWeight.w600,
           color: readableOn(
-            Color.alphaBlend(color.withValues(alpha: 0.25),
-                inkOf(context).surface),
+            Color.alphaBlend(
+              color.withValues(alpha: 0.25),
+              inkOf(context).surface,
+            ),
             light: color.withValues(alpha: 1),
             dark: Color.lerp(color, Colors.white, 0.45)!,
           ),
@@ -176,10 +180,12 @@ List<InlineSpan> highlightSpans(
     if (idx > start) {
       spans.add(TextSpan(text: text.substring(start, idx), style: style));
     }
-    spans.add(TextSpan(
-      text: text.substring(idx, idx + queryLower.length),
-      style: style.copyWith(backgroundColor: hitColor),
-    ));
+    spans.add(
+      TextSpan(
+        text: text.substring(idx, idx + queryLower.length),
+        style: style.copyWith(backgroundColor: hitColor),
+      ),
+    );
     start = idx + queryLower.length;
   }
   return spans;

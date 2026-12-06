@@ -31,6 +31,7 @@ class Articles extends Table {
   TextColumn get link => text().withDefault(const Constant(''))();
   TextColumn get author => text().withDefault(const Constant(''))();
   TextColumn get contentHtml => text().withDefault(const Constant(''))();
+  TextColumn get plain => text().withDefault(const Constant(''))();
   TextColumn get plainLower => text().withDefault(const Constant(''))();
   IntColumn get publishedAt => integer()();
   IntColumn get fetchedAt => integer()();

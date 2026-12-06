@@ -140,6 +140,7 @@ class FeedFetcher {
           link: Value(item.link),
           author: Value(item.author),
           contentHtml: Value(item.contentHtml),
+          plain: Value(htmlToPlain(item.contentHtml)),
           plainLower:
               Value(makePlainLower(item.title, item.contentHtml)),
           publishedAt: item.publishedAtMs ?? now,
