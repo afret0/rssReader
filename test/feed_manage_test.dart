@@ -380,10 +380,11 @@ void main() {
     await db.close();
   });
 
-  testWidgets('reader meta without author has no manage entry', (tester) async {
+  testWidgets('reader meta without author falls back to feed title',
+      (tester) async {
     final (db, server, store) = fresh();
     await ready(store);
-    final fid = server.addFeed(url: 'https://e.com/feed');
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '无作者源');
     final eid = server.addEntry(feedId: fid);
     await store.refreshAll(manual: true);
     await store.openArticle('mf-$eid');
@@ -394,8 +395,50 @@ void main() {
     ));
     await tester.pump();
 
-    expect(find.byKey(const ValueKey('reader-feed-name')), findsNothing);
-    expect(find.text(' · '), findsNothing);
+    final name = find.byKey(const ValueKey('reader-feed-name'));
+    expect(name, findsOneWidget);
+    expect(find.text(' · '), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.descendant(of: name, matching: find.byType(Text)))
+          .data,
+      '无作者源',
+    );
+
+    await tester.tap(name);
+    await tester.pumpAndSettle();
+    expect(find.byType(FeedManagePage), findsOneWidget);
+    expect(
+      tester.widget<FeedManagePage>(find.byType(FeedManagePage)).focusFeedId,
+      'mf-$fid',
+    );
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('reader meta fallback uses feed url when title empty',
+      (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '');
+    final eid = server.addEntry(feedId: fid);
+    await store.refreshAll(manual: true);
+    await store.openArticle('mf-$eid');
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Scaffold(body: ReaderPane(store: store)),
+    ));
+    await tester.pump();
+
+    final name = find.byKey(const ValueKey('reader-feed-name'));
+    expect(name, findsOneWidget);
+    expect(
+      tester.widget<Text>(find.descendant(of: name, matching: find.byType(Text)))
+          .data,
+      'https://e.com/feed',
+    );
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

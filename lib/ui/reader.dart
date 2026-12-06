@@ -719,6 +719,9 @@ class _ReaderPaneState extends State<ReaderPane> {
       );
     }
     final article = selected.article;
+    final metaName = article.author.isNotEmpty
+        ? article.author
+        : store.feedDisplayTitle(selected.feed);
     return Container(
       color: t.paper,
       child: Column(
@@ -805,7 +808,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                                   color: t.inkFaint,
                                 ),
                               ),
-                              if (article.author.isNotEmpty) ...[
+                              if (metaName.isNotEmpty) ...[
                                 Text(
                                   ' · ',
                                   style: TextStyle(
@@ -817,7 +820,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                                   child: _FeedNameLink(
                                     store: store,
                                     feedId: selected.feed.id,
-                                    name: article.author,
+                                    name: metaName,
                                   ),
                                 ),
                               ],
