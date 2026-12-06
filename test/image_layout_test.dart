@@ -1,0 +1,229 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/image_viewer.dart';
+import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_image.dart';
+import 'package:rss_reader/ui/theme.dart';
+
+Future<AppStore> _store() async {
+  final db = AppDb(NativeDatabase.memory());
+  final store = AppStore(db);
+  await store.init();
+  return store;
+}
+
+Future<void> _seed(AppStore store, String html) async {
+  await store.db.insertFeed(
+    FeedsCompanion.insert(
+      id: 'f1',
+      url: 'https://f.example/feed',
+      title: const Value('F'),
+      createAt: 1,
+    ),
+  );
+  await store.db.insertArticlesBatch([
+    ArticlesCompanion.insert(
+      id: 'mf-11',
+      feedId: 'f1',
+      title: 'T',
+      link: const Value('https://example.com/o'),
+      contentHtml: Value(html),
+      publishedAt: 1,
+      fetchedAt: 1,
+    ),
+  ]);
+  await store.reloadArticles();
+  await store.openArticle('mf-11');
+}
+
+Future<void> _warm(WidgetTester tester, String url) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.runAsync(
+    () => precacheImage(NetworkImage(url), tester.element(find.byType(SizedBox))),
+  );
+}
+
+Future<void> _pumpReader(WidgetTester tester, AppStore store) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: Scaffold(body: ReaderPane(store: store)),
+    ),
+  );
+  await tester.pump();
+}
+
+Future<void> _teardown(WidgetTester tester, AppStore store) async {
+  store.dispose();
+  await tester.pump(const Duration(milliseconds: 20));
+  await store.db.close();
+}
+
+Future<Uint8List> _png(WidgetTester tester, int w, int h) async {
+  late Uint8List bytes;
+  await tester.runAsync(() async {
+    final pixels = Uint8List(w * h * 4);
+    for (var i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 200;
+      pixels[i + 1] = 100;
+      pixels[i + 2] = 100;
+      pixels[i + 3] = 255;
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    final image = await completer.future;
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    bytes = data!.buffer.asUint8List();
+    image.dispose();
+  });
+  return bytes;
+}
+
+class _FakeHeaders implements HttpHeaders {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeRequest implements HttpClientRequest {
+  _FakeRequest(this._response);
+  final HttpClientResponse _response;
+  @override
+  HttpHeaders get headers => _FakeHeaders();
+  @override
+  Future<HttpClientResponse> close() async => _response;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeResponse implements HttpClientResponse {
+  _FakeResponse(this._bytes);
+  final Uint8List _bytes;
+  @override
+  int get statusCode => HttpStatus.ok;
+  @override
+  int get contentLength => _bytes.length;
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    return Stream<List<int>>.value(_bytes).listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeClient implements HttpClient {
+  _FakeClient(this._bytes);
+  final Uint8List _bytes;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async =>
+      _FakeRequest(_FakeResponse(_bytes));
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+void main() {
+  testWidgets('consecutive images collapse into one carousel with counter', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    expect(find.byType(PageView), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('single image stays inline and tap opens immersive viewer', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    expect(find.byType(PageView), findsNothing);
+    expect(find.byType(RssFallbackImage), findsOneWidget);
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.text('1/1'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('tall image is capped to 0.8 viewport with 长图 badge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(tall);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/tall.png"/>');
+    await _warm(tester, 'https://x.example/tall.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('长图'), findsOneWidget);
+    final box = tester.getSize(find.byType(RssFallbackImage));
+    expect(box.height, lessThanOrEqualTo(800 * 0.8 + 0.5));
+    expect(box.height, greaterThan(800 * 0.8 - 0.5));
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('small image keeps natural size without upscaling', (
+    tester,
+  ) async {
+    final small = await _png(tester, 20, 10);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(small);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/small.png"/>');
+    await _warm(tester, 'https://x.example/small.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.text('长图'), findsNothing);
+    final box = tester.getSize(find.byType(RssFallbackImage));
+    expect(box.width, 20);
+    expect(box.height, 10);
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+}

@@ -1,0 +1,224 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'rss_image.dart';
+import 'theme.dart';
+
+class ImageViewerPage extends StatefulWidget {
+  final List<RssImageRef> images;
+  final int initialIndex;
+  final void Function(String url) onOpen;
+  const ImageViewerPage({
+    super.key,
+    required this.images,
+    required this.initialIndex,
+    required this.onOpen,
+  });
+
+  @override
+  State<ImageViewerPage> createState() => _ImageViewerPageState();
+}
+
+class _ImageViewerPageState extends State<ImageViewerPage> {
+  late final PageController _page = PageController(
+    initialPage: widget.initialIndex,
+  );
+  late int _index = widget.initialIndex;
+  final Map<int, TransformationController> _transforms = {};
+  final Map<int, double> _scales = {};
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _page.dispose();
+    for (final c in _transforms.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  TransformationController _transformFor(int index) =>
+      _transforms.putIfAbsent(index, () {
+        final c = TransformationController();
+        c.addListener(() {
+          final s = c.value.getMaxScaleOnAxis();
+          if ((_scales[index] ?? 1) != s) {
+            setState(() => _scales[index] = s);
+          }
+        });
+        return c;
+      });
+
+  void _go(int delta) {
+    final target = _index + delta;
+    if (target < 0 || target >= widget.images.length) return;
+    _page.animateToPage(
+      target,
+      duration: RssMotion.base,
+      curve: RssMotion.curve,
+    );
+  }
+
+  void _toggleZoom(int index) {
+    final c = _transformFor(index);
+    final zoomed = (_scales[index] ?? 1) > 1.01;
+    c.value = zoomed
+        ? Matrix4.identity()
+        : (Matrix4.identity()..scaleByDouble(2.5, 2.5, 1.0, 1.0));
+  }
+
+  void _close() {
+    Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final safe = MediaQuery.paddingOf(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): _close,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _go(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () => _go(1),
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: PageView.builder(
+                  controller: _page,
+                  itemCount: widget.images.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (context, i) {
+                    final ref = widget.images[i];
+                    final zoomed = (_scales[i] ?? 1) > 1.01;
+                    return GestureDetector(
+                      onDoubleTap: () => _toggleZoom(i),
+                      child: InteractiveViewer(
+                        transformationController: _transformFor(i),
+                        panEnabled: zoomed,
+                        scaleEnabled: true,
+                        minScale: 1,
+                        maxScale: 6,
+                        child: Center(
+                          child: Hero(
+                            tag: ref.tag,
+                            child: RssFallbackImage(
+                              url: ref.url,
+                              fit: BoxFit.contain,
+                              loadingBuilder: (context, child, progress) {
+                                if (progress == null) return child;
+                                return const SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white54,
+                                  ),
+                                );
+                              },
+                              errorBuilder: (context, error, stack) =>
+                                  const Icon(
+                                    Icons.broken_image_outlined,
+                                    color: Colors.white38,
+                                    size: 40,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Positioned(
+                top: safe.top + RssSpacing.sm,
+                left: RssSpacing.sm,
+                right: RssSpacing.sm,
+                child: Row(
+                  children: [
+                    _barButton(
+                      icon: Icons.close,
+                      label: '关闭',
+                      onTap: () => Navigator.of(context).maybePop(),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: RssSpacing.md,
+                        vertical: RssSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${_index + 1}/${widget.images.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontFeatures: [ui.FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Builder(
+                      builder: (context) => _barButton(
+                        icon: Icons.more_horiz,
+                        label: '更多',
+                        onTap: () {
+                          final box = context.findRenderObject() as RenderBox;
+                          final pos = box.localToGlobal(
+                            Offset(0, box.size.height),
+                          );
+                          showImageMenu(
+                            context,
+                            pos,
+                            widget.images[_index].url,
+                            onOpen: widget.onOpen,
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _barButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Semantics(
+      label: label,
+      button: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: Colors.white, size: 22),
+          ),
+        ),
+      ),
+    );
+  }
+}

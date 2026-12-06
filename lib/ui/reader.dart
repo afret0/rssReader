@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -9,12 +7,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
-import 'package:http/http.dart' as http;
 
 import '../data/app_db.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
-import 'image_fallback.dart';
+import 'image_viewer.dart';
+import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -878,10 +876,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                               },
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (var i = 0; i < _blocks.length; i++)
-                                    _blockWidget(t, _blocks[i], i),
-                                ],
+                                children: _bodyChildren(t, article.id),
                               ),
                             ),
                           ),
@@ -902,6 +897,84 @@ class _ReaderPaneState extends State<ReaderPane> {
       ? child
       : Scrollbar(controller: _scroll, child: child);
 
+  List<RssImageRef> _imageRefs(String articleId) => [
+    for (final b in _blocks)
+      if (b.kind == BlockKind.image)
+        RssImageRef(url: b.imageUrl, tag: '$articleId:${b.ordinal}'),
+  ];
+
+  void _openViewer(String articleId, int index) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ImageViewerPage(
+          images: _imageRefs(articleId),
+          initialIndex: index,
+          onOpen: (url) => _openLink(url),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _bodyChildren(RssTokens t, String articleId) {
+    final cap = MediaQuery.sizeOf(context).height * 0.8;
+    final refs = _imageRefs(articleId);
+    final widgets = <Widget>[];
+    var globalImage = 0;
+    var i = 0;
+    while (i < _blocks.length) {
+      final block = _blocks[i];
+      if (block.kind != BlockKind.image) {
+        widgets.add(_blockWidget(t, block, i));
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j < _blocks.length && _blocks[j].kind == BlockKind.image) {
+        j++;
+      }
+      final runLen = j - i;
+      final startGlobal = globalImage;
+      if (runLen == 1) {
+        widgets.add(
+          Padding(
+            key: _paragraphKeys[i],
+            padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+            child: _ImageBlock(
+              url: block.imageUrl,
+              tag: refs[startGlobal].tag,
+              capHeight: cap,
+              onLoaded: _onImageLoaded,
+              onOpen: (url) => _openLink(url),
+              onView: () => _openViewer(articleId, startGlobal),
+            ),
+          ),
+        );
+      } else {
+        widgets.add(
+          Padding(
+            key: _paragraphKeys[i],
+            padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+            child: _ImageCarousel(
+              images: refs.sublist(startGlobal, startGlobal + runLen),
+              startIndex: startGlobal,
+              capHeight: cap,
+              onLoaded: _onImageLoaded,
+              onOpen: (url) => _openLink(url),
+              onView: (g) => _openViewer(articleId, g),
+            ),
+          ),
+        );
+      }
+      globalImage += runLen;
+      i = j;
+    }
+    return widgets;
+  }
+
+  void _onImageLoaded() {
+    if (_needAnchor) _scheduleAnchor();
+  }
+
   Widget _blockWidget(RssTokens t, RssBlock block, int index) {
     final key = _paragraphKeys[index];
     final bodySize = t.articleFontSize;
@@ -913,17 +986,7 @@ class _ReaderPaneState extends State<ReaderPane> {
           child: Container(height: 1, color: t.hairline),
         );
       case BlockKind.image:
-        return Padding(
-          key: key,
-          padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
-          child: _ImageBlock(
-            url: block.imageUrl,
-            onLoaded: () {
-              if (_needAnchor) _scheduleAnchor();
-            },
-            onOpen: (url) => _openLink(url),
-          ),
-        );
+        return const SizedBox.shrink();
       case BlockKind.pre:
         return Padding(
           padding: const EdgeInsets.only(bottom: RssSpacing.lg),
@@ -1172,12 +1235,18 @@ class _ReaderPaneState extends State<ReaderPane> {
 
 class _ImageBlock extends StatefulWidget {
   final String url;
+  final String tag;
+  final double capHeight;
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
+  final VoidCallback onView;
   const _ImageBlock({
     required this.url,
+    required this.tag,
+    required this.capHeight,
     required this.onLoaded,
     required this.onOpen,
+    required this.onView,
   });
 
   @override
@@ -1185,162 +1254,406 @@ class _ImageBlock extends StatefulWidget {
 }
 
 class _ImageBlockState extends State<_ImageBlock> {
+  Size? _natural;
   late String _activeUrl = widget.url;
-  late List<String> _fallbackL = imageUrlFallbackL(widget.url);
-  int _attempt = 0;
-  bool _fallbackDoneLogged = false;
-  bool _gaveUpLogged = false;
 
   @override
   void didUpdateWidget(_ImageBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
+      _natural = null;
       _activeUrl = widget.url;
-      _fallbackL = imageUrlFallbackL(widget.url);
-      _attempt = 0;
-      _fallbackDoneLogged = false;
-      _gaveUpLogged = false;
     }
-  }
-
-  void _onImageError(Object error) {
-    final failedUrl = _activeUrl;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _activeUrl != failedUrl) return;
-      if (_attempt >= _fallbackL.length) {
-        if (!_gaveUpLogged) {
-          _gaveUpLogged = true;
-          developer.log(
-            'fail, 图片加载失败且兜底已用尽, url: $_activeUrl, attempt: ${_attempt + 1}, err: $error',
-          );
-        }
-        return;
-      }
-      final next = _fallbackL[_attempt];
-      developer.log(
-        'hit, 图片加载失败换兜底重试, attempt: ${_attempt + 1}, $_activeUrl -> $next, err: $error',
-      );
-      setState(() {
-        _activeUrl = next;
-        _attempt++;
-      });
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: GestureDetector(
-          onTap: () => widget.onOpen(_activeUrl),
-          onLongPressStart: (d) => _menu(context, d.globalPosition),
-          onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 480),
-            child: Image.network(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final natural = _natural;
+        final targetW = natural == null
+            ? width
+            : (natural.width < width ? natural.width : width);
+        final displayH = natural == null
+            ? 120.0
+            : targetW * natural.height / natural.width;
+        final capped = natural != null && displayH > widget.capHeight;
+        final boxH = capped ? widget.capHeight : displayH;
+        final image = SizedBox(
+          width: targetW,
+          height: boxH,
+          child: RssFallbackImage(
+            url: widget.url,
+            width: targetW,
+            height: boxH,
+            fit: BoxFit.cover,
+            alignment: capped ? Alignment.topCenter : Alignment.center,
+            onNatural: (s) {
+              if (!mounted) return;
+              if (_natural == null ||
+                  _natural!.width != s.width ||
+                  _natural!.height != s.height) {
+                setState(() => _natural = s);
+              }
+            },
+            onUrlChanged: (u) => _activeUrl = u,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (frame != null) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => widget.onLoaded(),
+                );
+              }
+              return child;
+            },
+            loadingBuilder: (context, child, progress) {
+              if (progress == null) return child;
+              return Container(
+                height: 120,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: t.surfaceAlt,
+                  borderRadius: RssRadius.field,
+                ),
+                child: const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              );
+            },
+            errorBuilder: (context, error, stack) => imageErrorBadge(context),
+          ),
+        );
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onView,
+            onLongPressStart: (d) => showImageMenu(
+              context,
+              d.globalPosition,
               _activeUrl,
-              headers: imageRequestHeaders(_activeUrl),
-              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-                if (frame != null) {
-                  if (_attempt > 0 && !_fallbackDoneLogged) {
-                    _fallbackDoneLogged = true;
-                    developer.log(
-                      'done, 图片兜底加载成功, url: $_activeUrl, attempt: ${_attempt + 1}',
-                    );
-                  }
-                  WidgetsBinding.instance.addPostFrameCallback(
-                    (_) => widget.onLoaded(),
-                  );
-                }
-                return child;
-              },
-              loadingBuilder: (context, child, progress) {
-                if (progress == null) return child;
-                return Container(
-                  height: 120,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: t.surfaceAlt,
-                    borderRadius: RssRadius.field,
-                  ),
-                  child: const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                );
-              },
-              errorBuilder: (context, error, stack) {
-                _onImageError(error);
-                return Container(
-                  padding: const EdgeInsets.all(RssSpacing.md),
-                  decoration: BoxDecoration(
-                    color: t.surfaceAlt,
-                    borderRadius: RssRadius.field,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.broken_image_outlined,
-                        size: 16,
-                        color: t.inkFaint,
+              onOpen: widget.onOpen,
+            ),
+            onSecondaryTapUp: (d) => showImageMenu(
+              context,
+              d.globalPosition,
+              _activeUrl,
+              onOpen: widget.onOpen,
+            ),
+            child: Center(
+              child: Hero(
+                tag: widget.tag,
+                child: Stack(
+                  children: [
+                    image,
+                    if (capped)
+                      Positioned(
+                        top: RssSpacing.sm,
+                        right: RssSpacing.sm,
+                        child: _longImageBadge(t),
                       ),
-                      const SizedBox(width: RssSpacing.sm),
-                      Text(
-                        '图片加载失败',
-                        style: TextStyle(fontSize: 12, color: t.inkFaint),
-                      ),
-                    ],
-                  ),
-                );
-              },
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
+    );
+  }
+}
+
+Widget _longImageBadge(RssTokens t) {
+  return Container(
+    padding: const EdgeInsets.symmetric(
+      horizontal: RssSpacing.sm,
+      vertical: 2,
+    ),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: 0.55),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: const Text(
+      '长图',
+      style: TextStyle(color: Colors.white, fontSize: 11),
+    ),
+  );
+}
+
+class _ImageCarousel extends StatefulWidget {
+  final List<RssImageRef> images;
+  final int startIndex;
+  final double capHeight;
+  final VoidCallback onLoaded;
+  final void Function(String url) onOpen;
+  final void Function(int globalIndex) onView;
+  const _ImageCarousel({
+    required this.images,
+    required this.startIndex,
+    required this.capHeight,
+    required this.onLoaded,
+    required this.onOpen,
+    required this.onView,
+  });
+
+  @override
+  State<_ImageCarousel> createState() => _ImageCarouselState();
+}
+
+class _ImageCarouselState extends State<_ImageCarousel> {
+  final PageController _page = PageController();
+  final Map<int, Size> _natural = {};
+  int _index = 0;
+  bool _hover = false;
+
+  @override
+  void dispose() {
+    _page.dispose();
+    super.dispose();
+  }
+
+  void _go(int delta) {
+    final target = _index + delta;
+    if (target < 0 || target >= widget.images.length) return;
+    _page.animateToPage(
+      target,
+      duration: RssMotion.base,
+      curve: RssMotion.curve,
     );
   }
 
-  Future<void> _menu(BuildContext context, Offset pos) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final action = await showRowMenu<String>(context, pos, [
-      rowMenuItem('open', '打开图片'),
-      rowMenuItem('copy', '复制图片链接'),
-      if (!kIsWeb) rowMenuItem('save', '图片另存为'),
-    ]);
-    if (!context.mounted) return;
-    switch (action) {
-      case 'open':
-        widget.onOpen(_activeUrl);
-      case 'copy':
-        await copyText(context, _activeUrl);
-      case 'save':
-        final fileName =
-            Uri.tryParse(_activeUrl)?.pathSegments.lastOrNull ?? 'image';
-        try {
-          final resp = await http.get(
-            Uri.parse(_activeUrl),
-            headers: imageRequestHeaders(_activeUrl),
-          );
-          if (resp.statusCode != 200) {
-            throw Exception('HTTP ${resp.statusCode}');
-          }
-          final target = await FilePicker.saveFile(
-            dialogTitle: '保存图片',
-            fileName: fileName.isEmpty ? 'image' : fileName,
-            bytes: resp.bodyBytes,
-          );
-          if (target != null) {
-            messenger.showSnackBar(const SnackBar(content: Text('已保存')));
-          }
-        } catch (e) {
-          messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+  double _displayHeight(int i, double width) {
+    final n = _natural[i];
+    if (n == null) return 120;
+    final targetW = n.width < width ? n.width : width;
+    final h = targetW * n.height / n.width;
+    return h > widget.capHeight ? widget.capHeight : h;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        var bandH = 120.0;
+        for (var i = 0; i < widget.images.length; i++) {
+          final h = _displayHeight(i, width);
+          if (h > bandH) bandH = h;
         }
-    }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MouseRegion(
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() => _hover = false),
+              child: SizedBox(
+                height: bandH,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: PageView.builder(
+                        controller: _page,
+                        itemCount: widget.images.length,
+                        onPageChanged: (i) => setState(() => _index = i),
+                        itemBuilder: (context, i) {
+                          final ref = widget.images[i];
+                          final n = _natural[i];
+                          final targetW = n == null
+                              ? width
+                              : (n.width < width ? n.width : width);
+                          final h = _displayHeight(i, width);
+                          final displayH = n == null
+                              ? 120.0
+                              : targetW * n.height / n.width;
+                          final capped = n != null && displayH > widget.capHeight;
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                widget.onView(widget.startIndex + i),
+                            child: Center(
+                              child: Hero(
+                                tag: ref.tag,
+                                child: SizedBox(
+                                  width: targetW,
+                                  height: h,
+                                  child: RssFallbackImage(
+                                    url: ref.url,
+                                    width: targetW,
+                                    height: h,
+                                    fit: BoxFit.cover,
+                                    alignment: capped
+                                        ? Alignment.topCenter
+                                        : Alignment.center,
+                                    onNatural: (s) {
+                                      if (!mounted) return;
+                                      final old = _natural[i];
+                                      if (old == null ||
+                                          old.width != s.width ||
+                                          old.height != s.height) {
+                                        setState(() => _natural[i] = s);
+                                      }
+                                    },
+                                    frameBuilder:
+                                        (context, child, frame, sync) {
+                                          if (frame != null) {
+                                            WidgetsBinding.instance
+                                                .addPostFrameCallback(
+                                                  (_) => widget.onLoaded(),
+                                                );
+                                          }
+                                          return child;
+                                        },
+                                    loadingBuilder:
+                                        (context, child, progress) {
+                                          if (progress == null) return child;
+                                          return Container(
+                                            height: 120,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: t.surfaceAlt,
+                                              borderRadius: RssRadius.field,
+                                            ),
+                                            child: const SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child:
+                                                  CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                  ),
+                                            ),
+                                          );
+                                        },
+                                    errorBuilder:
+                                        (context, error, stack) =>
+                                            imageErrorBadge(context),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    Positioned(
+                      top: RssSpacing.sm,
+                      right: RssSpacing.sm,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: RssSpacing.sm,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${_index + 1}/${widget.images.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_hover && widget.images.length > 1) ...[
+                      if (_index > 0)
+                        Positioned(
+                          left: RssSpacing.sm,
+                          top: 0,
+                          bottom: 0,
+                          child: Center(
+                            child: _carouselArrow(
+                              icon: Icons.chevron_left,
+                              onTap: () => _go(-1),
+                            ),
+                          ),
+                        ),
+                      if (_index < widget.images.length - 1)
+                        Positioned(
+                          right: RssSpacing.sm,
+                          top: 0,
+                          bottom: 0,
+                          child: Center(
+                            child: _carouselArrow(
+                              icon: Icons.chevron_right,
+                              onTap: () => _go(1),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: RssSpacing.sm),
+            SizedBox(
+              height: 56,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: widget.images.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(width: RssSpacing.sm),
+                itemBuilder: (context, i) {
+                  final active = i == _index;
+                  return MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => _page.animateToPage(
+                        i,
+                        duration: RssMotion.base,
+                        curve: RssMotion.curve,
+                      ),
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          borderRadius: RssRadius.field,
+                          border: Border.all(
+                            color: active ? t.accent : t.hairline,
+                            width: active ? 2 : 1,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(RssRadius.sm - 2),
+                          child: RssFallbackImage(
+                            url: widget.images[i].url,
+                            width: 56,
+                            height: 56,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _carouselArrow({required IconData icon, required VoidCallback onTap}) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.45),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(icon, color: Colors.white, size: 20),
+        ),
+      ),
+    );
   }
 }
 

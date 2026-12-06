@@ -1,0 +1,212 @@
+import 'dart:developer' as developer;
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+
+import 'image_fallback.dart';
+import 'rss_widgets.dart';
+import 'theme.dart';
+
+class RssImageRef {
+  final String url;
+  final String tag;
+  const RssImageRef({required this.url, required this.tag});
+}
+
+class RssFallbackImage extends StatefulWidget {
+  final String url;
+  final BoxFit fit;
+  final AlignmentGeometry alignment;
+  final double? width;
+  final double? height;
+  final Widget Function(BuildContext, Widget, int?, bool)? frameBuilder;
+  final Widget Function(BuildContext, Widget, ImageChunkEvent?)? loadingBuilder;
+  final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
+  final void Function(String url)? onUrlChanged;
+  final void Function(Size natural)? onNatural;
+  const RssFallbackImage({
+    super.key,
+    required this.url,
+    this.fit = BoxFit.scaleDown,
+    this.alignment = Alignment.center,
+    this.width,
+    this.height,
+    this.frameBuilder,
+    this.loadingBuilder,
+    this.errorBuilder,
+    this.onUrlChanged,
+    this.onNatural,
+  });
+
+  @override
+  State<RssFallbackImage> createState() => _RssFallbackImageState();
+}
+
+class _RssFallbackImageState extends State<RssFallbackImage> {
+  late String _activeUrl = widget.url;
+  late List<String> _fallbackL = imageUrlFallbackL(widget.url);
+  int _attempt = 0;
+  bool _fallbackDoneLogged = false;
+  bool _gaveUpLogged = false;
+
+  @override
+  void didUpdateWidget(RssFallbackImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _activeUrl = widget.url;
+      _fallbackL = imageUrlFallbackL(widget.url);
+      _attempt = 0;
+      _fallbackDoneLogged = false;
+      _gaveUpLogged = false;
+      _notifyUrl();
+    }
+  }
+
+  void _notifyUrl() {
+    final cb = widget.onUrlChanged;
+    if (cb == null) return;
+    final url = _activeUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cb(url);
+    });
+  }
+
+  void _reportNatural(Widget child) {
+    final cb = widget.onNatural;
+    if (cb == null) return;
+    var node = child;
+    if (node is Semantics) node = node.child ?? node;
+    if (node is! RawImage) return;
+    final image = node.image;
+    if (image == null) return;
+    final scale = node.scale == 0 ? 1.0 : node.scale;
+    final size = Size(image.width / scale, image.height / scale);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cb(size);
+    });
+  }
+
+  void _onImageError(Object error) {
+    final failedUrl = _activeUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _activeUrl != failedUrl) return;
+      if (_attempt >= _fallbackL.length) {
+        if (!_gaveUpLogged) {
+          _gaveUpLogged = true;
+          developer.log(
+            'fail, 图片加载失败且兜底已用尽, url: $_activeUrl, attempt: ${_attempt + 1}, err: $error',
+          );
+        }
+        return;
+      }
+      final next = _fallbackL[_attempt];
+      developer.log(
+        'hit, 图片加载失败换兜底重试, attempt: ${_attempt + 1}, $_activeUrl -> $next, err: $error',
+      );
+      setState(() {
+        _activeUrl = next;
+        _attempt++;
+      });
+      _notifyUrl();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.network(
+      _activeUrl,
+      headers: imageRequestHeaders(_activeUrl),
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      alignment: widget.alignment,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (frame != null) {
+          if (_attempt > 0 && !_fallbackDoneLogged) {
+            _fallbackDoneLogged = true;
+            developer.log(
+              'done, 图片兜底加载成功, url: $_activeUrl, attempt: ${_attempt + 1}',
+            );
+          }
+          _reportNatural(child);
+        }
+        return widget.frameBuilder?.call(
+              context,
+              child,
+              frame,
+              wasSynchronouslyLoaded,
+            ) ??
+            child;
+      },
+      loadingBuilder: widget.loadingBuilder,
+      errorBuilder: (context, error, stack) {
+        _onImageError(error);
+        return widget.errorBuilder?.call(context, error, stack) ??
+            const SizedBox.shrink();
+      },
+    );
+  }
+}
+
+Future<void> showImageMenu(
+  BuildContext context,
+  Offset pos,
+  String url, {
+  required void Function(String url) onOpen,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final action = await showRowMenu<String>(context, pos, [
+    rowMenuItem('open', '打开图片'),
+    rowMenuItem('copy', '复制图片链接'),
+    if (!kIsWeb) rowMenuItem('save', '图片另存为'),
+  ]);
+  if (!context.mounted) return;
+  switch (action) {
+    case 'open':
+      onOpen(url);
+    case 'copy':
+      await copyText(context, url);
+    case 'save':
+      final fileName = Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'image';
+      try {
+        final resp = await http.get(
+          Uri.parse(url),
+          headers: imageRequestHeaders(url),
+        );
+        if (resp.statusCode != 200) {
+          throw Exception('HTTP ${resp.statusCode}');
+        }
+        final target = await FilePicker.saveFile(
+          dialogTitle: '保存图片',
+          fileName: fileName.isEmpty ? 'image' : fileName,
+          bytes: resp.bodyBytes,
+        );
+        if (target != null) {
+          messenger.showSnackBar(const SnackBar(content: Text('已保存')));
+        }
+      } catch (e) {
+        messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+      }
+  }
+}
+
+Widget imageErrorBadge(BuildContext context) {
+  final t = inkOf(context);
+  return Container(
+    padding: const EdgeInsets.all(RssSpacing.md),
+    decoration: BoxDecoration(
+      color: t.surfaceAlt,
+      borderRadius: RssRadius.field,
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.broken_image_outlined, size: 16, color: t.inkFaint),
+        const SizedBox(width: RssSpacing.sm),
+        Text('图片加载失败', style: TextStyle(fontSize: 12, color: t.inkFaint)),
+      ],
+    ),
+  );
+}
