@@ -73,75 +73,78 @@ class _SettingsPageState extends State<SettingsPage> {
         autofocus: true,
         child: Scaffold(
           backgroundColor: t.paper,
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  RssSpacing.lg,
-                  RssSpacing.lg,
-                  RssSpacing.lg,
-                  RssSpacing.sm,
-                ),
-                child: Row(
-                  children: [
-                    RssIconButton(
-                      icon: Icons.arrow_back,
-                      label: '返回',
-                      onPressed: _close,
-                    ),
-                    const SizedBox(width: RssSpacing.sm),
-                    Text(
-                      '设置',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: t.ink,
+          body: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    RssSpacing.lg,
+                    RssSpacing.lg,
+                    RssSpacing.lg,
+                    RssSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      RssIconButton(
+                        icon: Icons.arrow_back,
+                        label: '返回',
+                        onPressed: _close,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: RssSpacing.sm),
+                      Text(
+                        '设置',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: t.ink,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final columns = constraints.maxWidth >= 1400
-                        ? 3
-                        : constraints.maxWidth >= 900
-                        ? 2
-                        : 1;
-                    final cards = _cards(context);
-                    final perColumn = (cards.length / columns).ceil();
-                    return SingleChildScrollView(
-                      padding: const EdgeInsets.all(RssSpacing.lg),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var c = 0; c < columns; c++) ...[
-                            if (c > 0) const SizedBox(width: RssSpacing.lg),
-                            Expanded(
-                              child: Column(
-                                children: [
-                                  for (
-                                    var i = c * perColumn;
-                                    i < (c + 1) * perColumn && i < cards.length;
-                                    i++
-                                  ) ...[
-                                    if (i > c * perColumn)
-                                      const SizedBox(height: RssSpacing.lg),
-                                    cards[i],
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final columns = constraints.maxWidth >= 1400
+                          ? 3
+                          : constraints.maxWidth >= 900
+                          ? 2
+                          : 1;
+                      final cards = _cards(context);
+                      final perColumn = (cards.length / columns).ceil();
+                      return SingleChildScrollView(
+                        padding: const EdgeInsets.all(RssSpacing.lg),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var c = 0; c < columns; c++) ...[
+                              if (c > 0) const SizedBox(width: RssSpacing.lg),
+                              Expanded(
+                                child: Column(
+                                  children: [
+                                    for (
+                                      var i = c * perColumn;
+                                      i < (c + 1) * perColumn &&
+                                          i < cards.length;
+                                      i++
+                                    ) ...[
+                                      if (i > c * perColumn)
+                                        const SizedBox(height: RssSpacing.lg),
+                                      cards[i],
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
-                            ),
+                            ],
                           ],
-                        ],
-                      ),
-                    );
-                  },
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

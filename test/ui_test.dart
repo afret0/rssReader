@@ -9,6 +9,7 @@ import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_widgets.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -137,5 +138,33 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('narrow home toolbar stays below status bar inset', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.viewPadding = const FakeViewPadding(top: 32, bottom: 12);
+    tester.view.padding = const FakeViewPadding(top: 32, bottom: 12);
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    final menu = find.byIcon(Icons.menu);
+    final button = find.ancestor(
+      of: menu,
+      matching: find.byType(RssIconButton),
+    );
+    expect(tester.getRect(button).top, greaterThanOrEqualTo(32));
+    await tester.tap(menu);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('rssReader'), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 }

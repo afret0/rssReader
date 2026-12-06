@@ -150,31 +150,33 @@ class _HomeShellState extends State<HomeShell> {
       }
       body = Material(
         color: bgTheme == null ? t.paper : Colors.transparent,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(width: sidebar, child: _sidebar()),
-            _PaneHandle(
-              onDelta: (dx) => setState(
-                () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
-                  RssLayout.sidebarMin,
-                  RssLayout.sidebarMax,
+        child: SafeArea(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: sidebar, child: _sidebar()),
+              _PaneHandle(
+                onDelta: (dx) => setState(
+                  () => store.sidebarWidth = (store.sidebarWidth + dx).clamp(
+                    RssLayout.sidebarMin,
+                    RssLayout.sidebarMax,
+                  ),
                 ),
+                onEnd: store.persistPaneWidths,
               ),
-              onEnd: store.persistPaneWidths,
-            ),
-            SizedBox(width: list, child: _articleList()),
-            _PaneHandle(
-              onDelta: (dx) => setState(
-                () => store.listWidth = (store.listWidth + dx).clamp(
-                  RssLayout.listMin,
-                  RssLayout.listMax,
+              SizedBox(width: list, child: _articleList()),
+              _PaneHandle(
+                onDelta: (dx) => setState(
+                  () => store.listWidth = (store.listWidth + dx).clamp(
+                    RssLayout.listMin,
+                    RssLayout.listMax,
+                  ),
                 ),
+                onEnd: store.persistPaneWidths,
               ),
-              onEnd: store.persistPaneWidths,
-            ),
-            Expanded(child: ReaderPane(store: store)),
-          ],
+              Expanded(child: ReaderPane(store: store)),
+            ],
+          ),
         ),
       );
     } else {
@@ -185,12 +187,14 @@ class _HomeShellState extends State<HomeShell> {
           backgroundColor: t.paper,
           child: _sidebar(onNavigated: () => Navigator.of(context).pop()),
         ),
-        body: _articleList(
-          leading: Builder(
-            builder: (inner) => RssIconButton(
-              icon: Icons.menu,
-              label: '订阅列表',
-              onPressed: () => Scaffold.of(inner).openDrawer(),
+        body: SafeArea(
+          child: _articleList(
+            leading: Builder(
+              builder: (inner) => RssIconButton(
+                icon: Icons.menu,
+                label: '订阅列表',
+                onPressed: () => Scaffold.of(inner).openDrawer(),
+              ),
             ),
           ),
         ),
@@ -435,7 +439,7 @@ class _ReaderScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: inkOf(context).paper,
-      body: ReaderPane(store: store, showBack: true),
+      body: SafeArea(child: ReaderPane(store: store, showBack: true)),
     );
   }
 }

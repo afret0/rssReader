@@ -33,90 +33,99 @@ class SidebarPane extends StatelessWidget {
     final ungrouped = store.feeds.where((f) => f.groupName.isEmpty).toList();
     return Container(
       color: Colors.transparent,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(
-              RssSpacing.lg,
-              RssSpacing.lg,
-              RssSpacing.sm,
-              RssSpacing.sm,
-            ),
-            child: Row(
-              children: [
-                Image.asset('assets/logo.png', width: 22, height: 22),
-                const SizedBox(width: RssSpacing.sm),
-                Expanded(
-                  child: Text(
-                    'rssReader',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: t.ink,
-                    ),
-                  ),
-                ),
-                RssIconButton(
-                  icon: Icons.add,
-                  label: '添加订阅',
-                  onPressed: onAddFeed,
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: RssSpacing.sm,
-                vertical: RssSpacing.xs,
+      child: SafeArea(
+        top: true,
+        bottom: true,
+        left: false,
+        right: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                RssSpacing.lg,
+                RssSpacing.lg,
+                RssSpacing.sm,
+                RssSpacing.sm,
               ),
-              children: [
-                _viewTile(
-                  context,
-                  ViewScope.all,
-                  Icons.article_outlined,
-                  '全部文章',
-                  store.totalUnread,
-                ),
-                _viewTile(
-                  context,
-                  ViewScope.unread,
-                  Icons.markunread_outlined,
-                  '未读',
-                  store.totalUnread,
-                ),
-                const SizedBox(height: RssSpacing.sm),
-                for (final group in groups) ...[
-                  _groupHeader(context, group),
-                  for (final feed in store.feeds.where(
-                    (f) => f.groupName == group,
-                  ))
-                    _feedTile(context, feed, indent: true),
-                ],
-                if (ungrouped.isNotEmpty && groups.isNotEmpty)
-                  _groupHeader(context, '', label: '未分组'),
-                for (final feed in ungrouped)
-                  _feedTile(context, feed, indent: groups.isNotEmpty),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(RssSpacing.sm),
-            child: _rowCard(
-              context,
-              selected: false,
-              onTap: onOpenSettings,
               child: Row(
                 children: [
-                  Icon(Icons.settings_outlined, size: 18, color: t.inkMuted),
+                  Image.asset('assets/logo.png', width: 22, height: 22),
                   const SizedBox(width: RssSpacing.sm),
-                  Text('设置', style: TextStyle(fontSize: 13, color: t.inkMuted)),
+                  Expanded(
+                    child: Text(
+                      'rssReader',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: t.ink,
+                      ),
+                    ),
+                  ),
+                  RssIconButton(
+                    icon: Icons.add,
+                    label: '添加订阅',
+                    onPressed: onAddFeed,
+                  ),
                 ],
               ),
             ),
-          ),
-        ],
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: RssSpacing.sm,
+                  vertical: RssSpacing.xs,
+                ),
+                children: [
+                  _viewTile(
+                    context,
+                    ViewScope.all,
+                    Icons.article_outlined,
+                    '全部文章',
+                    store.totalUnread,
+                  ),
+                  _viewTile(
+                    context,
+                    ViewScope.unread,
+                    Icons.markunread_outlined,
+                    '未读',
+                    store.totalUnread,
+                  ),
+                  const SizedBox(height: RssSpacing.sm),
+                  for (final group in groups) ...[
+                    _groupHeader(context, group),
+                    for (final feed in store.feeds.where(
+                      (f) => f.groupName == group,
+                    ))
+                      _feedTile(context, feed, indent: true),
+                  ],
+                  if (ungrouped.isNotEmpty && groups.isNotEmpty)
+                    _groupHeader(context, '', label: '未分组'),
+                  for (final feed in ungrouped)
+                    _feedTile(context, feed, indent: groups.isNotEmpty),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(RssSpacing.sm),
+              child: _rowCard(
+                context,
+                selected: false,
+                onTap: onOpenSettings,
+                child: Row(
+                  children: [
+                    Icon(Icons.settings_outlined, size: 18, color: t.inkMuted),
+                    const SizedBox(width: RssSpacing.sm),
+                    Text(
+                      '设置',
+                      style: TextStyle(fontSize: 13, color: t.inkMuted),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
