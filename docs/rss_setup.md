@@ -65,6 +65,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 关键环境变量（完整见 compose.yaml）：
 
 - Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询用默认 60 分钟；**`BASE_URL=http://121.40.66.234:18080` 必须显式配**（2026-12-06 修）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
+- Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
 
 ## 出网与 Docker 的坑
