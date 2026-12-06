@@ -26,6 +26,11 @@ class FloatingPager extends StatefulWidget {
 
 class FloatingPagerState extends State<FloatingPager> {
   final _pillKey = GlobalKey();
+  bool _dragging = false;
+
+  void _onPanStart(DragStartDetails d) {
+    setState(() => _dragging = true);
+  }
 
   void _onPanUpdate(DragUpdateDetails d) {
     final area = context.findRenderObject() as RenderBox?;
@@ -44,6 +49,12 @@ class FloatingPagerState extends State<FloatingPager> {
   }
 
   void _onPanEnd(DragEndDetails d) {
+    setState(() => _dragging = false);
+    widget.persist();
+  }
+
+  void _onPanCancel() {
+    setState(() => _dragging = false);
     widget.persist();
   }
 
@@ -53,9 +64,10 @@ class FloatingPagerState extends State<FloatingPager> {
     return Align(
       alignment: Alignment(widget.readX() * 2 - 1, widget.readY() * 2 - 1),
       child: GestureDetector(
+        onPanStart: _onPanStart,
         onPanUpdate: _onPanUpdate,
         onPanEnd: _onPanEnd,
-        onPanCancel: () => widget.persist(),
+        onPanCancel: _onPanCancel,
         child: Material(
           key: _pillKey,
           color: t.surface,
@@ -72,15 +84,38 @@ class FloatingPagerState extends State<FloatingPager> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                MouseRegion(
+                  cursor: _dragging
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  child: Semantics(
+                    label: '拖动翻页控件',
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: RssSpacing.xs,
+                        vertical: RssSpacing.sm,
+                      ),
+                      child: Icon(
+                        Icons.drag_indicator,
+                        size: 18,
+                        color: t.inkFaint,
+                      ),
+                    ),
+                  ),
+                ),
                 RssIconButton(
                   icon: Icons.keyboard_arrow_up,
                   label: '上一篇',
+                  size: 24,
+                  minHit: RssLayout.rowMinHeight,
                   onPressed: widget.onPrev,
                 ),
-                Container(width: 1, height: 18, color: t.hairline),
+                Container(width: 1, height: 24, color: t.hairline),
                 RssIconButton(
                   icon: Icons.keyboard_arrow_down,
                   label: '下一篇',
+                  size: 24,
+                  minHit: RssLayout.rowMinHeight,
                   onPressed: widget.onNext,
                 ),
               ],

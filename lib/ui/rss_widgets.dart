@@ -60,6 +60,7 @@ class RssIconButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool selected;
   final double size;
+  final double minHit;
   const RssIconButton({
     super.key,
     required this.icon,
@@ -67,6 +68,7 @@ class RssIconButton extends StatelessWidget {
     required this.onPressed,
     this.selected = false,
     this.size = 18,
+    this.minHit = 32,
   });
 
   @override
@@ -83,7 +85,7 @@ class RssIconButton extends StatelessWidget {
           onPressed: onPressed,
           isSelected: selected,
           visualDensity: VisualDensity.compact,
-          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          constraints: BoxConstraints(minWidth: minHit, minHeight: minHit),
           padding: const EdgeInsets.all(RssSpacing.xs),
           color: selected ? t.accentText : null,
         ),

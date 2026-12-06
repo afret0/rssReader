@@ -137,6 +137,7 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(FloatingPager), findsOneWidget);
+    expect(find.byIcon(Icons.drag_indicator), findsOneWidget);
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
