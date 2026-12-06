@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
@@ -13,6 +14,19 @@ import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
+
+import 'fake_miniflux_server.dart';
+
+Future<(AppDb, FakeMinifluxServer, AppStore)> _serverStore() async {
+  final db = AppDb(NativeDatabase.memory());
+  final server = FakeMinifluxServer();
+  final store = AppStore(db, httpClient: MockClient(server.handle));
+  await store.init();
+  store.minifluxBaseUrl = 'http://fake';
+  store.minifluxUsername = 'u';
+  store.minifluxPassword = 'p';
+  return (db, server, store);
+}
 
 Future<AppStore> _store() async {
   final db = AppDb(NativeDatabase.memory());
@@ -538,6 +552,149 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
+  });
+
+  testWidgets('deleting a feed drops its pages from the open vertical reader', (
+    tester,
+  ) async {
+    final (db, server, store) = await _serverStore();
+    final fa = server.addFeed(url: 'https://a.example/feed', title: 'A');
+    final fb = server.addFeed(url: 'https://b.example/feed', title: 'B');
+    final a1 = server.addEntry(feedId: fa, title: 'A1', publishedAtMs: 3000);
+    final a2 = server.addEntry(feedId: fa, title: 'A2', publishedAtMs: 2000);
+    final b1 = server.addEntry(feedId: fb, title: 'B1', publishedAtMs: 1000);
+    await store.refreshAll(manual: true);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('A1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+
+    await store.removeFeed('mf-$fa');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final pages = find.byType(PageView);
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$a1')),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$a2')),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$b1')),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(store.selectedArticleId, 'mf-$b1');
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('deleting the last feed closes the vertical reader', (
+    tester,
+  ) async {
+    final (db, server, store) = await _serverStore();
+    final fa = server.addFeed(url: 'https://a.example/feed', title: 'A');
+    server.addEntry(feedId: fa, title: 'A1', publishedAtMs: 3000);
+    await store.refreshAll(manual: true);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('A1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+
+    await store.removeFeed('mf-$fa');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(VerticalReaderPage), findsNothing);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('pruning earlier pages keeps the surviving current page', (
+    tester,
+  ) async {
+    final (db, server, store) = await _serverStore();
+    final fa = server.addFeed(url: 'https://a.example/feed', title: 'A');
+    final fb = server.addFeed(url: 'https://b.example/feed', title: 'B');
+    final a1 = server.addEntry(feedId: fa, title: 'A1', publishedAtMs: 3000);
+    final b1 = server.addEntry(feedId: fb, title: 'B1', publishedAtMs: 2000);
+    final a2 = server.addEntry(feedId: fa, title: 'A2', publishedAtMs: 1000);
+    await store.refreshAll(manual: true);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('B1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-$b1');
+
+    await store.removeFeed('mf-$fa');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final pages = find.byType(PageView);
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$a1')),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$a2')),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$b1')),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(store.selectedArticleId, 'mf-$b1');
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    expect(page.page, 0);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
   });
 
   test('pager position parse clamps and falls back', () async {

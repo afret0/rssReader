@@ -55,7 +55,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
-  final Map<int, ScrollController> _pageScrolls = {};
+  final Map<String, ScrollController> _pageScrolls = {};
   late final PageController _page;
   late int _index;
   Drag? _drag;
@@ -109,22 +109,81 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _onStore() {
+    final liveFeeds = {for (final f in store.feeds) f.id};
     final byId = {for (final e in store.items) e.article.id: e};
+    final currentId = _index < _items.length ? _items[_index].article.id : null;
+    final kept = <ArticleWithFeed>[];
+    final dropped = <ScrollController>[];
     var changed = false;
-    for (var i = 0; i < _items.length; i++) {
-      final fresh = byId[_items[i].article.id];
-      if (fresh != null &&
-          fresh.article.isRead != _items[i].article.isRead) {
-        _items[i] = fresh;
+    for (final item in _items) {
+      if (!liveFeeds.contains(item.feed.id)) {
+        _seenIds.remove(item.article.id);
+        final controller = _pageScrolls.remove(item.article.id);
+        if (controller != null) dropped.add(controller);
         changed = true;
+        continue;
+      }
+      final fresh = byId[item.article.id];
+      if (fresh != null && fresh.article.isRead != item.article.isRead) {
+        kept.add(fresh);
+        changed = true;
+      } else {
+        kept.add(item);
       }
     }
     if (!store.hasMore) _noMore = true;
+    if (kept.length != _items.length) {
+      _drag?.cancel();
+      _drag = null;
+      _dragPosition = null;
+      _dragOnPage = false;
+      _items
+        ..clear()
+        ..addAll(kept);
+      if (_items.isEmpty) {
+        _index = 0;
+      } else {
+        var next = currentId == null
+            ? -1
+            : _items.indexWhere((e) => e.article.id == currentId);
+        if (next < 0) next = _index.clamp(0, _items.length - 1);
+        _index = next;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          if (_items.isEmpty) {
+            final route = ModalRoute.of(context);
+            if (route != null) Navigator.of(context).removeRoute(route);
+          } else if (_page.hasClients &&
+              (_page.page?.round() ?? _index) != _index) {
+            _page.jumpToPage(_index);
+          } else {
+            _onPageChanged(_index);
+          }
+        }
+        _releaseControllers(dropped);
+      });
+    }
     if (changed && mounted) setState(() {});
   }
 
-  ScrollController _controllerFor(int index) =>
-      _pageScrolls.putIfAbsent(index, () => ScrollController());
+  void _releaseControllers(List<ScrollController> controllers) {
+    if (controllers.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pending = <ScrollController>[];
+      for (final controller in controllers) {
+        if (controller.hasClients) {
+          pending.add(controller);
+        } else {
+          controller.dispose();
+        }
+      }
+      _releaseControllers(pending);
+    });
+  }
+
+  ScrollController _controllerFor(String id) =>
+      _pageScrolls.putIfAbsent(id, () => ScrollController());
 
   Future<void> _extend() async {
     if (_extending || _noMore || _items.isEmpty) return;
@@ -134,8 +193,10 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       await store.loadMore();
       if (!mounted) return;
       final known = {..._seenIds};
+      final liveFeeds = {for (final f in store.feeds) f.id};
       final added = <ArticleWithFeed>[];
       for (final item in store.items) {
+        if (!liveFeeds.contains(item.feed.id)) continue;
         if (known.add(item.article.id)) added.add(item);
       }
       if (added.isNotEmpty) {
@@ -184,7 +245,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   ScrollPosition? get _innerPosition {
-    final controller = _pageScrolls[_index];
+    if (_index >= _items.length) return null;
+    final controller = _pageScrolls[_items[_index].article.id];
     if (controller == null || !controller.hasClients) return null;
     return controller.position;
   }
@@ -325,7 +387,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                       item: _items[index],
                       showBack: true,
                       pagerMode: true,
-                      scrollController: _controllerFor(index),
+                      scrollController: _controllerFor(_items[index].article.id),
                     ),
                   ),
                 ),
