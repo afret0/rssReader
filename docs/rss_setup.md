@@ -124,6 +124,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `zaobao/realtime/china` | 联合早报·中国实时 | |
 | `wallstreetcn/news/global` | 华尔街见闻·全球 | |
 | `readhub/topic` | Readhub 科技/商业每日话题 | 速览首选；默认只给 30 条，加 `?limit=50` 到单页上限（`limit=60` 起返回空），更早历史拿不到、靠刷新累积 |
+| `jandan/top` | 煎蛋·热榜（4小时热门） | 图床走煎蛋自建镜像 `img.toto.im`/`img.wangmoyu.com`（都在 Cloudflare 上），镜像缺部分尺寸变体：toto.im 的 `orj360/` 对任何文件都 404、wangmoyu 个别图缺 `mw600/` 只有 `large/`（2026-12-06 实测，同图换前缀即 200，新浪原图也都在）。1.0.23 起 App 加载失败自动兜底：换 mw600→large 重试，toto.im 再回退 wx1-4.sinaimg.cn 原图+Referer weibo.com（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart)），服务器无需处理。排查注意：mac 走 Clash TUN 时 CDN 全通，404 与设备/网络无关，别误判成手机网络问题 |
 | `cls/telegraph` | 财联社电报 | 量大 |
 | `infzm/2` | 南方周末·新闻 | 深度报道 |
 | `yicai/brief` | 第一财经·简报 | |
