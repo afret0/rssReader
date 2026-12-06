@@ -447,6 +447,21 @@ class AppStore extends ChangeNotifier {
     ];
   }
 
+  Future<void> markRead(String id) async {
+    final row = await db.articleById(id);
+    if (row == null || row.isRead) return;
+    await db.setRead(id, true);
+    _pushEntryStatus(int.parse(id.substring(3)), 'read');
+    _patchItemRead(id, true);
+    if (selectedArticleId == id && selected != null) {
+      selected = ArticleWithFeed(
+        selected!.article.copyWith(isRead: true),
+        selected!.feed,
+      );
+    }
+    _safeNotify();
+  }
+
   Future<void> toggleRead(String id) async {
     final item = items.where((e) => e.article.id == id).firstOrNull;
     final row = item?.article ?? await db.articleById(id);

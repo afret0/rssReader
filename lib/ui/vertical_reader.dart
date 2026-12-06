@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../data/app_db.dart';
 import '../state/app_store.dart';
@@ -49,9 +50,10 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
-  static const double _maxSnapVelocity = 2600;
+  static const double _maxSnapVelocity = 6400;
   static const double _flingVelocity = 800;
   static const double _commitFraction = 0.25;
+  static const int _protectMs = 250;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -62,6 +64,21 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   ScrollPosition? _dragPosition;
   bool _dragOnPage = false;
   double _pageDragStart = 0;
+  Duration _protectUntil = Duration.zero;
+  Duration _frameTs = Duration.zero;
+
+  Duration get _frameNow {
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.idle) {
+      _frameTs = binding.currentFrameTimeStamp;
+    }
+    return _frameTs;
+  }
+
+  void _trackFrame(Duration ts) {
+    _frameTs = ts;
+    if (mounted) WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
+  }
   bool _extending = false;
   bool _noMore = false;
 
@@ -89,10 +106,15 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _page = PageController(initialPage: start);
     _noMore = !store.hasMore;
     store.addListener(_onStore);
+    WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
     if (_items.isNotEmpty &&
         store.selectedArticleId != _items[start].article.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(store.openArticle(_items[start].article.id));
+        if (mounted) {
+          unawaited(
+            store.openArticle(_items[start].article.id, markRead: false),
+          );
+        }
       });
     }
   }
@@ -218,30 +240,38 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _onPageChanged(int index) {
     setState(() => _index = index);
     if (index < _items.length) {
-      unawaited(store.openArticle(_items[index].article.id));
+      unawaited(store.openArticle(_items[index].article.id, markRead: false));
     }
     _maybeExtend(index);
   }
 
-  void _snapTo(int target) {
+  bool get _protected => _frameNow < _protectUntil;
+
+  void _snapTo(int target, {bool protect = false}) {
     final position = _page.position;
     final distance =
         (target * position.viewportDimension - position.pixels).abs();
     if (distance < 0.5) return;
     final ms = (1000 * _SnapCurve.rate * distance / _maxSnapVelocity).ceil();
     unawaited(
-      _page.animateToPage(
-        target,
-        duration: Duration(milliseconds: ms < 1 ? 1 : ms),
-        curve: const _SnapCurve(),
-      ),
+      _page
+          .animateToPage(
+            target,
+            duration: Duration(milliseconds: ms < 1 ? 1 : ms),
+            curve: const _SnapCurve(),
+          )
+          .then((_) {
+            if (mounted && protect) {
+              _protectUntil = _frameNow + const Duration(milliseconds: _protectMs);
+            }
+          }),
     );
   }
 
   void _go(int delta) {
     final target = _index + delta;
     if (target < 0 || target >= _items.length || !_page.hasClients) return;
-    _snapTo(target);
+    _snapTo(target, protect: true);
   }
 
   ScrollPosition? get _innerPosition {
@@ -321,11 +351,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final dragged = offset.abs() >= viewport * _commitFraction;
     final origin = (_pageDragStart / viewport).round();
     var target = origin;
-    if ((flung || dragged) && _items.isNotEmpty) {
+    if ((flung || dragged) && _items.isNotEmpty && !_protected) {
       final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
       target = (origin + dir).clamp(0, _items.length - 1);
     }
-    _snapTo(target);
+    _snapTo(target, protect: target != origin);
   }
 
   void _onDragCancel() {
@@ -350,6 +380,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         return;
       }
     }
+    if (_protected) return;
     _go(dy > 0 ? 1 : -1);
   }
 
@@ -388,6 +419,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                       showBack: true,
                       pagerMode: true,
                       scrollController: _controllerFor(_items[index].article.id),
+                      readActive: index == _index,
+                      onReadThreshold: () =>
+                          unawaited(store.markRead(_items[index].article.id)),
                     ),
                   ),
                 ),

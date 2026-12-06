@@ -35,7 +35,7 @@ Future<AppStore> _store() async {
   return store;
 }
 
-Future<void> _seed(AppStore store, {int longFirst = 0}) async {
+Future<void> _seed(AppStore store, {int longFirst = 0, int longSecond = 0}) async {
   await store.db.insertFeed(
     FeedsCompanion.insert(
       id: 'f1',
@@ -51,9 +51,9 @@ Future<void> _seed(AppStore store, {int longFirst = 0}) async {
         feedId: 'f1',
         title: 'T$i',
         contentHtml: Value(
-          i == 1 && longFirst > 0
+          (i == 1 && longFirst > 0) || (i == 2 && longSecond > 0)
               ? List.generate(
-                  longFirst,
+                  i == 1 ? longFirst : longSecond,
                   (p) => '<p>paragraph $p of the long article body</p>',
                 ).join()
               : '<p>body $i</p>',
@@ -119,19 +119,19 @@ void main() {
     var maxStep = 0.0;
     var prev = page.position.pixels;
     var settledAt = -1;
-    for (var i = 0; i < 200; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 400; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
       final now = page.position.pixels;
       final step = (now - prev).abs();
       if (step > maxStep) maxStep = step;
-      if (settledAt < 0 && (now - 600).abs() < 0.5) settledAt = i * 16;
+      if (settledAt < 0 && (now - 600).abs() < 0.5) settledAt = i * 8;
       prev = now;
     }
     expect(store.selectedArticleId, 'mf-2');
-    expect(maxStep, lessThan(45));
-    expect(settledAt, greaterThan(120));
-    expect(settledAt, lessThan(450));
-    await tester.pump(const Duration(milliseconds: 120));
+    expect(maxStep, lessThan(58));
+    expect(settledAt, greaterThanOrEqualTo(80));
+    expect(settledAt, lessThanOrEqualTo(140));
+    await tester.pump(const Duration(milliseconds: 60));
     expect(page.position.pixels, 600);
 
     store.dispose();
@@ -171,6 +171,99 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('protection window follows finger but springs back', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(store.selectedArticleId, 'mf-2');
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(0, -300));
+    await tester.pump();
+    expect(page.position.pixels, greaterThan(600));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(store.selectedArticleId, 'mf-2');
+    expect(page.position.pixels, 600);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-3');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('read flip keeps body widget instances cached', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final bodyFinder = find.text('body 1', findRichText: true);
+    final before = tester.widget<RichText>(bodyFinder);
+    await store.markRead('mf-1');
+    await tester.pump();
+    expect((await store.db.articleById('mf-1'))!.isRead, isTrue);
+    expect(identical(tester.widget<RichText>(bodyFinder), before), isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('landing alone keeps unread, scrolling past title marks read', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longSecond: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
+    expect((await store.db.articleById('mf-3'))!.isRead, isFalse);
+
+    await tester.drag(find.byType(PageView), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isTrue);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

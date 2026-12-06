@@ -410,6 +410,8 @@ class ReaderPane extends StatefulWidget {
   final ScrollController? scrollController;
   final bool pagerMode;
   final void Function(ScrollController controller)? onScrollController;
+  final VoidCallback? onReadThreshold;
+  final bool readActive;
   const ReaderPane({
     super.key,
     required this.store,
@@ -418,6 +420,8 @@ class ReaderPane extends StatefulWidget {
     this.scrollController,
     this.pagerMode = false,
     this.onScrollController,
+    this.onReadThreshold,
+    this.readActive = false,
   });
 
   @override
@@ -449,6 +453,11 @@ class _ReaderPaneState extends State<ReaderPane> {
   bool _needAnchor = false;
   bool _fetchingFull = false;
   _PaneSnapshot? _rendered;
+  final GlobalKey _titleKey = GlobalKey();
+  bool _readFired = false;
+  List<Widget>? _bodyCache;
+  ({String articleId, String query, double cap, RssTokens tokens})?
+  _bodyCacheKey;
 
   AppStore get store => widget.store;
 
@@ -467,7 +476,9 @@ class _ReaderPaneState extends State<ReaderPane> {
     HardwareKeyboard.instance.addHandler(_onKey);
     widget.store.addListener(_onStore);
     widget.onScrollController?.call(_scroll);
+    _scroll.addListener(_checkReadThreshold);
     _reparseIfNeeded();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkReadThreshold());
   }
 
   @override
@@ -480,7 +491,12 @@ class _ReaderPaneState extends State<ReaderPane> {
       _anchoredQuery = store.query;
       _scheduleAnchor();
       if (_scroll.hasClients) _scroll.jumpTo(0);
+      _readFired = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkReadThreshold());
       setState(() {});
+    }
+    if (widget.readActive && !oldWidget.readActive) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkReadThreshold());
     }
   }
 
@@ -488,10 +504,29 @@ class _ReaderPaneState extends State<ReaderPane> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     widget.store.removeListener(_onStore);
+    _scroll.removeListener(_checkReadThreshold);
     if (widget.scrollController == null) _scroll.dispose();
     _holder.dispose();
     _linkLongPress.dispose();
     super.dispose();
+  }
+
+  void _checkReadThreshold() {
+    if (!mounted || _readFired || widget.onReadThreshold == null) return;
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (position.maxScrollExtent <= 0) {
+      if (!widget.readActive) return;
+      _readFired = true;
+      widget.onReadThreshold!();
+      return;
+    }
+    final box = _titleKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return;
+    if (position.pixels >= box.size.height) {
+      _readFired = true;
+      widget.onReadThreshold!();
+    }
   }
 
   bool _onKey(KeyEvent event) {
@@ -553,6 +588,8 @@ class _ReaderPaneState extends State<ReaderPane> {
       _blocks = [];
       _parsedArticleId = null;
       _parsedContentHtml = null;
+      _bodyCache = null;
+      _bodyCacheKey = null;
       return;
     }
     if (selected.article.id == _parsedArticleId &&
@@ -561,6 +598,8 @@ class _ReaderPaneState extends State<ReaderPane> {
     }
     _parsedArticleId = selected.article.id;
     _parsedContentHtml = selected.article.contentHtml;
+    _bodyCache = null;
+    _bodyCacheKey = null;
     _blocks = parseHtmlBlocks(selected.article.contentHtml, _holder);
     while (_paragraphKeys.length < _blocks.length) {
       _paragraphKeys.add(GlobalKey());
@@ -873,7 +912,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _titleWidget(article.title, article.link),
+                          KeyedSubtree(
+                            key: _titleKey,
+                            child: _titleWidget(article.title, article.link),
+                          ),
                           const SizedBox(height: RssSpacing.sm),
                           Row(
                             children: [
@@ -927,7 +969,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                               },
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: _bodyChildren(t, article.id),
+                                children: _bodyChildrenCached(t, article.id),
                               ),
                             ),
                           ),
@@ -964,6 +1006,14 @@ class _ReaderPaneState extends State<ReaderPane> {
         ),
       ),
     );
+  }
+
+  List<Widget> _bodyChildrenCached(RssTokens t, String articleId) {
+    final cap = MediaQuery.sizeOf(context).height * 0.8;
+    final key = (articleId: articleId, query: store.query, cap: cap, tokens: t);
+    if (_bodyCache != null && _bodyCacheKey == key) return _bodyCache!;
+    _bodyCacheKey = key;
+    return _bodyCache = _bodyChildren(t, articleId);
   }
 
   List<Widget> _bodyChildren(RssTokens t, String articleId) {
