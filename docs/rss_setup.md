@@ -140,12 +140,14 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 
 ### 路径 B：加进 rssReader App（本仓库客户端）
 
-**注意：本 App 是客户端直抓、无服务端，feed URL 必须从运行 App 的设备可达。** 当前 RSSHub/Miniflux 都只监听服务器回环，手机/电脑抓不到 `127.0.0.1:1200`。接入前二选一把 RSSHub 暴露出来：
+**注意：本 App 是客户端直抓、无服务端，feed URL 必须从运行 App 的设备可达。** RSSHub/Miniflux 本身只监听服务器回环，手机/电脑抓不到 `127.0.0.1:1200`。
 
-1. **frp 公网**（在外也能用）：`/etc/frp/frpc.toml` 加一段 tcp 代理（照抄 `rss-miniflux-8080` 那段，`localPort = 1200`、选个空闲 `remotePort`），重启 frpc；feed URL 用 `http://121.40.66.234:<remotePort>/...`。注意这会把 RSSHub 公开到公网（无鉴权），介意的话在 ECS 上加防火墙限源 IP。
+**2026-12-06 已按方案 1 暴露 RSSHub**：frpc 加了 `rss-rsshub-1200`（127.0.0.1:1200 → ECS 11200），App 里 feed URL 前缀用 **`http://121.40.66.234:11200`**（已实测 readhub/topic 200、30 条 item）。RSSHub 由此无鉴权公开到公网，介意在 ECS 安全组限源 IP。两种暴露方式备查：
+
+1. **frp 公网**（在外也能用）：`/etc/frp/frpc.toml` 加一段 tcp 代理（照抄 `rss-miniflux-8080` 那段，`localPort = 1200`、选个空闲 `remotePort`），重启 frpc；feed URL 用 `http://121.40.66.234:<remotePort>/...`。注意这会把 RSSHub 公开到公网（无鉴权），介意的话在 ECS 上加防火墙限源 IP。坑：ssh 本身走 frp，`systemctl restart frpc` 会掐断当前 ssh 连接（`closed by remote host`），属预期，重连再验证即可。
 2. **仅家里局域网**：compose 里 RSSHub 的 `LISTEN_INADDR_ANY` 改 `"1"`（监听 0.0.0.0）后 `docker compose up -d rsshub`；feed URL 用 `http://192.168.31.122:1200/...`（WSL mirrored，家里 IP 变了跟着变）。
 
-从 Miniflux 导 OPML 给 App 用时（设置 → 导出），记得把 `127.0.0.1:1200` 批量替换成上面选定的可达地址。
+从 Miniflux 导 OPML 给 App 用时（设置 → 导出），记得把 `127.0.0.1:1200` 批量替换成 `121.40.66.234:11200`。
 
 ## b站 Cookie 维护
 
