@@ -37,7 +37,8 @@ Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
 
 Future<String> downloadUpdate(String url, String fileName,
     {required void Function(int received, int total) onProgress,
-    required bool Function() isCancelled}) async {
+    required bool Function() isCancelled,
+    Duration idleTimeout = const Duration(seconds: 30)}) async {
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/$fileName');
   if (file.existsSync()) file.deleteSync();
@@ -53,7 +54,9 @@ Future<String> downloadUpdate(String url, String fileName,
     final total = res.contentLength ?? 0;
     var received = 0;
     sink = file.openWrite();
-    await for (final chunk in res.stream) {
+    await for (final chunk in res.stream.timeout(idleTimeout,
+        onTimeout: (eventSink) => eventSink.addError(HttpException(
+            '下载停滞, ${idleTimeout.inSeconds}s 未收到数据')))) {
       if (isCancelled()) {
         throw const HttpException('下载已取消');
       }

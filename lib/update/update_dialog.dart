@@ -164,6 +164,14 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       .bodySmall
                       ?.copyWith(color: colors.onSurfaceVariant)),
             ],
+            if (_installing && downloading) ...[
+              const SizedBox(height: _spaceMd),
+              Text('正在完成下载…',
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: colors.onSurfaceVariant)),
+            ],
             if (silent && _silent.ready) ...[
               const SizedBox(height: _spaceMd),
               Text('更新包已下载完成，点击立即更新直接安装',
