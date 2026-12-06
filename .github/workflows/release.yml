@@ -78,7 +78,7 @@ jobs:
       - name: Package dmg
         run: |
           mkdir dmg-staging
-          cp -R build/macos/Build/Products/Release/rss_reader.app dmg-staging/
+          cp -R build/macos/Build/Products/Release/rssReader.app dmg-staging/
           ln -s /Applications dmg-staging/Applications
           hdiutil create -volname "rssReader $VER" -srcfolder dmg-staging -ov -format UDZO "rssReader_$VER.dmg"
       - uses: actions/upload-artifact@v4
@@ -182,7 +182,7 @@ jobs:
         shell: pwsh
         run: |
           $out = Get-ChildItem -Path build/windows -Recurse -Directory -Filter Release |
-            Where-Object { Test-Path (Join-Path $_.FullName 'rss_reader.exe') } |
+            Where-Object { Test-Path (Join-Path $_.FullName 'rssReader.exe') } |
             Select-Object -First 1
           if (-not $out) { throw 'windows release output not found' }
           Compress-Archive -Path (Join-Path $out.FullName '*') -DestinationPath "rssReader_${env:VER}_windows.zip"
