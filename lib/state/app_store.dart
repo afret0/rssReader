@@ -1,0 +1,543 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
+
+import '../data/app_db.dart';
+import '../data/feed_fetcher.dart';
+
+enum ScopeKind { all, unread, feed, group }
+
+class ViewScope {
+  final ScopeKind kind;
+  final String? feedId;
+  final String? groupName;
+  const ViewScope(this.kind, {this.feedId, this.groupName});
+  static const all = ViewScope(ScopeKind.all);
+  static const unread = ViewScope(ScopeKind.unread);
+
+  @override
+  bool operator ==(Object other) =>
+      other is ViewScope &&
+      other.kind == kind &&
+      other.feedId == feedId &&
+      other.groupName == groupName;
+
+  @override
+  int get hashCode => Object.hash(kind, feedId, groupName);
+}
+
+class AppStore extends ChangeNotifier {
+  final AppDb db;
+  final FeedFetcher fetcher;
+  static const _uuid = Uuid();
+  static const refreshInterval = Duration(minutes: 30);
+
+  static const darkKey = 'theme.dark';
+  static const fontScaleKey = 'ui.fontScale';
+  static const articleFontSizeKey = 'ui.articleFontSize';
+  static const sansKey = 'ui.sans';
+  static const importedFontsKey = 'ui.importedFonts';
+  static const sidebarWidthKey = 'pane.sidebar';
+  static const listWidthKey = 'pane.list';
+  static const scopeKindKey = 'scope.kind';
+  static const scopeFeedKey = 'scope.feedId';
+  static const scopeGroupKey = 'scope.group';
+  static const scopeArticleKey = 'scope.article';
+  static const skippedVersionKey = 'update.skippedVersion';
+
+  bool dark = true;
+  double fontScale = 1.0;
+  double articleFontSize = 18;
+  String sans = 'MiSans';
+  List<String> importedFonts = [];
+  double sidebarWidth = 248;
+  double listWidth = 380;
+
+  List<Feed> feeds = [];
+  Map<String, int> unreadByFeed = {};
+  ViewScope scope = ViewScope.all;
+  String query = '';
+  List<ArticleWithFeed> items = [];
+  bool hasMore = false;
+  bool loadingPage = false;
+  bool refreshing = false;
+  String? selectedArticleId;
+  ArticleWithFeed? selected;
+  RefreshSummary? lastRefresh;
+
+  Timer? _refreshTimer;
+  Timer? _searchDebounce;
+  int _pageSeq = 0;
+  StreamSubscription? _feedsSub;
+  StreamSubscription? _unreadSub;
+  bool _disposed = false;
+
+  AppStore(this.db, {FeedFetcher? fetcher})
+    : fetcher = fetcher ?? FeedFetcher(db);
+
+  int get totalUnread => unreadByFeed.values.fold(0, (sum, n) => sum + n);
+
+  int unreadInScope(ViewScope s) {
+    switch (s.kind) {
+      case ScopeKind.all:
+      case ScopeKind.unread:
+        return totalUnread;
+      case ScopeKind.feed:
+        return unreadByFeed[s.feedId] ?? 0;
+      case ScopeKind.group:
+        return feeds
+            .where((f) => f.groupName == s.groupName)
+            .fold(0, (sum, f) => sum + (unreadByFeed[f.id] ?? 0));
+    }
+  }
+
+  String feedDisplayTitle(Feed f) =>
+      (f.customTitle != null && f.customTitle!.isNotEmpty)
+      ? f.customTitle!
+      : f.title.isNotEmpty
+      ? f.title
+      : f.url;
+
+  String scopeTitle() {
+    switch (scope.kind) {
+      case ScopeKind.all:
+        return '全部文章';
+      case ScopeKind.unread:
+        return '未读';
+      case ScopeKind.feed:
+        final f = feeds.where((f) => f.id == scope.feedId).firstOrNull;
+        return f == null ? '订阅' : feedDisplayTitle(f);
+      case ScopeKind.group:
+        return scope.groupName ?? '';
+    }
+  }
+
+  Future<void> init() async {
+    dark = (await db.readSetting(darkKey)) != 'false';
+    fontScale = _clampScale(
+      double.tryParse(await db.readSetting(fontScaleKey) ?? ''),
+      0.85,
+      1.4,
+      1.0,
+    );
+    articleFontSize = _clampScale(
+      double.tryParse(await db.readSetting(articleFontSizeKey) ?? ''),
+      14,
+      24,
+      18,
+    );
+    sans = (await db.readSetting(sansKey)) ?? 'MiSans';
+    importedFonts = _decodeFonts(await db.readSetting(importedFontsKey));
+    sidebarWidth = _clampScale(
+      double.tryParse(await db.readSetting(sidebarWidthKey) ?? ''),
+      180,
+      340,
+      248,
+    );
+    listWidth = _clampScale(
+      double.tryParse(await db.readSetting(listWidthKey) ?? ''),
+      280,
+      520,
+      380,
+    );
+    await _loadImportedFonts();
+    await _restoreScope();
+    _feedsSub = db.watchFeeds().listen((rows) {
+      feeds = rows;
+      _safeNotify();
+    });
+    _unreadSub = db.watchUnreadByFeed().listen((map) {
+      unreadByFeed = map;
+      _safeNotify();
+    });
+    await reloadArticles();
+    notifyListeners();
+    unawaited(refreshAll(manual: false));
+    _refreshTimer = Timer.periodic(
+      refreshInterval,
+      (_) => unawaited(refreshAll(manual: false)),
+    );
+  }
+
+  static double _clampScale(
+    double? v,
+    double min,
+    double max,
+    double fallback,
+  ) {
+    if (v == null || v.isNaN) return fallback;
+    return v.clamp(min, max);
+  }
+
+  static List<String> _decodeFonts(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw);
+      return list is List ? list.whereType<String>().toList() : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _loadImportedFonts() async {
+    if (kIsWeb || importedFonts.isEmpty) return;
+    final dir = await _fontsDir();
+    for (final name in importedFonts) {
+      final file = File('${dir.path}/$name.ttf');
+      if (!await file.exists()) continue;
+      final loader = FontLoader(name)
+        ..addFont(file.readAsBytes().then((b) => b.buffer.asByteData()));
+      await loader.load();
+    }
+  }
+
+  Future<Directory> _fontsDir() async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory('${base.path}/fonts');
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  List<String> get availableSans => [
+    'MiSans',
+    'Inter',
+    'CascadiaCodePL',
+    ...importedFonts,
+  ];
+
+  Future<void> importFont(String fileName, Uint8List bytes) async {
+    final name = fileName
+        .replaceAll(RegExp(r'\.(ttf|otf)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[^\w\u4e00-\u9fff-]'), '_');
+    if (name.isEmpty) throw Exception('invalid font file name');
+    if (kIsWeb) throw Exception('font import is not supported on web');
+    final dir = await _fontsDir();
+    await File('${dir.path}/$name.ttf').writeAsBytes(bytes);
+    final loader = FontLoader(name)
+      ..addFont(Future.value(bytes.buffer.asByteData()));
+    await loader.load();
+    if (!importedFonts.contains(name) && !availableSans.contains(name)) {
+      importedFonts = [...importedFonts, name];
+      await db.writeSetting(importedFontsKey, jsonEncode(importedFonts));
+    }
+    _safeNotify();
+  }
+
+  Future<void> _restoreScope() async {
+    final kind = await db.readSetting(scopeKindKey);
+    final feedId = await db.readSetting(scopeFeedKey);
+    final group = await db.readSetting(scopeGroupKey);
+    final articleId = await db.readSetting(scopeArticleKey);
+    switch (kind) {
+      case 'unread':
+        scope = ViewScope.unread;
+      case 'feed':
+        if (feedId != null && await db.feedById(feedId) != null) {
+          scope = ViewScope(ScopeKind.feed, feedId: feedId);
+        }
+      case 'group':
+        if (group != null && group.isNotEmpty) {
+          scope = ViewScope(ScopeKind.group, groupName: group);
+        }
+    }
+    if (articleId != null) {
+      final row = await db.articleById(articleId);
+      if (row != null) {
+        final feed = await db.feedById(row.feedId);
+        if (feed != null) {
+          selected = ArticleWithFeed(row, feed);
+          selectedArticleId = row.id;
+        }
+      }
+    }
+  }
+
+  Future<void> setScope(ViewScope s) async {
+    if (scope == s) return;
+    scope = s;
+    selected = null;
+    selectedArticleId = null;
+    await db.writeSetting(scopeKindKey, s.kind.name);
+    await db.writeSetting(scopeFeedKey, s.feedId ?? '');
+    await db.writeSetting(scopeGroupKey, s.groupName ?? '');
+    await db.writeSetting(scopeArticleKey, '');
+    await reloadArticles();
+    _safeNotify();
+  }
+
+  void setQuery(String raw) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 200), () async {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized == query) return;
+      query = normalized;
+      await reloadArticles();
+      _safeNotify();
+    });
+  }
+
+  void clearQuery() {
+    _searchDebounce?.cancel();
+    if (query.isEmpty) return;
+    query = '';
+    unawaited(reloadArticles().then((_) => _safeNotify()));
+  }
+
+  Future<void> reloadArticles() async {
+    final seq = ++_pageSeq;
+    final pages = (items.length / articlePageLength).ceil().clamp(1, 10);
+    final collected = <ArticleWithFeed>[];
+    int? cursor;
+    var more = false;
+    for (var p = 0; p < pages; p++) {
+      final page = await _fetchPage(before: cursor);
+      if (seq != _pageSeq) return;
+      collected.addAll(page);
+      more = page.length == articlePageLength;
+      if (!more) break;
+      cursor = page.last.article.publishedAt;
+    }
+    items = collected;
+    hasMore = more;
+    if (selectedArticleId != null) {
+      final refreshed = items
+          .where((e) => e.article.id == selectedArticleId)
+          .firstOrNull;
+      if (refreshed != null) {
+        selected = refreshed;
+      }
+    }
+  }
+
+  Future<List<ArticleWithFeed>> _fetchPage({int? before}) {
+    return db.articlesPage(
+      feedId: scope.kind == ScopeKind.feed ? scope.feedId : null,
+      groupName: scope.kind == ScopeKind.group ? scope.groupName : null,
+      unreadOnly: scope.kind == ScopeKind.unread,
+      queryLower: query.isEmpty ? null : query,
+      before: before,
+    );
+  }
+
+  Future<void> loadMore() async {
+    if (loadingPage || !hasMore) return;
+    loadingPage = true;
+    _safeNotify();
+    final seq = _pageSeq;
+    final page = await _fetchPage(
+      before: items.isEmpty ? null : items.last.article.publishedAt,
+    );
+    if (seq == _pageSeq) {
+      items = [...items, ...page];
+      hasMore = page.length == articlePageLength;
+    }
+    loadingPage = false;
+    _safeNotify();
+  }
+
+  Future<void> openArticle(String id, {bool markRead = true}) async {
+    final row = await db.articleById(id);
+    if (row == null) return;
+    final feed = await db.feedById(row.feedId);
+    if (feed == null) return;
+    selected = ArticleWithFeed(row, feed);
+    selectedArticleId = id;
+    await db.writeSetting(scopeArticleKey, id);
+    if (markRead && !row.isRead) {
+      await db.setRead(id, true);
+      selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
+      _patchItemRead(id, true);
+    }
+    _safeNotify();
+  }
+
+  void _patchItemRead(String id, bool value) {
+    items = [
+      for (final e in items)
+        e.article.id == id
+            ? ArticleWithFeed(e.article.copyWith(isRead: value), e.feed)
+            : e,
+    ];
+  }
+
+  Future<void> toggleRead(String id) async {
+    final item = items.where((e) => e.article.id == id).firstOrNull;
+    if (item == null) return;
+    final target = !item.article.isRead;
+    await db.setRead(id, target);
+    _patchItemRead(id, target);
+    if (selectedArticleId == id && selected != null) {
+      selected = ArticleWithFeed(
+        selected!.article.copyWith(isRead: target),
+        selected!.feed,
+      );
+    }
+    if (scope.kind == ScopeKind.unread && target) {
+      await reloadArticles();
+    }
+    _safeNotify();
+  }
+
+  Future<int> markAllReadInScope() async {
+    final n = await db.markAllRead(
+      feedId: scope.kind == ScopeKind.feed ? scope.feedId : null,
+      groupName: scope.kind == ScopeKind.group ? scope.groupName : null,
+      queryLower: query.isEmpty ? null : query,
+    );
+    await reloadArticles();
+    _safeNotify();
+    return n;
+  }
+
+  Future<RefreshSummary> refreshAll({required bool manual}) async {
+    if (refreshing) {
+      return lastRefresh ??
+          RefreshSummary(
+            totalNew: 0,
+            failedFeeds: 0,
+            cleanedArticles: 0,
+            outcomes: [],
+          );
+    }
+    refreshing = true;
+    _safeNotify();
+    final summary = await fetcher.refreshAll();
+    lastRefresh = summary;
+    await reloadArticles();
+    refreshing = false;
+    _safeNotify();
+    return summary;
+  }
+
+  Future<void> refreshSingle(String feedId) async {
+    final feed = await db.feedById(feedId);
+    if (feed == null) return;
+    await fetcher.refreshFeed(feed);
+    await reloadArticles();
+    _safeNotify();
+  }
+
+  Future<Feed> addFeed(String url, {String groupName = ''}) async {
+    final normalized = FeedFetcher.normalizeFeedUrl(url);
+    final existing = await db.feedByUrl(normalized);
+    if (existing != null) throw Exception('feed already subscribed');
+    final preview = await fetcher.fetchPreview(normalized);
+    final feed = FeedsCompanion.insert(
+      id: _uuid.v4(),
+      url: normalized,
+      title: Value(preview.title),
+      groupName: Value(groupName.trim()),
+      createAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await db.insertFeed(feed);
+    final row = (await db.feedByUrl(normalized))!;
+    await fetcher.refreshFeed(row);
+    await reloadArticles();
+    _safeNotify();
+    return row;
+  }
+
+  Future<void> editFeed(
+    String id, {
+    String? customTitle,
+    String? groupName,
+  }) async {
+    await db.patchFeed(
+      id,
+      FeedsCompanion(
+        customTitle: customTitle == null
+            ? const Value.absent()
+            : Value(customTitle.trim().isEmpty ? null : customTitle.trim()),
+        groupName: groupName == null
+            ? const Value.absent()
+            : Value(groupName.trim()),
+      ),
+    );
+    _safeNotify();
+  }
+
+  Future<void> removeFeed(String id) async {
+    await db.deleteFeed(id);
+    if (scope.kind == ScopeKind.feed && scope.feedId == id) {
+      await setScope(ViewScope.all);
+    }
+    if (selected?.feed.id == id) {
+      selected = null;
+      selectedArticleId = null;
+    }
+    await reloadArticles();
+    _safeNotify();
+  }
+
+  Future<void> renameGroup(String from, String to) async {
+    final target = to.trim();
+    if (target.isEmpty || target == from) return;
+    await db.renameGroup(from, target);
+    if (scope.kind == ScopeKind.group && scope.groupName == from) {
+      scope = ViewScope(ScopeKind.group, groupName: target);
+      await db.writeSetting(scopeGroupKey, target);
+    }
+    _safeNotify();
+  }
+
+  List<String> get groupNames {
+    final names =
+        feeds
+            .map((f) => f.groupName)
+            .where((g) => g.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    return names;
+  }
+
+  Future<void> setDark(bool value) async {
+    dark = value;
+    await db.writeSetting(darkKey, value ? 'true' : 'false');
+    _safeNotify();
+  }
+
+  Future<void> setFontScale(double value) async {
+    fontScale = _clampScale(value, 0.85, 1.4, 1.0);
+    await db.writeSetting(fontScaleKey, fontScale.toString());
+    _safeNotify();
+  }
+
+  Future<void> setArticleFontSize(double value) async {
+    articleFontSize = _clampScale(value, 14, 24, 18);
+    await db.writeSetting(articleFontSizeKey, articleFontSize.toString());
+    _safeNotify();
+  }
+
+  Future<void> setSans(String family) async {
+    if (!availableSans.contains(family)) return;
+    sans = family;
+    await db.writeSetting(sansKey, family);
+    _safeNotify();
+  }
+
+  Future<void> persistPaneWidths() async {
+    await db.writeSetting(sidebarWidthKey, sidebarWidth.toString());
+    await db.writeSetting(listWidthKey, listWidth.toString());
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _refreshTimer?.cancel();
+    _searchDebounce?.cancel();
+    _feedsSub?.cancel();
+    _unreadSub?.cancel();
+    super.dispose();
+  }
+}

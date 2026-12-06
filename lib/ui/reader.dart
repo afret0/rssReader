@@ -1,0 +1,1114 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../state/app_store.dart';
+import 'rss_widgets.dart';
+import 'theme.dart';
+
+class LinkCursorHolder extends ChangeNotifier {
+  bool modifierHeld = false;
+  MouseCursor get cursor =>
+      modifierHeld ? SystemMouseCursors.click : MouseCursor.defer;
+
+  void set(bool held) {
+    if (modifierHeld == held) return;
+    modifierHeld = held;
+    notifyListeners();
+  }
+}
+
+bool get isLinkOpenModifier {
+  final mac =
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      (kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+  return mac
+      ? HardwareKeyboard.instance.isMetaPressed
+      : HardwareKeyboard.instance.isControlPressed;
+}
+
+class RssLinkSpan extends TextSpan implements MouseTrackerAnnotation {
+  final String href;
+  final LinkCursorHolder holder;
+  const RssLinkSpan({
+    required this.href,
+    required this.holder,
+    required super.style,
+    required super.text,
+  });
+
+  @override
+  MouseCursor get cursor => holder.cursor;
+
+  @override
+  PointerEnterEventListener? get onEnter => null;
+
+  @override
+  PointerExitEventListener? get onExit => null;
+
+  @override
+  bool get validForMouseTracker => true;
+}
+
+class RssCodeSpan extends TextSpan {
+  const RssCodeSpan({super.text, super.style});
+}
+
+enum BlockKind { paragraph, heading, listItem, quote, pre, hr, image, caption }
+
+class RssBlock {
+  final BlockKind kind;
+  final List<InlineSpan> spans;
+  final int level;
+  final int depth;
+  final int ordinal;
+  final String marker;
+  final String imageUrl;
+  final String plainText;
+  RssBlock({
+    required this.kind,
+    this.spans = const [],
+    this.level = 0,
+    this.depth = 0,
+    this.ordinal = 0,
+    this.marker = '',
+    this.imageUrl = '',
+    this.plainText = '',
+  });
+}
+
+class _InlineStyle {
+  final bool bold;
+  final bool italic;
+  final bool underline;
+  final bool strike;
+  final bool code;
+  final String? href;
+  const _InlineStyle({
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.strike = false,
+    this.code = false,
+    this.href,
+  });
+  _InlineStyle merge({
+    bool? bold,
+    bool? italic,
+    bool? underline,
+    bool? strike,
+    bool? code,
+    String? href,
+  }) => _InlineStyle(
+    bold: bold ?? this.bold,
+    italic: italic ?? this.italic,
+    underline: underline ?? this.underline,
+    strike: strike ?? this.strike,
+    code: code ?? this.code,
+    href: href ?? this.href,
+  );
+}
+
+const _skipTags = {'script', 'style', 'noscript', 'template', 'iframe', 'form'};
+const _containerTags = {
+  'div',
+  'section',
+  'article',
+  'main',
+  'header',
+  'footer',
+  'aside',
+  'figure',
+  'body',
+  'center',
+};
+
+List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
+  final fragment = html_parser.parseFragment(html);
+  final blocks = <RssBlock>[];
+
+  void addInline(
+    List<InlineSpan> spans,
+    BlockKind kind, {
+    int level = 0,
+    int depth = 0,
+    String marker = '',
+  }) {
+    final plain = spans
+        .map((s) => s.toPlainText())
+        .join()
+        .replaceAll('\n', ' ')
+        .trim();
+    if (plain.isEmpty) return;
+    blocks.add(
+      RssBlock(
+        kind: kind,
+        spans: spans,
+        level: level,
+        depth: depth,
+        marker: marker,
+        ordinal: blocks.length,
+        plainText: plain,
+      ),
+    );
+  }
+
+  List<InlineSpan> inline(dom.Node node, _InlineStyle style) {
+    if (node is dom.Text) {
+      final text = node.text.replaceAll(RegExp(r'\s+'), ' ');
+      if (text.isEmpty) return [];
+      final base = TextStyle(
+        fontWeight: style.bold ? FontWeight.w700 : null,
+        fontStyle: style.italic ? FontStyle.italic : null,
+        decoration: style.underline || style.href != null
+            ? TextDecoration.underline
+            : style.strike
+            ? TextDecoration.lineThrough
+            : null,
+      );
+      if (style.href != null && style.href!.isNotEmpty) {
+        return [
+          RssLinkSpan(
+            href: style.href!,
+            holder: holder,
+            style: base,
+            text: text,
+          ),
+        ];
+      }
+      if (style.code) {
+        return [RssCodeSpan(text: text, style: base)];
+      }
+      return [TextSpan(text: text, style: base)];
+    }
+    if (node is! dom.Element) return [];
+    final tag = node.localName ?? '';
+    if (_skipTags.contains(tag)) return [];
+    if (tag == 'br') return [const TextSpan(text: '\n')];
+    if (tag == 'img') return [];
+    var next = style;
+    switch (tag) {
+      case 'b':
+      case 'strong':
+        next = next.merge(bold: true);
+      case 'i':
+      case 'em':
+      case 'cite':
+        next = next.merge(italic: true);
+      case 'u':
+      case 'ins':
+        next = next.merge(underline: true);
+      case 's':
+      case 'del':
+      case 'strike':
+        next = next.merge(strike: true);
+      case 'code':
+      case 'kbd':
+      case 'samp':
+      case 'tt':
+        next = next.merge(code: true);
+      case 'a':
+        final href = node.attributes['href'] ?? '';
+        if (href.isNotEmpty && !href.startsWith('#')) {
+          next = next.merge(href: href);
+        }
+    }
+    return [for (final child in node.nodes) ...inline(child, next)];
+  }
+
+  void walkBlock(dom.Node node, {int depth = 0, int quoteDepth = 0}) {
+    if (node is dom.Text) {
+      if (node.text.trim().isEmpty) return;
+      addInline(inline(node, const _InlineStyle()), BlockKind.paragraph);
+      return;
+    }
+    if (node is! dom.Element) return;
+    final tag = node.localName ?? '';
+    if (_skipTags.contains(tag)) return;
+    switch (tag) {
+      case 'p':
+      case 'h1':
+      case 'h2':
+      case 'h3':
+      case 'h4':
+      case 'h5':
+      case 'h6':
+      case 'figcaption':
+        final kind = tag == 'p'
+            ? BlockKind.paragraph
+            : tag == 'figcaption'
+            ? BlockKind.caption
+            : BlockKind.heading;
+        final level = tag.startsWith('h') && tag.length == 2
+            ? int.parse(tag[1])
+            : 0;
+        final spans = [
+          for (final child in node.nodes)
+            ...inline(child, const _InlineStyle()),
+        ];
+        addInline(spans, kind, level: level, depth: quoteDepth);
+        for (final child in node.children) {
+          if (child.localName == 'img') {
+            final src = child.attributes['src'] ?? '';
+            if (src.isNotEmpty) {
+              blocks.add(
+                RssBlock(
+                  kind: BlockKind.image,
+                  imageUrl: src,
+                  ordinal: blocks.length,
+                ),
+              );
+            }
+          }
+        }
+        return;
+      case 'ul':
+      case 'ol':
+        var index = 1;
+        for (final li in node.children) {
+          if (li.localName != 'li') continue;
+          final marker = tag == 'ol' ? '${index++}.' : '•';
+          final inlineChildren = li.nodes
+              .where(
+                (n) =>
+                    n is dom.Text ||
+                    (n is dom.Element &&
+                        !_containerTags.contains(n.localName) &&
+                        n.localName != 'ul' &&
+                        n.localName != 'ol' &&
+                        n.localName != 'p' &&
+                        n.localName != 'blockquote' &&
+                        n.localName != 'pre' &&
+                        n.localName != 'img'),
+              )
+              .toList();
+          final spans = [
+            for (final child in inlineChildren)
+              ...inline(child, const _InlineStyle()),
+          ];
+          addInline(
+            spans,
+            BlockKind.listItem,
+            depth: depth + quoteDepth,
+            marker: marker,
+          );
+          for (final child in li.nodes) {
+            if (child is dom.Element &&
+                (child.localName == 'ul' ||
+                    child.localName == 'ol' ||
+                    child.localName == 'p' ||
+                    child.localName == 'blockquote' ||
+                    child.localName == 'pre' ||
+                    _containerTags.contains(child.localName))) {
+              walkBlock(child, depth: depth + 1, quoteDepth: quoteDepth);
+            } else if (child is dom.Element && child.localName == 'img') {
+              final src = child.attributes['src'] ?? '';
+              if (src.isNotEmpty) {
+                blocks.add(
+                  RssBlock(
+                    kind: BlockKind.image,
+                    imageUrl: src,
+                    ordinal: blocks.length,
+                  ),
+                );
+              }
+            }
+          }
+        }
+        return;
+      case 'blockquote':
+        for (final child in node.nodes) {
+          walkBlock(child, depth: depth, quoteDepth: quoteDepth + 1);
+        }
+        return;
+      case 'pre':
+        final text = node.text;
+        if (text.trim().isEmpty) return;
+        blocks.add(
+          RssBlock(
+            kind: BlockKind.pre,
+            plainText: text,
+            ordinal: blocks.length,
+            depth: quoteDepth,
+          ),
+        );
+        return;
+      case 'hr':
+        blocks.add(RssBlock(kind: BlockKind.hr, ordinal: blocks.length));
+        return;
+      case 'img':
+        final src = node.attributes['src'] ?? '';
+        if (src.isNotEmpty) {
+          blocks.add(
+            RssBlock(
+              kind: BlockKind.image,
+              imageUrl: src,
+              ordinal: blocks.length,
+            ),
+          );
+        }
+        return;
+      case 'table':
+        for (final tr in node.querySelectorAll('tr')) {
+          final cells = tr.children
+              .where((c) => c.localName == 'td' || c.localName == 'th')
+              .map((c) => c.text.trim())
+              .join('  |  ');
+          if (cells.trim().isEmpty) continue;
+          blocks.add(
+            RssBlock(
+              kind: BlockKind.paragraph,
+              spans: [TextSpan(text: cells)],
+              ordinal: blocks.length,
+            ),
+          );
+        }
+        return;
+    }
+    if (_containerTags.contains(tag)) {
+      for (final child in node.nodes) {
+        walkBlock(child, depth: depth, quoteDepth: quoteDepth);
+      }
+      return;
+    }
+    final spans = inline(node, const _InlineStyle());
+    addInline(spans, BlockKind.paragraph, depth: quoteDepth);
+  }
+
+  for (final node in fragment.nodes) {
+    walkBlock(node);
+  }
+  return blocks;
+}
+
+class ReaderPane extends StatefulWidget {
+  final AppStore store;
+  final bool showBack;
+  const ReaderPane({super.key, required this.store, this.showBack = false});
+
+  @override
+  State<ReaderPane> createState() => _ReaderPaneState();
+}
+
+class _ReaderPaneState extends State<ReaderPane> {
+  final _scroll = ScrollController();
+  final _holder = LinkCursorHolder();
+  final List<GlobalKey> _paragraphKeys = [];
+  List<RssBlock> _blocks = [];
+  String? _parsedArticleId;
+  String _anchoredQuery = '';
+  bool _needAnchor = false;
+
+  AppStore get store => widget.store;
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onKey);
+    widget.store.addListener(_onStore);
+    _reparseIfNeeded();
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    widget.store.removeListener(_onStore);
+    _scroll.dispose();
+    _holder.dispose();
+    super.dispose();
+  }
+
+  bool _onKey(KeyEvent event) {
+    final held = isLinkOpenModifier;
+    if (held != _holder.modifierHeld) {
+      _holder.set(held);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        RendererBinding.instance.mouseTracker.updateAllDevices();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+    return false;
+  }
+
+  void _onStore() {
+    final id = store.selected?.article.id;
+    if (id != _parsedArticleId) {
+      _reparseIfNeeded();
+      if (mounted) setState(() {});
+      _needAnchor = store.query.isNotEmpty;
+      _anchoredQuery = store.query;
+      _scheduleAnchor();
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    } else if (store.query != _anchoredQuery && store.query.isNotEmpty) {
+      _anchoredQuery = store.query;
+      _needAnchor = true;
+      _scheduleAnchor();
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _reparseIfNeeded() {
+    final selected = store.selected;
+    if (selected == null) {
+      _blocks = [];
+      _parsedArticleId = null;
+      return;
+    }
+    if (selected.article.id == _parsedArticleId) return;
+    _parsedArticleId = selected.article.id;
+    _blocks = parseHtmlBlocks(selected.article.contentHtml, _holder);
+    while (_paragraphKeys.length < _blocks.length) {
+      _paragraphKeys.add(GlobalKey());
+    }
+  }
+
+  void _scheduleAnchor() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _anchorToFirstHit());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _anchorToFirstHit() {
+    if (!_needAnchor || !mounted || !_scroll.hasClients) return;
+    final q = store.query;
+    if (q.isEmpty) return;
+    for (var i = 0; i < _blocks.length; i++) {
+      final block = _blocks[i];
+      final haystack = block.kind == BlockKind.pre
+          ? block.plainText
+          : block.plainText;
+      if (!haystack.toLowerCase().contains(q)) continue;
+      final ctx = _paragraphKeys[i].currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) continue;
+      final offset = viewport.getOffsetToReveal(box, 0).offset;
+      _scroll.animateTo(
+        offset.clamp(0, _scroll.position.maxScrollExtent),
+        duration: RssMotion.base,
+        curve: RssMotion.curve,
+      );
+      _needAnchor = false;
+      return;
+    }
+  }
+
+  RssLinkSpan? _linkAt(Offset globalPosition) {
+    for (var i = 0; i < _blocks.length; i++) {
+      final ctx = _paragraphKeys[i].currentContext;
+      if (ctx == null) continue;
+      final box = ctx.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      final paragraph = _findParagraph(box);
+      if (paragraph == null) continue;
+      final local = paragraph.globalToLocal(globalPosition);
+      if (!paragraph.size.contains(local)) continue;
+      final position = paragraph.getPositionForOffset(local);
+      final span = _blocks[i].spans.length == 1
+          ? _blocks[i].spans.first
+          : TextSpan(children: _blocks[i].spans);
+      return _findLink(span, position.offset);
+    }
+    return null;
+  }
+
+  RssLinkSpan? _findLink(InlineSpan span, int offset) {
+    var cursor = 0;
+    RssLinkSpan? found;
+    bool visit(InlineSpan s) {
+      if (s is TextSpan) {
+        final text = s.text;
+        if (text != null) {
+          final end = cursor + text.length;
+          if (s is RssLinkSpan && offset >= cursor && offset < end) {
+            found = s;
+            return false;
+          }
+          cursor = end;
+        }
+        final children = s.children;
+        if (children != null) {
+          for (final child in children) {
+            if (!visit(child)) return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    visit(span);
+    return found;
+  }
+
+  Future<void> _openLink(String href) async {
+    final uri = Uri.tryParse(href);
+    if (uri == null) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  void _onPointerUp(PointerUpEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    if (!isLinkOpenModifier) return;
+    final link = _linkAt(event.position);
+    if (link != null) unawaited(_openLink(link.href));
+  }
+
+  RenderParagraph? _findParagraph(RenderBox box) {
+    if (box is RenderParagraph) return box;
+    RenderParagraph? found;
+    void visit(RenderObject child) {
+      if (found != null) return;
+      if (child is RenderParagraph) {
+        found = child;
+        return;
+      }
+      if (child is RenderBox) child.visitChildren(visit);
+    }
+
+    box.visitChildren(visit);
+    return found;
+  }
+
+  Future<void> _onSecondaryTap(TapUpDetails details) async {
+    final link = _linkAt(details.globalPosition);
+    if (link == null) return;
+    final action = await showRowMenu<String>(context, details.globalPosition, [
+      rowMenuItem('open', '打开链接'),
+      rowMenuItem('copy', '复制链接'),
+    ]);
+    if (!mounted) return;
+    switch (action) {
+      case 'open':
+        await _openLink(link.href);
+      case 'copy':
+        await copyText(context, link.href);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    final selected = store.selected;
+    if (selected == null) {
+      return Container(
+        color: t.paper,
+        alignment: Alignment.center,
+        child: Text(
+          '选择一篇文章开始阅读',
+          style: TextStyle(fontSize: 13, color: t.inkFaint),
+        ),
+      );
+    }
+    final article = selected.article;
+    return Container(
+      color: t.paper,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              RssSpacing.lg,
+              RssSpacing.lg,
+              RssSpacing.lg,
+              RssSpacing.sm,
+            ),
+            child: Row(
+              children: [
+                if (widget.showBack) ...[
+                  RssIconButton(
+                    icon: Icons.arrow_back,
+                    label: '返回',
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  const SizedBox(width: RssSpacing.sm),
+                ],
+                FeedAvatar(
+                  feed: selected.feed,
+                  title: store.feedDisplayTitle(selected.feed),
+                  size: 22,
+                ),
+                const SizedBox(width: RssSpacing.sm),
+                Expanded(
+                  child: Text(
+                    store.feedDisplayTitle(selected.feed),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: t.inkMuted),
+                  ),
+                ),
+                RssIconButton(
+                  icon: article.isRead
+                      ? Icons.mark_email_unread_outlined
+                      : Icons.mark_email_read_outlined,
+                  label: article.isRead ? '标为未读' : '标为已读',
+                  onPressed: () => store.toggleRead(article.id),
+                ),
+                RssIconButton(
+                  icon: Icons.open_in_new,
+                  label: '打开原文',
+                  onPressed: article.link.isEmpty
+                      ? null
+                      : () => _openLink(article.link),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Scrollbar(
+              controller: _scroll,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(
+                  RssSpacing.lg,
+                  0,
+                  RssSpacing.lg,
+                  RssSpacing.xxl,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: RssLayout.readerMaxMeasure,
+                    ),
+                    child: SelectionArea(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            article.title,
+                            style: TextStyle(
+                              fontFamily: serifFamily,
+                              fontFamilyFallback: serifFallback,
+                              fontSize: t.articleFontSize + 8,
+                              height: 1.4,
+                              fontWeight: FontWeight.w700,
+                              color: t.ink,
+                            ),
+                          ),
+                          const SizedBox(height: RssSpacing.sm),
+                          Text(
+                            [
+                              fullTime(article.publishedAt),
+                              if (article.author.isNotEmpty) article.author,
+                            ].join(' · '),
+                            style: TextStyle(fontSize: 12, color: t.inkFaint),
+                          ),
+                          const SizedBox(height: RssSpacing.xl),
+                          Listener(
+                            onPointerUp: _onPointerUp,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onSecondaryTapUp: _onSecondaryTap,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (var i = 0; i < _blocks.length; i++)
+                                    _blockWidget(t, _blocks[i], i),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _blockWidget(RssTokens t, RssBlock block, int index) {
+    final key = _paragraphKeys[index];
+    final bodySize = t.articleFontSize;
+    switch (block.kind) {
+      case BlockKind.hr:
+        return Padding(
+          key: key,
+          padding: const EdgeInsets.symmetric(vertical: RssSpacing.lg),
+          child: Container(height: 1, color: t.hairline),
+        );
+      case BlockKind.image:
+        return Padding(
+          key: key,
+          padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+          child: _ImageBlock(
+            url: block.imageUrl,
+            onLoaded: () {
+              if (_needAnchor) _scheduleAnchor();
+            },
+            onOpen: () => _openLink(block.imageUrl),
+          ),
+        );
+      case BlockKind.pre:
+        return Padding(
+          padding: const EdgeInsets.only(bottom: RssSpacing.lg),
+          child: Container(
+            key: key,
+            padding: const EdgeInsets.all(RssSpacing.md),
+            decoration: BoxDecoration(
+              color: t.surfaceAlt.withValues(alpha: 0.6),
+              borderRadius: RssRadius.field,
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: block.plainText,
+                      style: TextStyle(
+                        fontFamily: monoFamily,
+                        fontFamilyFallback: monoFallback,
+                        fontSize: bodySize - 3,
+                        height: 1.6,
+                        color: t.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      case BlockKind.heading:
+        final scales = {1: 1.5, 2: 1.3, 3: 1.15, 4: 1.05, 5: 1.0, 6: 1.0};
+        return Padding(
+          padding: const EdgeInsets.only(
+            top: RssSpacing.md,
+            bottom: RssSpacing.md,
+          ),
+          child: _paragraph(
+            t,
+            block,
+            key,
+            TextStyle(
+              fontSize: bodySize * (scales[block.level] ?? 1.0),
+              height: 1.5,
+              fontWeight: FontWeight.w700,
+              color: t.ink,
+            ),
+          ),
+        );
+      case BlockKind.caption:
+        return Padding(
+          padding: const EdgeInsets.only(bottom: RssSpacing.md),
+          child: _paragraph(
+            t,
+            block,
+            key,
+            TextStyle(fontSize: bodySize - 4, height: 1.6, color: t.inkFaint),
+          ),
+        );
+      case BlockKind.listItem:
+        return Padding(
+          padding: EdgeInsets.only(
+            left: block.depth * RssSpacing.xl,
+            bottom: RssSpacing.sm,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 28,
+                child: Text(
+                  block.marker,
+                  style: TextStyle(
+                    fontSize: bodySize,
+                    height: 1.7,
+                    color: t.accentText,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _paragraph(
+                  t,
+                  block,
+                  key,
+                  TextStyle(fontSize: bodySize, height: 1.7, color: t.ink),
+                ),
+              ),
+            ],
+          ),
+        );
+      case BlockKind.quote:
+      case BlockKind.paragraph:
+        final quote = block.depth > 0;
+        final widget = _paragraph(
+          t,
+          block,
+          key,
+          TextStyle(
+            fontSize: bodySize,
+            height: 1.8,
+            color: quote ? t.inkMuted : t.ink,
+          ),
+        );
+        return Padding(
+          padding: EdgeInsets.only(
+            left: quote ? RssSpacing.lg : 0,
+            bottom: RssSpacing.lg,
+          ),
+          child: quote
+              ? Container(
+                  padding: const EdgeInsets.only(left: RssSpacing.md),
+                  decoration: BoxDecoration(
+                    border: Border(left: BorderSide(color: t.accent, width: 3)),
+                  ),
+                  child: widget,
+                )
+              : widget,
+        );
+    }
+  }
+
+  Widget _paragraph(
+    RssTokens t,
+    RssBlock block,
+    GlobalKey key,
+    TextStyle base,
+  ) {
+    final spans = _styledSpans(t, block.spans, base);
+    final highlighted = store.query.isEmpty
+        ? spans
+        : _applyHighlight(spans, store.query, t.searchHit);
+    return Text.rich(key: key, TextSpan(children: highlighted));
+  }
+
+  List<InlineSpan> _styledSpans(
+    RssTokens t,
+    List<InlineSpan> spans,
+    TextStyle base,
+  ) {
+    List<InlineSpan> convert(InlineSpan span, TextStyle inherited) {
+      if (span is! TextSpan) return [span];
+      final merged = inherited.merge(span.style);
+      final isLink = span is RssLinkSpan;
+      final isCode = span is RssCodeSpan;
+      var style = merged;
+      if (isLink) {
+        style = merged.copyWith(
+          color: t.accentText,
+          decoration: TextDecoration.underline,
+          decorationColor: t.accentText,
+        );
+      } else if (isCode) {
+        style = merged.copyWith(
+          fontFamily: monoFamily,
+          fontFamilyFallback: monoFallback,
+          fontSize: (merged.fontSize ?? base.fontSize ?? 16) - 2,
+          backgroundColor: t.surfaceAlt.withValues(alpha: 0.6),
+        );
+      }
+      final children = span.children;
+      if (children != null && children.isNotEmpty) {
+        return [for (final child in children) ...convert(child, style)];
+      }
+      if (isLink) {
+        return [
+          RssLinkSpan(
+            href: span.href,
+            holder: _holder,
+            style: style,
+            text: span.text,
+          ),
+        ];
+      }
+      if (isCode) {
+        return [RssCodeSpan(text: span.text, style: style)];
+      }
+      return [TextSpan(text: span.text, style: style)];
+    }
+
+    final result = <InlineSpan>[];
+    for (final span in spans) {
+      result.addAll(convert(span, base));
+    }
+    return result;
+  }
+
+  List<InlineSpan> _applyHighlight(
+    List<InlineSpan> spans,
+    String queryLower,
+    Color hitColor,
+  ) {
+    final result = <InlineSpan>[];
+    for (final span in spans) {
+      if (span is! TextSpan || span.text == null) {
+        result.add(span);
+        continue;
+      }
+      final text = span.text!;
+      final lower = text.toLowerCase();
+      var start = 0;
+      while (true) {
+        final idx = lower.indexOf(queryLower, start);
+        if (idx < 0) {
+          if (start < text.length) {
+            result.add(_cloneWithText(span, text.substring(start), null));
+          }
+          break;
+        }
+        if (idx > start) {
+          result.add(_cloneWithText(span, text.substring(start, idx), null));
+        }
+        result.add(
+          _cloneWithText(
+            span,
+            text.substring(idx, idx + queryLower.length),
+            hitColor,
+          ),
+        );
+        start = idx + queryLower.length;
+      }
+    }
+    return result;
+  }
+
+  InlineSpan _cloneWithText(TextSpan span, String text, Color? highlight) {
+    final style = highlight == null
+        ? span.style
+        : (span.style ?? const TextStyle()).copyWith(
+            backgroundColor: highlight,
+          );
+    if (span is RssLinkSpan) {
+      return RssLinkSpan(
+        href: span.href,
+        holder: _holder,
+        style: style,
+        text: text,
+      );
+    }
+    if (span is RssCodeSpan) {
+      return RssCodeSpan(text: text, style: style);
+    }
+    return TextSpan(text: text, style: style);
+  }
+}
+
+class _ImageBlock extends StatelessWidget {
+  final String url;
+  final VoidCallback onLoaded;
+  final VoidCallback onOpen;
+  const _ImageBlock({
+    required this.url,
+    required this.onLoaded,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onOpen,
+          onLongPressStart: (d) => _menu(context, d.globalPosition),
+          onSecondaryTapUp: (d) => _menu(context, d.globalPosition),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 480),
+            child: Image.network(
+              url,
+              frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+                if (frame != null) {
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => onLoaded(),
+                  );
+                }
+                return child;
+              },
+              loadingBuilder: (context, child, progress) {
+                if (progress == null) return child;
+                return Container(
+                  height: 120,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: t.surfaceAlt,
+                    borderRadius: RssRadius.field,
+                  ),
+                  child: const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                );
+              },
+              errorBuilder: (context, error, stack) {
+                return Container(
+                  padding: const EdgeInsets.all(RssSpacing.md),
+                  decoration: BoxDecoration(
+                    color: t.surfaceAlt,
+                    borderRadius: RssRadius.field,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.broken_image_outlined,
+                        size: 16,
+                        color: t.inkFaint,
+                      ),
+                      const SizedBox(width: RssSpacing.sm),
+                      Text(
+                        '图片加载失败',
+                        style: TextStyle(fontSize: 12, color: t.inkFaint),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _menu(BuildContext context, Offset pos) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final action = await showRowMenu<String>(context, pos, [
+      rowMenuItem('open', '打开图片'),
+      rowMenuItem('copy', '复制图片链接'),
+      if (!kIsWeb) rowMenuItem('save', '图片另存为'),
+    ]);
+    if (!context.mounted) return;
+    switch (action) {
+      case 'open':
+        onOpen();
+      case 'copy':
+        await copyText(context, url);
+      case 'save':
+        final fileName = Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'image';
+        try {
+          final resp = await http.get(Uri.parse(url));
+          if (resp.statusCode != 200) {
+            throw Exception('HTTP ${resp.statusCode}');
+          }
+          final target = await FilePicker.saveFile(
+            dialogTitle: '保存图片',
+            fileName: fileName.isEmpty ? 'image' : fileName,
+            bytes: resp.bodyBytes,
+          );
+          if (target != null) {
+            messenger.showSnackBar(const SnackBar(content: Text('已保存')));
+          }
+        } catch (e) {
+          messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+        }
+    }
+  }
+}

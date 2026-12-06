@@ -1,0 +1,48 @@
+# rssReader 项目说明
+
+Flutter RSS 阅读器：客户端直抓原生 RSS/Atom + 用户自建 RSSHub 的 feed URL，数据存本地 SQLite（drift），无服务端。
+
+家里自建采集端（Miniflux+RSSHub）的部署配置、订阅源接入方法与运维坑见 [docs/rss_setup.md](../../docs/rss_setup.md)；App 直抓的 RSSHub feed URL 必须设备可达（服务器当前仅监听回环，暴露方式见该文档）。
+
+## 已确认的业务口径（用户拍板，不得自行更改）
+
+- 平台：macOS / Android / Windows / Web 四端。
+- v1 功能：订阅管理+分组、未读/已读、全文搜索、OPML 导入导出。无星标、无稍后读（后续版本再议）。
+- RSSHub 集成：纯贴完整 feed URL，不做路由映射/智能订阅。
+- 刷新：启动 + 手动 + 应用运行中每 30 分钟；无后台常驻服务。
+- 保留策略：文章按**入库时间 fetchedAt** 保留 90 天，**未读也删**；清理触发 = 启动 + 每次刷新完成后。
+- 桌面布局：三栏（源 | 列表 | 阅读），窄屏单栏导航。
+- 阅读：应用内渲染 HTML 正文，链接按全局规矩 Cmd/Ctrl+点击开原文。
+- 品牌信号色：青瓷绿；中性底 + 暗色默认（全局外观惯例）。
+- 应用显示名 `rssReader`；GitHub 仓库 `afret0/rssReader`（更新检查 + Release）。
+- 版本号：pubspec 单一来源，纯 `X.Y.Z` 不带 +build（GaDou 形式）；Android versionCode 取 patch 数。
+
+## 命令
+
+```bash
+flutter pub get
+dart run build_runner build --delete-conflicting-outputs   # drift 代码生成（改 lib/data/app_db.dart 后必跑）
+flutter analyze && flutter test
+flutter build macos --release
+flutter build apk --release
+flutter build web --release --no-web-resources-cdn
+flutter build windows --release   # 仅 Windows 宿主/CI
+```
+
+## 契约与坑
+
+- DB 表结构在 [lib/data/app_db.dart](../../lib/data/app_db.dart)：feeds / articles / settings(kv)。文章唯一键 `(feedId, guid)`；搜索列 `plainLower` = (标题+正文纯文本).toLowerCase()，写路径维护，查询用 `instr` 不用 LIKE。
+- 列表分页：keyset `publishedAt DESC`，200/页（全局分页规矩的本地 SQL 形态），游标 = 上页末条 publishedAt，严格 `<`。
+- 时间戳一律 Unix 毫秒；时长秒（全局规矩）。
+- mac 原生闸与注入式编辑键从 onenote 移植（AppDelegate/MainMenu.xib），改动前先读全局 flutter-keyboard-shortcuts / flutter-clipboard-paste-copy 规矩；新增 ⌘ 键先 grep xib。
+- mac 去沙箱（应用内更新替换 .app 需要，onenote/GaDou 先例）；entitlements 两份都要 network.client + files.user-selected.read-write。
+- 更新链路 lib/update/ 从 onenote 移植：GitHub releases/latest，静默下载、手动安装、跳过压版本；存储经注入的 read/write 回调走 settings 表，不直接碰 db。
+- Release workflow：push main 且 pubspec 版本变化触发；verify 门禁（analyze+test）先行；产物命名 `rssReader_<ver>.dmg/.apk/_windows.zip/_web.zip`；只保留最新 10 个 release。Android 签名 keystore 走 secrets，未配置则跳过 android 产物（不自造 keystore）。
+- 字体：MiSans 默认（400/500/600/700）+ Inter + CascadiaCodePL + JetBrainsMono，许可文件随字体原样保留；中文 fallback 链显式声明。
+- file_picker 13.x：静态 `FilePicker.pickFile(...)` / `FilePicker.saveFile(fileName:, bytes:)`，**没有** `.platform`、没有 `withData`； picked 文件用 `await file.readAsBytes()`；saveFile 自己写盘（含 web 下载），返回 `Uri?`，不要再 `File(path).writeAsBytes`。
+- Flutter 3.47 API：MouseTracker 走 `RendererBinding.instance.mouseTracker`（无 `MouseTracker.instance`）；段落命中用 `RenderParagraph.getPositionForOffset`（无 getPositionForPoint）。
+- drift 加列后 `.g.dart` 会过期：analyzer 报 Companion `undefined_named_parameter` 先跑 build_runner，别改业务代码。
+- widget 测试默认 800×600 视口 → 走窄屏分支；断言三栏布局先 `tester.view.physicalSize = Size(1400, 900)` + `devicePixelRatio = 1.0`（addTearDown view.reset）。`debugDefaultTargetPlatformOverride` 在 package:flutter/foundation.dart；模拟 ⌘+键用 sendKeyDownEvent(metaLeft) → sendKeyEvent(key) → sendKeyUpEvent(metaLeft)。
+- logo 管线：源图 `assets/logo_source.png`（入 git 不 bundle），`tool/gen_icons.py`（onenote 移植，全程 NEAREST，mac 824/r185 透明 1024），用 `~/.copilot/tools/mongoenv/bin/python tool/gen_icons.py` 跑；产物 assets/logo.png + 四端图标；换 favicon 记得 bump web/index.html 的 `?v=N`。
+- widget 测试收尾顺序（否则 hang 或 invariant 失败）：`store.dispose()` → `await tester.pump(20ms)`（flush drift 关流的零时长 Timer）→ `await db.close()` **全部写在测试体内**；`db.close()` 放 addTearDown 会在 invariant 检查之后跑零时长 Timer 导致挂死。`debugDefaultTargetPlatformOverride` 同理必须在测试体内置回 null（teardown 太晚，报 "foundation debug variable changed"）。
+- widget 测试文本宽度按 Ahem 每字形 = fontSize 像素估算命中坐标；reader 链接命中 `_linkAt` 需从 GlobalKey 的 render object 向下找 `RenderParagraph`（外层可能包 RenderMouseRegion），见 `_findParagraph`。

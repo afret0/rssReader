@@ -1,0 +1,178 @@
+# 采集端部署与订阅源接入说明
+
+家里自建的 RSS 采集端（Miniflux + RSSHub），2026-12-06 部署完成，208 个订阅源。本文档记录部署配置与以后添加新订阅源的方法。凭据（数据库/管理员密码、b站 Cookie、frp token）只存服务器，不入本仓库。
+
+## 拓扑
+
+```mermaid
+graph LR
+    subgraph 家里 Windows thunderbot
+        Clash[Clash HTTP 代理<br/>127.0.0.1:1087]
+        subgraph WSL2 Debian12
+            MF[Miniflux :8080]
+            RH[RSSHub :1200]
+            PG[PostgreSQL :5432]
+            RD[Redis :6379]
+            FC[frpc]
+        end
+    end
+    ECS[阿里云 ECS frps<br/>test-ecs.kekeyuyin.com]
+    MF --> PG
+    RH --> RD
+    MF -->|抓 RSSHub feed| RH
+    MF & RH -->|全部出网| Clash
+    FC -->|22→2222<br/>8080→18080| ECS
+```
+
+- 家里 Windows 跑 Clash（规则分流：国内 DIRECT = 家里住宅 IP，国外走节点）。WSL2 是 mirrored 网络，Clash 的 `127.0.0.1:1087` 在 WSL 内直接可用。
+- **WSL 内直连出网会卡死**（Windows Clash TUN 的 fake-ip `198.18.x.x` 劫持 DNS，直连 fake-ip 超时）。所有出网必须走 `http://127.0.0.1:1087` 代理，容器内已配好。
+- ECS 只做 frp 转发，不跑业务。家里出口 IP 变化不影响访问（走 frp）。
+- Windows 需保持不休眠、WSL 开机自启（frpc/sshd/docker 均为 systemd enabled）。
+
+## 登录服务器
+
+```bash
+ssh -p 2222 root@test-ecs.kekeyuyin.com
+```
+
+坑：本机若也开着 Clash fake-ip，域名会被解析成 `198.18.x.x` 导致连不上。用真实 IP 直连（ECS 固定公网 IP）：
+
+```bash
+# 真实 IP 可用 DoH 查：curl 'https://dns.alidns.com/resolve?name=test-ecs.kekeyuyin.com&type=A'
+ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
+```
+
+`HostKeyAlias` 是为了命中 known_hosts 里已有的 `[域名]:2222` 主机键，避免 IP 形式的指纹告警。
+
+## 服务与文件位置（服务器 /opt/rss/）
+
+| 文件 | 内容 |
+| --- | --- |
+| `compose.yaml` | 四个服务，全 host 网络，restart unless-stopped |
+| `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码） |
+| `bili_cookie.env`（600） | `BILIBILI_COOKIE_<DedeUserID>`，b站登录 Cookie |
+| `feeds_rewritten.opml.xml` | 首次迁移用的 217 源 OPML（含已删的 10 个死源，可找回 URL） |
+
+| 服务 | 镜像 | 监听（仅回环） | 用途 |
+| --- | --- | --- | --- |
+| miniflux | `miniflux/miniflux:latest` | 127.0.0.1:8080 | 聚合采集 + 自带阅读 UI/API |
+| rsshub | `diygod/rsshub:chromium-bundled` | 127.0.0.1:1200 | 把 b站/微博等网页转成 RSS |
+| postgres | `postgres:16-alpine` | 127.0.0.1:5432 | Miniflux 数据（volume `pgdata`） |
+| redis | `redis:7-alpine` | 127.0.0.1:6379 | RSSHub 缓存（不持久化） |
+
+**Miniflux 网页**：`http://121.40.66.234:18080`（ECS frp 转回家）或家里局域网 `http://192.168.31.122:8080`（WSL mirrored，Windows/局域网设备可直达）。账号 `admin`，密码看 `.env`。
+
+关键环境变量（完整见 compose.yaml）：
+
+- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询用默认 60 分钟。
+- RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
+
+## 出网与 Docker 的坑
+
+- docker daemon 拉镜像也走 Clash（`/etc/systemd/system/docker.service.d/proxy.conf`）。
+- **坑：经 Clash 拉大镜像可能整个卡死**（manifest 能取、blob 不动）。解法：在 mac 上 `docker pull --platform linux/amd64 <image>`，再管道传回家：
+
+  ```bash
+  docker save <image> | gzip -1 | ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234 'gunzip | docker load'
+  ```
+
+- apt 同理走 Clash：`/etc/apt/apt.conf.d/95proxy-direct` 已改为全局代理（原配置强制 debian.org DIRECT 会超时）；debian 源已 http→https（节点重置明文 HTTP）。
+
+## 添加新订阅源
+
+### 路径 A：加进 Miniflux（现有聚合端）
+
+网页操作：**订阅 → 添加订阅**，粘 URL 即可；网站自带 RSS 的甚至只填主页地址就能自动发现。
+
+没有 RSS 的平台用 RSSHub 路由，**前缀必须是 `http://127.0.0.1:1200`**（这是 Miniflux 在服务器本机上的视角）。路由查 [docs.rsshub.app](https://docs.rsshub.app)。常用模板：
+
+| 内容 | URL 模板 |
+| --- | --- |
+| b站 UP 主视频 | `http://127.0.0.1:1200/bilibili/user/video/<uid>` |
+| b站 UP 主动态 | `http://127.0.0.1:1200/bilibili/user/dynamic/<uid>` |
+| 微博博主 | `http://127.0.0.1:1200/weibo/user/<uid>` |
+| YouTube 频道 | `http://127.0.0.1:1200/youtube/channel/<channelId>` |
+
+b站/微博新源自动带上 `bili_cookie.env` 里的 Cookie，无需其它配置。
+
+脚本/批量方式（在服务器上，密码从 .env 读不落 shell 历史）：
+
+```bash
+. /opt/rss/.env
+# 添加（category_id 用 GET /v1/categories 查）
+curl -s -u "admin:$ADMIN_PASSWORD" -X POST -H 'Content-Type: application/json' \
+  -d '{"feed_url":"http://127.0.0.1:1200/bilibili/user/video/299732210","category_id":1}' \
+  http://127.0.0.1:8080/v1/feeds
+# 立即刷新验证（204=成功；500 看 feeds 表 parsing_error_msg）
+curl -s -u "admin:$ADMIN_PASSWORD" -X PUT http://127.0.0.1:8080/v1/feeds/<id>/refresh
+```
+
+新路由是否可用，先直接测 RSSHub（200 且有 `<item>` 才算通）：
+
+```bash
+curl -s --max-time 60 'http://127.0.0.1:1200/<路由>' | head -c 300
+```
+
+### 已实测可用的新闻源（2026-12-06）
+
+RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
+
+| 路由 | 内容 | 备注 |
+| --- | --- | --- |
+| `thepaper/featured` | 澎湃·编辑精选 | |
+| `zaobao/realtime/china` | 联合早报·中国实时 | |
+| `wallstreetcn/news/global` | 华尔街见闻·全球 | |
+| `readhub/topic` | Readhub 科技/商业每日话题 | 速览首选 |
+| `cls/telegraph` | 财联社电报 | 量大 |
+| `infzm/2` | 南方周末·新闻 | 深度报道 |
+| `yicai/brief` | 第一财经·简报 | |
+| `gelonghui/live` | 格隆汇·直播 | 量大 |
+
+原生 Feed（任何客户端可直接抓）：
+
+| URL | 内容 |
+| --- | --- |
+| `https://feeds.bbci.co.uk/zhongwen/simp/rss.xml` | BBC 中文（已订） |
+| `https://36kr.com/feed` | 36氪 |
+| `https://www.ftchinese.com/rss/news` | FT 中文网 |
+| `https://hnrss.org/frontpage` | Hacker News 头版 |
+| `https://www.theverge.com/rss/index.xml` | The Verge |
+
+### 路径 B：加进 rssReader App（本仓库客户端）
+
+**注意：本 App 是客户端直抓、无服务端，feed URL 必须从运行 App 的设备可达。** 当前 RSSHub/Miniflux 都只监听服务器回环，手机/电脑抓不到 `127.0.0.1:1200`。接入前二选一把 RSSHub 暴露出来：
+
+1. **frp 公网**（在外也能用）：`/etc/frp/frpc.toml` 加一段 tcp 代理（照抄 `rss-miniflux-8080` 那段，`localPort = 1200`、选个空闲 `remotePort`），重启 frpc；feed URL 用 `http://121.40.66.234:<remotePort>/...`。注意这会把 RSSHub 公开到公网（无鉴权），介意的话在 ECS 上加防火墙限源 IP。
+2. **仅家里局域网**：compose 里 RSSHub 的 `LISTEN_INADDR_ANY` 改 `"1"`（监听 0.0.0.0）后 `docker compose up -d rsshub`；feed URL 用 `http://192.168.31.122:1200/...`（WSL mirrored，家里 IP 变了跟着变）。
+
+从 Miniflux 导 OPML 给 App 用时（设置 → 导出），记得把 `127.0.0.1:1200` 批量替换成上面选定的可达地址。
+
+## b站 Cookie 维护
+
+- 症状：b站源批量 500，RSSHub 日志见 `412` / `-352 风控校验失败` / `v_voucher` → Cookie 过期或失效。
+- 换新：浏览器登录 bilibili.com → F12 → Network 任一请求 → 复制完整 Cookie 请求头（须含 `SESSDATA`、`bili_jct`、`buvid3`、`DedeUserID`），整串替换 `/opt/rss/bili_cookie.env` 里 `BILIBILI_COOKIE_<DedeUserID>=` 的值（DedeUserID 变了连变量名一起改），然后 `cd /opt/rss && docker compose up -d rsshub`。
+- Cookie 只放服务器与备份包，**不进 git、不写进本仓库任何文件**。
+
+## 运维速查（服务器上）
+
+```bash
+cd /opt/rss
+docker compose ps                 # 状态
+docker compose logs -f rsshub     # 或 miniflux
+docker compose up -d              # 改完 compose 后应用
+docker exec rss-postgres-1 psql -U miniflux -tAc \
+  "select id,title,left(parsing_error_msg,80) from feeds where parsing_error_msg<>''"  # 失败源
+```
+
+备份（在服务器上打包后 scp 回 mac）：
+
+```bash
+d=/tmp/rss_backup_$(date +%F); mkdir -p $d
+docker exec rss-postgres-1 pg_dump -U miniflux -d miniflux | gzip > $d/miniflux.sql.gz
+cp /opt/rss/compose.yaml /opt/rss/.env /opt/rss/bili_cookie.env /opt/rss/feeds_rewritten.opml.xml $d/
+cd /tmp && tar czf $(basename $d).tar.gz $(basename $d)
+```
+
+恢复：解包到 `/opt/rss` → `docker compose up -d` → `gunzip -c miniflux.sql.gz | docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。
+
+首次全量备份在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`（含凭据，勿外传）。

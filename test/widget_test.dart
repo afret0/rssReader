@@ -1,0 +1,33 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/main.dart';
+import 'package:rss_reader/state/app_store.dart';
+
+void main() {
+  testWidgets('app boots into empty home shell', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(find.text('全部文章'), findsWidgets);
+    expect(find.text('未读'), findsWidgets);
+    await store.setDark(false);
+    await tester.pump();
+    expect(
+      tester.widget<MaterialApp>(find.byType(MaterialApp)).themeMode,
+      ThemeMode.light,
+    );
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+}

@@ -1,0 +1,218 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [pubspec.yaml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: 3.47.7
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      exists: ${{ steps.ver.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(sed -n 's/^version: \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' pubspec.yaml)
+          if [ -z "$version" ]; then
+            echo "pubspec version not found" >&2
+            exit 1
+          fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            exists=true
+          else
+            exists=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "version=$version exists=$exists"
+
+  verify:
+    needs: detect
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  macos:
+    needs: [detect, verify]
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Package dmg
+        run: |
+          mkdir dmg-staging
+          cp -R build/macos/Build/Products/Release/rss_reader.app dmg-staging/
+          ln -s /Applications dmg-staging/Applications
+          hdiutil create -volname "rssReader $VER" -srcfolder dmg-staging -ov -format UDZO "rssReader_$VER.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: rssReader_${{ env.VER }}.dmg
+          retention-days: 1
+          if-no-files-found: error
+
+  android:
+    needs: [detect, verify]
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+      JAVA_TOOL_OPTIONS: -XX:-UsePerfData
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup release signing
+        id: signing
+        env:
+          KS_B64: ${{ secrets.RSSREADER_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.RSSREADER_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > android/app/rssreader-release.keystore
+            printf 'storeFile=rssreader-release.keystore\nstorePassword=%s\nkeyPassword=%s\nkeyAlias=rssreader\n' "$KS_PASS" "$KS_PASS" > android/key.properties
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::android signing secrets not configured, skipping apk artifact"
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+        if: steps.signing.outputs.configured == 'true'
+      - name: Build apk (one retry for flaky JdkImageTransform)
+        if: steps.signing.outputs.configured == 'true'
+        run: flutter build apk --release --target-platform android-arm64 || (sleep 10 && flutter build apk --release --target-platform android-arm64)
+      - run: mv build/app/outputs/flutter-apk/app-release.apk "rssReader_$VER.apk"
+        if: steps.signing.outputs.configured == 'true'
+      - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          name: android
+          path: rssReader_${{ env.VER }}.apk
+          retention-days: 1
+          if-no-files-found: error
+
+  web:
+    needs: [detect, verify]
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build web --release --no-web-resources-cdn
+      - run: cd build/web && zip -qr "$GITHUB_WORKSPACE/rssReader_${VER}_web.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: rssReader_${{ env.VER }}_web.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    needs: [detect, verify]
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $out = Get-ChildItem -Path build/windows -Recurse -Directory -Filter Release |
+            Where-Object { Test-Path (Join-Path $_.FullName 'rss_reader.exe') } |
+            Select-Object -First 1
+          if (-not $out) { throw 'windows release output not found' }
+          Compress-Archive -Path (Join-Path $out.FullName '*') -DestinationPath "rssReader_${env:VER}_windows.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: rssReader_${{ env.VER }}_windows.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    needs: [detect, verify, macos, android, web, windows]
+    if: needs.detect.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VER: ${{ needs.detect.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        run: gh release create "v$VER" dist/* --target "$GITHUB_SHA" --title "rssReader v$VER" --generate-notes
+      - name: Prune old releases
+        run: |
+          gh release list --limit 200 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            gh release delete "$tag" --yes --cleanup-tag
+          done
