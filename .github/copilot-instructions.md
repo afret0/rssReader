@@ -37,6 +37,7 @@ flutter build windows --release   # 仅 Windows 宿主/CI
 - mac 原生闸与注入式编辑键从 onenote 移植（AppDelegate/MainMenu.xib），改动前先读全局 flutter-keyboard-shortcuts / flutter-clipboard-paste-copy 规矩；新增 ⌘ 键先 grep xib。
 - mac 去沙箱（应用内更新替换 .app 需要，onenote/GaDou 先例）；entitlements 两份都要 network.client + files.user-selected.read-write。
 - 更新链路 lib/update/ 从 onenote 移植：GitHub releases/latest，静默下载、手动安装、跳过压版本；存储经注入的 read/write 回调走 settings 表，不直接碰 db。
+- 主题背景（postBaby 移植）：[lib/state/bg_state.dart](../../lib/state/bg_state.dart) + [lib/ui/shell_background.dart](../../lib/ui/shell_background.dart)，settings 键 `bgTheme`/`bgRandomTheme`（随机参数只写不读）。默认随机、**每次启动重随**；固定主题/不使用重启保留（test/bg_state_test.dart 锁定）。装饰层只在表面间隙透出：sidebar/文章列表/空阅读态底色必须 `Colors.transparent`，阅读内容与设置页保持实色；混色暗底基准 = 本仓 paper `#131614`，全色相对比度测试在 test/shell_bg_test.dart。
 - Release workflow：push main 且 pubspec 版本变化触发；verify 门禁（analyze+test）先行；产物命名 `rssReader_<ver>.dmg/.apk/_windows.zip/_web.zip`；只保留最新 10 个 release。Android 签名 keystore 走 secrets，未配置则跳过 android 产物（不自造 keystore）。
 - 字体：MiSans 默认（400/500/600/700）+ Inter + CascadiaCodePL + JetBrainsMono，许可文件随字体原样保留；中文 fallback 链显式声明。
 - file_picker 13.x：静态 `FilePicker.pickFile(...)` / `FilePicker.saveFile(fileName:, bytes:)`，**没有** `.platform`、没有 `withData`； picked 文件用 `await file.readAsBytes()`；saveFile 自己写盘（含 web 下载），返回 `Uri?`，不要再 `File(path).writeAsBytes`。

@@ -27,7 +27,7 @@ class ArticleListPane extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = inkOf(context);
     return Container(
-      color: t.paper,
+      color: Colors.transparent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

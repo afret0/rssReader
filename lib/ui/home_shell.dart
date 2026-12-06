@@ -3,20 +3,29 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
+import '../data/bg_theme.dart';
 import '../state/app_store.dart';
+import '../state/bg_state.dart';
 import '../update/update_prefs.dart';
 import '../window_setup.dart';
 import 'article_list.dart';
 import 'reader.dart';
 import 'rss_widgets.dart';
 import 'settings.dart';
+import 'shell_background.dart';
 import 'sidebar.dart';
 import 'theme.dart';
 
 class HomeShell extends StatefulWidget {
   final AppStore store;
   final UpdatePrefs prefs;
-  const HomeShell({super.key, required this.store, required this.prefs});
+  final BgState? bg;
+  const HomeShell({
+    super.key,
+    required this.store,
+    required this.prefs,
+    this.bg,
+  });
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -57,7 +66,8 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => SettingsPage(store: store, prefs: widget.prefs),
+        builder: (_) =>
+            SettingsPage(store: store, prefs: widget.prefs, bg: widget.bg),
       ),
     );
     if (mounted) _globalFocus.requestFocus();
@@ -94,6 +104,15 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final bg = widget.bg;
+    if (bg == null) return _shell(context, null);
+    return ListenableBuilder(
+      listenable: bg,
+      builder: (context, _) => _shell(context, bg.theme),
+    );
+  }
+
+  Widget _shell(BuildContext context, ShellBgTheme? bgTheme) {
     final t = inkOf(context);
     final mac = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
     final width = MediaQuery.sizeOf(context).width;
@@ -130,7 +149,7 @@ class _HomeShellState extends State<HomeShell> {
         sidebar -= cutSide;
       }
       body = Material(
-        color: t.paper,
+        color: bgTheme == null ? t.paper : Colors.transparent,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -160,7 +179,7 @@ class _HomeShellState extends State<HomeShell> {
       );
     } else {
       body = Scaffold(
-        backgroundColor: t.paper,
+        backgroundColor: bgTheme == null ? t.paper : Colors.transparent,
         drawer: Drawer(
           width: 300,
           backgroundColor: t.paper,
@@ -182,7 +201,18 @@ class _HomeShellState extends State<HomeShell> {
       child: Focus(
         focusNode: _globalFocus,
         autofocus: true,
-        child: ColoredBox(color: t.paper, child: body),
+        child: ColoredBox(
+          color: t.paper,
+          child: bgTheme == null
+              ? body
+              : Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned.fill(child: ShellBackground(theme: bgTheme)),
+                    body,
+                  ],
+                ),
+        ),
       ),
     );
   }

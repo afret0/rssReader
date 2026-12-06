@@ -5,8 +5,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/bg_theme.dart';
 import '../data/opml.dart';
 import '../state/app_store.dart';
+import '../state/bg_state.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
@@ -16,7 +18,13 @@ import 'theme.dart';
 class SettingsPage extends StatefulWidget {
   final AppStore store;
   final UpdatePrefs prefs;
-  const SettingsPage({super.key, required this.store, required this.prefs});
+  final BgState? bg;
+  const SettingsPage({
+    super.key,
+    required this.store,
+    required this.prefs,
+    this.bg,
+  });
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -142,6 +150,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _cards(BuildContext context) {
     final t = inkOf(context);
+    final bg = widget.bg;
     return [
       _card(context, '外观', [
         SwitchListTile(
@@ -150,6 +159,50 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: store.setDark,
           contentPadding: EdgeInsets.zero,
         ),
+        if (bg != null)
+          _row(
+            context,
+            '背景图案',
+            ListenableBuilder(
+              listenable: bg,
+              builder: (context, _) => Row(
+                children: [
+                  Expanded(
+                    child: DropdownButton<String>(
+                      value: bg.themeId,
+                      isExpanded: true,
+                      underline: const SizedBox.shrink(),
+                      style: TextStyle(fontSize: 13, color: t.ink),
+                      dropdownColor: t.surface,
+                      items: [
+                        const DropdownMenuItem(
+                          value: shellBgRandom,
+                          child: Text('随机图案'),
+                        ),
+                        for (final theme in shellBgThemes)
+                          DropdownMenuItem(
+                            value: theme.id,
+                            child: Text(theme.name),
+                          ),
+                        const DropdownMenuItem(
+                          value: shellBgNone,
+                          child: Text('不使用'),
+                        ),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) bg.setTheme(v);
+                      },
+                    ),
+                  ),
+                  if (bg.themeId == shellBgRandom)
+                    TextButton(
+                      onPressed: bg.randomize,
+                      child: const Text('换一个'),
+                    ),
+                ],
+              ),
+            ),
+          ),
         _row(
           context,
           '界面字体',
@@ -248,24 +301,27 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _card(BuildContext context, String title, List<Widget> children) {
     final t = inkOf(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(RssSpacing.lg),
-      decoration: BoxDecoration(color: t.surface, borderRadius: RssRadius.card),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: t.ink,
+    return Material(
+      color: t.surface,
+      borderRadius: RssRadius.card,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(RssSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: t.ink,
+              ),
             ),
-          ),
-          const SizedBox(height: RssSpacing.md),
-          ...children,
-        ],
+            const SizedBox(height: RssSpacing.md),
+            ...children,
+          ],
+        ),
       ),
     );
   }

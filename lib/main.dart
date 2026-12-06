@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
 import 'state/app_store.dart';
+import 'state/bg_state.dart';
 import 'synthetic_paste.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
@@ -26,18 +27,22 @@ Future<void> main() async {
   final db = AppDb.open();
   final store = AppStore(db);
   await store.init();
+  final bg = BgState(read: db.readSetting, write: db.writeSetting);
+  await bg.init();
   await setupWindow(read: db.readSetting, write: db.writeSetting);
-  runApp(RssApp(store: store, prefs: DbUpdatePrefs(db)));
+  runApp(RssApp(store: store, prefs: DbUpdatePrefs(db), bg: bg));
 }
 
 class RssApp extends StatefulWidget {
   final AppStore store;
   final UpdatePrefs prefs;
+  final BgState? bg;
   final bool checkUpdates;
   const RssApp({
     super.key,
     required this.store,
     required this.prefs,
+    this.bg,
     this.checkUpdates = true,
   });
 
@@ -85,7 +90,7 @@ class _RssAppState extends State<RssApp> {
             articleFontSize: store.articleFontSize,
           ),
           themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
-          home: HomeShell(store: store, prefs: widget.prefs),
+          home: HomeShell(store: store, prefs: widget.prefs, bg: widget.bg),
         );
       },
     );

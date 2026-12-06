@@ -32,7 +32,7 @@ class SidebarPane extends StatelessWidget {
     final groups = store.groupNames;
     final ungrouped = store.feeds.where((f) => f.groupName.isEmpty).toList();
     return Container(
-      color: t.paper,
+      color: Colors.transparent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

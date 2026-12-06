@@ -601,7 +601,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     final selected = store.selected;
     if (selected == null) {
       return Container(
-        color: t.paper,
+        color: Colors.transparent,
         alignment: Alignment.center,
         child: Text(
           '选择一篇文章开始阅读',
