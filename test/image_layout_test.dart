@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,9 @@ import 'package:rss_reader/ui/image_viewer.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
+import 'package:rss_reader/ui/vertical_reader.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 Future<AppStore> _store() async {
   final db = AppDb(NativeDatabase.memory());
@@ -150,6 +154,22 @@ class _FakeClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _FakeLauncher extends UrlLauncherPlatform {
+  final launched = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
+}
+
 void main() {
   testWidgets('consecutive images collapse into one carousel with counter', (
     tester,
@@ -224,6 +244,121 @@ void main() {
     expect(box.width, 20);
     expect(box.height, 10);
     debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('cmd+tap on image opens original instead of viewer', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(fake.launched, ['https://x.example/a.jpg']);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('right-click on image shows menu, 打开图片 opens browser', (
+    tester,
+  ) async {
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('打开图片'), findsOneWidget);
+    expect(find.text('复制图片链接'), findsOneWidget);
+    expect(find.text('图片另存为'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await tester.tap(find.text('打开图片'));
+    await tester.pumpAndSettle();
+    expect(fake.launched, ['https://x.example/a.jpg']);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('long-press on image shows menu', (tester) async {
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    await tester.longPress(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('打开图片'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('viewer plain tap does not launch, right-click shows menu', (
+    tester,
+  ) async {
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    final center = tester.getCenter(find.byType(ImageViewerPage));
+    await tester.tapAt(center);
+    await tester.pump();
+    expect(fake.launched, isEmpty);
+    await tester.tapAt(center, buttons: kSecondaryButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('打开图片'), findsOneWidget);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('cmd+tap on carousel image opens original', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.byType(RssFallbackImage).hitTestable().first);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(fake.launched, ['https://x.example/a.jpg']);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('vertical reader long-press on image shows menu', (tester) async {
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    await tester.longPress(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('打开图片'), findsOneWidget);
     await _teardown(tester, store);
   });
 }

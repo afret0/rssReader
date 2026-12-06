@@ -100,6 +100,18 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     final zoomed = (_scales[i] ?? 1) > 1.01;
                     return GestureDetector(
                       onDoubleTap: () => _toggleZoom(i),
+                      onSecondaryTapUp: (d) => showImageMenu(
+                        context,
+                        d.globalPosition,
+                        ref.url,
+                        onOpen: widget.onOpen,
+                      ),
+                      onLongPressStart: (d) => showImageMenu(
+                        context,
+                        d.globalPosition,
+                        ref.url,
+                        onOpen: widget.onOpen,
+                      ),
                       child: InteractiveViewer(
                         transformationController: _transformFor(i),
                         panEnabled: zoomed,

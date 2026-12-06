@@ -1431,7 +1431,13 @@ class _ImageBlockState extends State<_ImageBlock> {
           cursor: SystemMouseCursors.click,
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: widget.onView,
+            onTap: () {
+              if (isLinkOpenModifier) {
+                widget.onOpen(_activeUrl);
+                return;
+              }
+              widget.onView();
+            },
             onLongPressStart: (d) => showImageMenu(
               context,
               d.globalPosition,
@@ -1573,8 +1579,25 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                           final capped = n != null && displayH > widget.capHeight;
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
-                            onTap: () =>
-                                widget.onView(widget.startIndex + i),
+                            onTap: () {
+                              if (isLinkOpenModifier) {
+                                widget.onOpen(ref.url);
+                                return;
+                              }
+                              widget.onView(widget.startIndex + i);
+                            },
+                            onLongPressStart: (d) => showImageMenu(
+                              context,
+                              d.globalPosition,
+                              ref.url,
+                              onOpen: widget.onOpen,
+                            ),
+                            onSecondaryTapUp: (d) => showImageMenu(
+                              context,
+                              d.globalPosition,
+                              ref.url,
+                              onOpen: widget.onOpen,
+                            ),
                             child: Center(
                               child: Hero(
                                 tag: ref.tag,
