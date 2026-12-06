@@ -1,0 +1,593 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/video_source.dart';
+import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/theme.dart';
+import 'package:rss_reader/ui/video_viewer.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+class _FakeLauncher extends UrlLauncherPlatform {
+  final launched = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
+}
+
+class _FakeVideoPlatform extends VideoPlayerPlatform {
+  final _streams = <int, StreamController<VideoEvent>>{};
+  final createdSources = <String>[];
+  int _next = 0;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<int?> create(DataSource dataSource) async {
+    final id = ++_next;
+    createdSources.add(dataSource.uri ?? '');
+    final c = StreamController<VideoEvent>();
+    _streams[id] = c;
+    c.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: const Duration(seconds: 42),
+        size: const Size(720, 1280),
+      ),
+    );
+    return id;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => _streams[playerId]!.stream;
+
+  @override
+  Widget buildView(int playerId) => const SizedBox.expand();
+
+  @override
+  Future<void> dispose(int playerId) async {
+    _streams.remove(playerId)?.close().ignore();
+  }
+
+  @override
+  Future<void> play(int playerId) async {}
+
+  @override
+  Future<void> pause(int playerId) async {}
+
+  @override
+  Future<void> seekTo(int playerId, Duration position) async {}
+
+  @override
+  Future<Duration> getPosition(int playerId) async => Duration.zero;
+
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+
+  Future<void> closeAll() async {
+    for (final c in _streams.values) {
+      c.close().ignore();
+    }
+    _streams.clear();
+  }
+}
+
+http.Response _json(Map<String, dynamic> body) =>
+    http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+
+const _weiboOk = {
+  'ok': 1,
+  'data': {
+    'page_info': {
+      'type': 'video',
+      'urls': {
+        'mp4_720p_mp4': 'https://f.video.weibocdn.com/fresh720.mp4',
+        'mp4_hd_mp4': 'https://f.video.weibocdn.com/freshhd.mp4',
+      },
+      'media_info': {'stream_url': 'https://f.video.weibocdn.com/ld.mp4'},
+    },
+  },
+};
+
+const _weiboHtml =
+    '<video poster="https://example.com/poster.jpg" controls="">'
+    '<source src="https://f.video.weibocdn.com/stale.mp4"/>'
+    '<p>视频无法显示，请前往<a href="https://video.weibo.com/show?fid=1034%3A5371686376374334">微博视频</a>观看。</p>'
+    '</video>';
+
+const _biliHtml =
+    '<iframe src="https://player.bilibili.com/player.html?aid=117732569777384&amp;bvid=BV1vJkez1Eec"></iframe>'
+    '<br/><img src="https://example.com/cover.jpg"/><br/>干物妹派对，启动！';
+
+void main() {
+  group('id extraction', () {
+    test('weibo bid from post links', () {
+      expect(
+        weiboBidFromLink('https://weibo.com/1835110811/Ru4TwcDrj'),
+        'Ru4TwcDrj',
+      );
+      expect(
+        weiboBidFromLink('https://weibo.com/1835110811/Ru4TwcDrj?x=1'),
+        'Ru4TwcDrj',
+      );
+      expect(
+        weiboBidFromLink('https://m.weibo.cn/detail/Ru4TwcDrj'),
+        'Ru4TwcDrj',
+      );
+      expect(weiboBidFromLink('https://weibo.com/u/1835110811'), isNull);
+      expect(weiboBidFromLink('https://example.com/a/b'), isNull);
+      expect(weiboBidFromLink(''), isNull);
+    });
+
+    test('bilibili ids from page and player urls', () {
+      expect(
+        bilibiliVideoIdFromUrl('https://www.bilibili.com/video/BV1vJkez1Eec'),
+        (bvid: 'BV1vJkez1Eec', aid: ''),
+      );
+      expect(
+        bilibiliVideoIdFromUrl('https://www.bilibili.com/video/av12345'),
+        (bvid: '', aid: '12345'),
+      );
+      expect(
+        bilibiliVideoIdFromUrl(
+          'https://player.bilibili.com/player.html?aid=117&bvid=BV1vJkez1Eec',
+        ),
+        (bvid: 'BV1vJkez1Eec', aid: '117'),
+      );
+      expect(
+        bilibiliVideoIdFromUrl(
+          'https://player.bilibili.com/player.html?aid=117',
+        ),
+        (bvid: '', aid: '117'),
+      );
+      expect(
+        bilibiliVideoIdFromUrl('https://live.bilibili.com/9617484'),
+        isNull,
+      );
+      expect(
+        bilibiliVideoIdFromUrl('https://www.bilibili.com/read/cv123'),
+        isNull,
+      );
+    });
+
+    test('weibo video page detection', () {
+      expect(
+        isWeiboVideoPageUrl('https://video.weibo.com/show?fid=1034:123'),
+        isTrue,
+      );
+      expect(isWeiboVideoPageUrl('https://weibo.com/1/abc'), isFalse);
+    });
+  });
+
+  group('resolver', () {
+    test('weibo picks highest quality and sends mobile api headers', () async {
+      late http.Request seen;
+      final resolver = VideoResolver(MockClient((req) async {
+        seen = req;
+        return _json(_weiboOk);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      expect(stream.url, 'https://f.video.weibocdn.com/fresh720.mp4');
+      expect(seen.url.host, 'm.weibo.cn');
+      expect(seen.url.queryParameters['id'], 'Ru4TwcDrj');
+      expect(seen.headers['X-Requested-With'], 'XMLHttpRequest');
+      expect(seen.headers['Referer'], 'https://m.weibo.cn/detail/Ru4TwcDrj');
+    });
+
+    test('weibo falls back to media_info when urls missing', () async {
+      final resolver = VideoResolver(
+        MockClient(
+          (req) async => _json({
+            'ok': 1,
+            'data': {
+              'page_info': {
+                'type': 'video',
+                'media_info': {
+                  'stream_url_hd': 'https://f.video.weibocdn.com/hd.mp4',
+                },
+              },
+            },
+          }),
+        ),
+      );
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'x',
+          pageUrl: '',
+        ),
+      );
+      expect(stream.url, 'https://f.video.weibocdn.com/hd.mp4');
+    });
+
+    test('weibo not ok or no video throws', () async {
+      final notOk = VideoResolver(
+        MockClient((req) async => _json({'ok': 0})),
+      );
+      expect(
+        () => notOk.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.weibo,
+            id: 'x',
+            pageUrl: '',
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
+      final noVideo = VideoResolver(
+        MockClient(
+          (req) async => _json({
+            'ok': 1,
+            'data': {'page_info': null},
+          }),
+        ),
+      );
+      expect(
+        () => noVideo.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.weibo,
+            id: 'x',
+            pageUrl: '',
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
+    });
+
+    test('bilibili chains view then playurl with html5 platform', () async {
+      final seen = <Uri>[];
+      final resolver = VideoResolver(MockClient((req) async {
+        seen.add(req.url);
+        if (req.url.path.contains('/view')) {
+          return _json({
+            'code': 0,
+            'data': {'cid': 999, 'bvid': 'BV1vJkez1Eec', 'aid': 117},
+          });
+        }
+        return _json({
+          'code': 0,
+          'data': {
+            'durl': [
+              {'url': 'https://cn-gddg.bilivideo.com/stream.mp4'},
+            ],
+          },
+        });
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.bilibili,
+          id: 'BV1vJkez1Eec',
+          pageUrl: 'https://www.bilibili.com/video/BV1vJkez1Eec',
+        ),
+      );
+      expect(stream.url, 'https://cn-gddg.bilivideo.com/stream.mp4');
+      expect(seen, hasLength(2));
+      expect(seen[0].queryParameters['bvid'], 'BV1vJkez1Eec');
+      expect(seen[1].queryParameters['cid'], '999');
+      expect(seen[1].queryParameters['platform'], 'html5');
+      expect(seen[1].queryParameters['qn'], '64');
+      expect(stream.headers['Referer'], 'https://www.bilibili.com');
+    });
+
+    test('bilibili error code throws', () async {
+      final resolver = VideoResolver(
+        MockClient(
+          (req) async => _json({'code': -412, 'message': '风控'}),
+        ),
+      );
+      expect(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.bilibili,
+            id: 'BV1x',
+            pageUrl: '',
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
+    });
+  });
+
+  group('parse', () {
+    test('weibo video tag becomes card with bid from article link', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        _weiboHtml,
+        holder,
+        articleLink: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      expect(blocks, hasLength(1));
+      final ref = blocks.single.video!;
+      expect(blocks.single.kind, BlockKind.video);
+      expect(ref.provider, VideoProvider.weibo);
+      expect(ref.id, 'Ru4TwcDrj');
+      expect(ref.posterUrl, 'https://example.com/poster.jpg');
+      expect(ref.pageUrl, startsWith('https://video.weibo.com/show'));
+      for (final b in blocks) {
+        expect(b.plainText.contains('视频无法显示'), isFalse);
+      }
+      holder.dispose();
+    });
+
+    test('weibo video without article link keeps page fallback', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(_weiboHtml, holder);
+      final ref = blocks.single.video!;
+      expect(ref.playable, isFalse);
+      expect(ref.pageUrl, startsWith('https://video.weibo.com/show'));
+      holder.dispose();
+    });
+
+    test('bilibili iframe becomes card', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(_biliHtml, holder);
+      final videos = blocks
+          .where((b) => b.kind == BlockKind.video)
+          .toList();
+      expect(videos, hasLength(1));
+      expect(videos.single.video!.id, 'BV1vJkez1Eec');
+      expect(
+        videos.single.video!.pageUrl,
+        'https://www.bilibili.com/video/BV1vJkez1Eec',
+      );
+      holder.dispose();
+    });
+
+    test('standalone bilibili link becomes card, inline link stays text', () {
+      final holder = LinkCursorHolder();
+      final standalone = parseHtmlBlocks(
+        '视频地址：<a href="https://www.bilibili.com/video/BV1sxCuzbEp">链接</a>',
+        holder,
+      );
+      expect(
+        standalone.where((b) => b.kind == BlockKind.video),
+        hasLength(1),
+      );
+      final inline = parseHtmlBlocks(
+        '<p>看这个 <a href="https://www.bilibili.com/video/BV1sxCuzbEp">视频</a> 不错</p>',
+        holder,
+      );
+      expect(inline.where((b) => b.kind == BlockKind.video), isEmpty);
+      expect(inline.single.kind, BlockKind.paragraph);
+      holder.dispose();
+    });
+
+    test('video nested in paragraph does not leak fallback text', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<p>前文$_weiboHtml后文</p>',
+        holder,
+        articleLink: 'https://weibo.com/1/Ru4TwcDrj',
+      );
+      for (final b in blocks) {
+        expect(b.plainText.contains('视频无法显示'), isFalse);
+      }
+      holder.dispose();
+    });
+  });
+
+  group('widget', () {
+    Future<AppStore> seedStore(http.Client client, String html, String link) async {
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(db, httpClient: client);
+      await store.init();
+      await store.db.insertFeed(
+        FeedsCompanion.insert(
+          id: 'f1',
+          url: 'https://f.example/feed',
+          title: const Value('F'),
+          createAt: 1,
+        ),
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-11',
+          feedId: 'f1',
+          title: 'VideoTitle',
+          link: Value(link),
+          contentHtml: Value(html),
+          publishedAt: 1,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      return store;
+    }
+
+    testWidgets('weibo card opens fullscreen player and Esc closes', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      expect(find.byType(AspectRatio), findsOneWidget);
+      expect(
+        fakePlatform.createdSources,
+        contains('https://f.video.weibocdn.com/fresh720.mp4'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('bilibili bar card plays resolved stream', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.path.contains('/view')) {
+            return _json({
+              'code': 0,
+              'data': {'cid': 999, 'bvid': 'BV1vJkez1Eec', 'aid': 117},
+            });
+          }
+          return _json({
+            'code': 0,
+            'data': {
+              'durl': [
+                {'url': 'https://cn-gddg.bilivideo.com/stream.mp4'},
+              ],
+            },
+          });
+        }),
+        _biliHtml,
+        'https://www.bilibili.com/video/BV1vJkez1Eec',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('播放视频 · b站视频'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      expect(
+        fakePlatform.createdSources,
+        contains('https://cn-gddg.bilivideo.com/stream.mp4'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('resolve failure falls back to browser', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fake = _FakeLauncher();
+      UrlLauncherPlatform.instance = fake;
+      final store = await seedStore(
+        MockClient((req) async => _json({'ok': 0})),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(
+        fake.launched,
+        contains('https://video.weibo.com/show?fid=1034%3A5371686376374334'),
+      );
+      expect(find.text('视频加载失败，已转浏览器打开'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 400));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('unplayable weibo card opens page directly', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fake = _FakeLauncher();
+      UrlLauncherPlatform.instance = fake;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        '',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(
+        fake.launched,
+        contains('https://video.weibo.com/show?fid=1034%3A5371686376374334'),
+      );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+}

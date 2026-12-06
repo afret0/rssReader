@@ -10,12 +10,14 @@ import 'package:html/parser.dart' as html_parser;
 
 import '../data/app_db.dart';
 import '../data/html_plain.dart';
+import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
 import 'image_viewer.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
+import 'video_viewer.dart';
 
 class LinkCursorHolder extends ChangeNotifier {
   bool modifierHeld = false;
@@ -76,7 +78,7 @@ class _LinkLongPressRecognizer extends LongPressGestureRecognizer {
   }
 }
 
-enum BlockKind { paragraph, heading, listItem, quote, pre, hr, image, caption }
+enum BlockKind { paragraph, heading, listItem, quote, pre, hr, image, caption, video }
 
 class RssBlock {
   final BlockKind kind;
@@ -87,6 +89,7 @@ class RssBlock {
   final String marker;
   final String imageUrl;
   final String plainText;
+  final RssVideoRef? video;
   RssBlock({
     required this.kind,
     this.spans = const [],
@@ -96,6 +99,7 @@ class RssBlock {
     this.marker = '',
     this.imageUrl = '',
     this.plainText = '',
+    this.video,
   });
 }
 
@@ -145,9 +149,50 @@ const _containerTags = {
   'center',
 };
 
-List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
+List<RssBlock> parseHtmlBlocks(
+  String html,
+  LinkCursorHolder holder, {
+  String articleLink = '',
+}) {
   final fragment = html_parser.parseFragment(html);
   final blocks = <RssBlock>[];
+  var weiboCardAdded = false;
+
+  void addWeiboCard(dom.Element node) {
+    weiboCardAdded = true;
+    final anchor = node.querySelector('a[href]');
+    final href = anchor?.attributes['href'] ?? '';
+    final bid = weiboBidFromLink(articleLink) ?? '';
+    final pageUrl = isWeiboVideoPageUrl(href)
+        ? href
+        : (bid.isNotEmpty ? articleLink : '');
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.video,
+        ordinal: blocks.length,
+        video: RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: bid,
+          pageUrl: pageUrl,
+          posterUrl: node.attributes['poster'] ?? '',
+        ),
+      ),
+    );
+  }
+
+  void addBilibiliCard(({String bvid, String aid}) ids) {
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.video,
+        ordinal: blocks.length,
+        video: RssVideoRef(
+          provider: VideoProvider.bilibili,
+          id: ids.bvid.isNotEmpty ? ids.bvid : ids.aid,
+          pageUrl: bilibiliPageUrl(ids.bvid, ids.aid),
+        ),
+      ),
+    );
+  }
 
   void addInline(
     List<InlineSpan> spans,
@@ -208,6 +253,7 @@ List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
     if (_skipTags.contains(tag)) return [];
     if (tag == 'br') return [const TextSpan(text: '\n')];
     if (tag == 'img') return [];
+    if (tag == 'video' || tag == 'source') return [];
     var next = style;
     switch (tag) {
       case 'b':
@@ -246,6 +292,29 @@ List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
     }
     if (node is! dom.Element) return;
     final tag = node.localName ?? '';
+    if (tag == 'video') {
+      addWeiboCard(node);
+      return;
+    }
+    if (tag == 'iframe') {
+      final ids = bilibiliVideoIdFromUrl(node.attributes['src'] ?? '');
+      if (ids != null) addBilibiliCard(ids);
+      return;
+    }
+    if (tag == 'a') {
+      final ids = bilibiliVideoIdFromUrl(node.attributes['href'] ?? '');
+      if (ids != null) {
+        addBilibiliCard(ids);
+        return;
+      }
+    }
+    if (tag == 'p' && weiboCardAdded) {
+      final href = node.querySelector('a[href]')?.attributes['href'] ?? '';
+      if (node.text.trim().startsWith('视频无法显示') &&
+          isWeiboVideoPageUrl(href)) {
+        return;
+      }
+    }
     if (_skipTags.contains(tag)) return;
     switch (tag) {
       case 'p':
@@ -281,6 +350,11 @@ List<RssBlock> parseHtmlBlocks(String html, LinkCursorHolder holder) {
                 ),
               );
             }
+          } else if (child.localName == 'video') {
+            addWeiboCard(child);
+          } else if (child.localName == 'iframe') {
+            final ids = bilibiliVideoIdFromUrl(child.attributes['src'] ?? '');
+            if (ids != null) addBilibiliCard(ids);
           }
         }
         return;
@@ -600,7 +674,11 @@ class _ReaderPaneState extends State<ReaderPane> {
     _parsedContentHtml = selected.article.contentHtml;
     _bodyCache = null;
     _bodyCacheKey = null;
-    _blocks = parseHtmlBlocks(selected.article.contentHtml, _holder);
+    _blocks = parseHtmlBlocks(
+      selected.article.contentHtml,
+      _holder,
+      articleLink: selected.article.link,
+    );
     while (_paragraphKeys.length < _blocks.length) {
       _paragraphKeys.add(GlobalKey());
     }
@@ -1088,6 +1166,16 @@ class _ReaderPaneState extends State<ReaderPane> {
         );
       case BlockKind.image:
         return const SizedBox.shrink();
+      case BlockKind.video:
+        return Padding(
+          key: key,
+          padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+          child: VideoBlock(
+            store: store,
+            ref: block.video!,
+            capHeight: MediaQuery.sizeOf(context).height * 0.8,
+          ),
+        );
       case BlockKind.pre:
         return Padding(
           padding: const EdgeInsets.only(bottom: RssSpacing.lg),
