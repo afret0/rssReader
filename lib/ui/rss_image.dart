@@ -150,6 +150,111 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   }
 }
 
+class RssImageThumbStrip extends StatefulWidget {
+  final List<RssImageRef> images;
+  final int activeIndex;
+  final void Function(int index) onTap;
+  const RssImageThumbStrip({
+    super.key,
+    required this.images,
+    required this.activeIndex,
+    required this.onTap,
+  });
+
+  @override
+  State<RssImageThumbStrip> createState() => _RssImageThumbStripState();
+}
+
+class _RssImageThumbStripState extends State<RssImageThumbStrip> {
+  static const double _thumb = 56;
+  static const double _step = _thumb + RssSpacing.sm;
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _follow(false));
+  }
+
+  @override
+  void didUpdateWidget(RssImageThumbStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _follow(true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _follow(bool animate) {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final center = widget.activeIndex * _step + _thumb / 2;
+    final target = (center - pos.viewportDimension / 2).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if (target == pos.pixels) return;
+    if (animate) {
+      _scroll.animateTo(
+        target,
+        duration: RssMotion.base,
+        curve: RssMotion.curve,
+      );
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return SizedBox(
+      height: _thumb,
+      child: ListView.separated(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        itemCount: widget.images.length,
+        separatorBuilder: (_, _) => const SizedBox(width: RssSpacing.sm),
+        itemBuilder: (context, i) {
+          final active = i == widget.activeIndex;
+          return MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => widget.onTap(i),
+              child: Container(
+                width: _thumb,
+                height: _thumb,
+                decoration: BoxDecoration(
+                  borderRadius: RssRadius.field,
+                  border: Border.all(
+                    color: active ? t.accent : t.hairline,
+                    width: active ? 2 : 1,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(RssRadius.sm - 2),
+                  child: RssFallbackImage(
+                    url: widget.images[i].url,
+                    width: _thumb,
+                    height: _thumb,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 Future<void> showImageMenu(
   BuildContext context,
   Offset pos,

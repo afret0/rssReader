@@ -1807,46 +1807,13 @@ class _ImageCarouselState extends State<_ImageCarousel> {
               ),
             ),
             const SizedBox(height: RssSpacing.sm),
-            SizedBox(
-              height: 56,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: widget.images.length,
-                separatorBuilder: (_, _) =>
-                    const SizedBox(width: RssSpacing.sm),
-                itemBuilder: (context, i) {
-                  final active = i == _index;
-                  return MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: GestureDetector(
-                      onTap: () => _page.animateToPage(
-                        i,
-                        duration: RssMotion.base,
-                        curve: RssMotion.curve,
-                      ),
-                      child: Container(
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          borderRadius: RssRadius.field,
-                          border: Border.all(
-                            color: active ? t.accent : t.hairline,
-                            width: active ? 2 : 1,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(RssRadius.sm - 2),
-                          child: RssFallbackImage(
-                            url: widget.images[i].url,
-                            width: 56,
-                            height: 56,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
+            RssImageThumbStrip(
+              images: widget.images,
+              activeIndex: _index,
+              onTap: (i) => _page.animateToPage(
+                i,
+                duration: RssMotion.base,
+                curve: RssMotion.curve,
               ),
             ),
           ],

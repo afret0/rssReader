@@ -369,6 +369,90 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('carousel thumb strip follows swipe', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(
+      store,
+      List.generate(
+        10,
+        (i) => '<img src="https://x.example/c$i.jpg"/>',
+      ).join(),
+    );
+    await _pumpReader(tester, store);
+    final strip = find.byType(RssImageThumbStrip);
+    expect(strip, findsOneWidget);
+    final scrollable = find.descendant(
+      of: strip,
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+    for (var i = 0; i < 3; i++) {
+      await tester.drag(find.byType(PageView).first, const Offset(-300, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('4/10'), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      greaterThan(0),
+    );
+    await _teardown(tester, store);
+  });
+
+  testWidgets('viewer thumb strip follows, tap jumps, tap does not close', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            for (var i = 0; i < 10; i++)
+              RssImageRef(url: 'https://x.example/g$i.jpg', tag: 'g$i'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final strip = find.byType(RssImageThumbStrip);
+    expect(strip, findsOneWidget);
+    final scrollable = find.descendant(
+      of: strip,
+      matching: find.byType(Scrollable),
+    );
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+    for (var i = 0; i < 6; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('7/10'), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      greaterThan(0),
+    );
+    await tester.drag(scrollable, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    final stripRect = tester.getRect(strip);
+    await tester.tapAt(Offset(stripRect.left + 36, stripRect.center.dy));
+    await tester.pumpAndSettle();
+    expect(find.text('1/10'), findsOneWidget);
+    expect(
+      tester.state<ScrollableState>(scrollable).position.pixels,
+      closeTo(0, 0.1),
+    );
+    await tester.tapAt(Offset(stripRect.left + 60, stripRect.center.dy));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('cmd+tap on carousel image opens original', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final fake = _FakeLauncher();

@@ -29,6 +29,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   final Map<int, TransformationController> _transforms = {};
   final Map<int, double> _scales = {};
   final Map<int, GlobalKey> _imageKeys = {};
+  final GlobalKey _stripKey = GlobalKey();
   final FocusNode _focus = FocusNode();
 
   @override
@@ -81,6 +82,12 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
+  bool _tapHitsStrip(Offset globalPosition) {
+    final box = _stripKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
+  }
+
   @override
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
@@ -107,7 +114,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     final zoomed = (_scales[i] ?? 1) > 1.01;
                     return GestureDetector(
                       onTapUp: (d) {
-                        if (!_tapHitsImage(i, d.globalPosition)) _close();
+                        if (_tapHitsImage(i, d.globalPosition) ||
+                            _tapHitsStrip(d.globalPosition)) {
+                          return;
+                        }
+                        _close();
                       },
                       onDoubleTap: () => _toggleZoom(i),
                       onSecondaryTapUp: (d) => showImageMenu(
@@ -212,6 +223,22 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                   ],
                 ),
               ),
+              if (widget.images.length > 1)
+                Positioned(
+                  left: RssSpacing.sm,
+                  right: RssSpacing.sm,
+                  bottom: safe.bottom + RssSpacing.sm,
+                  child: RssImageThumbStrip(
+                    key: _stripKey,
+                    images: widget.images,
+                    activeIndex: _index,
+                    onTap: (i) => _page.animateToPage(
+                      i,
+                      duration: RssMotion.base,
+                      curve: RssMotion.curve,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
