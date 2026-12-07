@@ -215,6 +215,8 @@ void main() {
       expect(seen.url.queryParameters['id'], 'Ru4TwcDrj');
       expect(seen.headers['X-Requested-With'], 'XMLHttpRequest');
       expect(seen.headers['Referer'], 'https://m.weibo.cn/detail/Ru4TwcDrj');
+      expect(stream.headers['Referer'], 'https://weibo.com/');
+      expect(stream.headers['User-Agent'], contains('Mozilla/5.0'));
     });
 
     test('weibo falls back to media_info when urls missing', () async {
@@ -241,6 +243,7 @@ void main() {
         ),
       );
       expect(stream.url, 'https://f.video.weibocdn.com/hd.mp4');
+      expect(stream.headers['Referer'], 'https://weibo.com/');
     });
 
     test('weibo not ok or no video throws', () async {

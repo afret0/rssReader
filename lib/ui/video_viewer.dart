@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -117,6 +118,9 @@ class _VideoBlockState extends State<VideoBlock>
     } catch (e) {
       await controller?.dispose();
       if (!mounted || gen != _bootGen) return;
+      developer.log(
+        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
+      );
       setState(() {
         _controller = null;
         _starting = false;
@@ -668,6 +672,9 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     } catch (e) {
       await controller?.dispose();
       if (!mounted) return;
+      developer.log(
+        'fail, 视频起播失败, provider: ${widget.ref.provider.name}, id: ${widget.ref.id}, err: $e',
+      );
       setState(() => _error = e);
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('视频加载失败，已转浏览器打开')));

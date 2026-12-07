@@ -159,7 +159,13 @@ class VideoResolver {
       orElse: () => '',
     );
     if (url.isEmpty) throw VideoResolveException('weibo no stream url');
-    return VideoStream(url: url, headers: const {'User-Agent': _desktopUa});
+    return VideoStream(
+      url: url,
+      headers: const {
+        'User-Agent': _desktopUa,
+        'Referer': 'https://weibo.com/',
+      },
+    );
   }
 
   Future<VideoStream> _resolveBilibili(String id) async {
