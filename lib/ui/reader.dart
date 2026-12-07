@@ -1230,6 +1230,22 @@ class _ReaderPaneState extends State<ReaderPane> {
                           ),
                         ),
                       ),
+                      if (widget.pagerMode)
+                        Padding(
+                          key: const ValueKey('reader-end-marker'),
+                          padding: const EdgeInsets.only(top: RssSpacing.lg),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              width: 56,
+                              height: 2,
+                              decoration: BoxDecoration(
+                                color: t.inkFaint,
+                                borderRadius: BorderRadius.circular(1),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1328,7 +1344,7 @@ class _ReaderPaneState extends State<ReaderPane> {
       globalImage += runLen;
       i = j;
     }
-    return widgets;
+    return [for (final w in widgets) RepaintBoundary(child: w)];
   }
 
   Widget _measure(Widget child) => Center(

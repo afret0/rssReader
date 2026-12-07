@@ -50,11 +50,16 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
-  static const double _maxSnapVelocity = 6400;
-  static const double _flingVelocity = 800;
+  static const double _snapMinVelocity = 1600;
+  static const double _snapMaxVelocity = 3600;
+  static const double _snapRestVelocity = 2400;
+  static const int _snapMinMs = 200;
+  static const int _snapMaxMs = 360;
+  static const double _flingVelocity = 1200;
   static const double _commitFraction = 0.25;
   static const int _protectMs = 500;
   static const int _wheelBurstGapMs = 150;
+  static const double _wheelFlipAccumPx = 160;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -65,6 +70,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   ScrollPosition? _dragPosition;
   bool _dragOnPage = false;
   double _pageDragStart = 0;
+  int _pageDragDir = 0;
+  bool _startEdgeDown = false;
+  bool _startEdgeUp = false;
+  double _wheelEdgeAccum = 0;
+  int _wheelAccumSign = 0;
   DateTime _protectUntil = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _lastWheelTs;
   bool _wheelBurstEdgeDown = false;
@@ -232,6 +242,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _onPageChanged(int index) {
     _wheelBurstEdgeDown = false;
     _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
     setState(() => _index = index);
     if (index < _items.length) {
       unawaited(store.openArticle(_items[index].article.id, markRead: false));
@@ -241,17 +253,23 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   bool get _protected => clock.now().isBefore(_protectUntil);
 
-  void _snapTo(int target, {bool protect = false}) {
+  void _snapTo(int target, {bool protect = false, double velocity = 0}) {
     final position = _page.position;
-    final distance =
-        (target * position.viewportDimension - position.pixels).abs();
+    final distance = (target * position.viewportDimension - position.pixels)
+        .abs();
     if (distance < 0.5) return;
-    final ms = (1000 * _SnapCurve.rate * distance / _maxSnapVelocity).ceil();
+    final peak = velocity.abs() > 0
+        ? velocity.abs().clamp(_snapMinVelocity, _snapMaxVelocity)
+        : _snapRestVelocity;
+    final ms = (1000 * _SnapCurve.rate * distance / peak).ceil().clamp(
+      _snapMinMs,
+      _snapMaxMs,
+    );
     unawaited(
       _page
           .animateToPage(
             target,
-            duration: Duration(milliseconds: ms < 1 ? 1 : ms),
+            duration: Duration(milliseconds: ms),
             curve: const _SnapCurve(),
           )
           .then((_) {
@@ -267,6 +285,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _go(int delta) {
     _wheelBurstEdgeDown = false;
     _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
     final target = _index + delta;
     if (target < 0 || target >= _items.length || !_page.hasClients) return;
     _snapTo(target, protect: true);
@@ -282,7 +302,10 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _startDrag(ScrollPosition position, DragStartDetails details) {
     _dragPosition = position;
     _dragOnPage = identical(position, _page.position);
-    if (_dragOnPage) _pageDragStart = position.pixels;
+    if (_dragOnPage) {
+      _pageDragStart = position.pixels;
+      _pageDragDir = 0;
+    }
     _drag = position.drag(details, () {
       _drag = null;
       _dragPosition = null;
@@ -293,6 +316,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _onDragStart(DragStartDetails details) {
     if (!_page.hasClients) return;
     final inner = _innerPosition;
+    _startEdgeDown = inner == null || inner.pixels >= inner.maxScrollExtent - 1;
+    _startEdgeUp = inner == null || inner.pixels <= inner.minScrollExtent + 1;
     _startDrag(inner ?? _page.position, details);
   }
 
@@ -301,6 +326,35 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final position = _dragPosition;
     if (drag == null || position == null) return;
     final dy = details.delta.dy;
+    if (_dragOnPage && dy != 0) {
+      final off = position.pixels - _pageDragStart;
+      if (off > 0.5) _pageDragDir = 1;
+      if (off < -0.5) _pageDragDir = -1;
+      final atOrigin = off.abs() <= 0.5;
+      final inward = dy > 0 ? _pageDragDir == 1 : _pageDragDir == -1;
+      final inner = _innerPosition;
+      if (atOrigin && inward && inner != null) {
+        drag.end(DragEndDetails(primaryVelocity: 0));
+        _startDrag(
+          inner,
+          DragStartDetails(
+            globalPosition: details.globalPosition,
+            localPosition: details.localPosition,
+            sourceTimeStamp: details.sourceTimeStamp,
+          ),
+        );
+        _drag?.update(
+          DragUpdateDetails(
+            delta: details.delta,
+            primaryDelta: details.delta.dy,
+            globalPosition: details.globalPosition,
+            localPosition: details.localPosition,
+            sourceTimeStamp: details.sourceTimeStamp,
+          ),
+        );
+        return;
+      }
+    }
     if (!_dragOnPage && dy != 0) {
       final outward = dy < 0
           ? position.pixels >= position.maxScrollExtent
@@ -345,7 +399,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _drag = null;
     _dragPosition = null;
     _dragOnPage = false;
-    final flung = velocity.abs() >= _flingVelocity;
+    final flung =
+        velocity.abs() >= _flingVelocity &&
+        (velocity < 0 ? _startEdgeDown : _startEdgeUp);
     final dragged = offset.abs() >= viewport * _commitFraction;
     final origin = (_pageDragStart / viewport).round();
     var target = origin;
@@ -353,7 +409,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
       target = (origin + dir).clamp(0, _items.length - 1);
     }
-    _snapTo(target, protect: target != origin);
+    _snapTo(
+      target,
+      protect: target != origin,
+      velocity: flung && target != origin ? velocity : 0,
+    );
   }
 
   void _onDragCancel() {
@@ -379,6 +439,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
           inner == null || inner.pixels >= inner.maxScrollExtent - 1;
       _wheelBurstEdgeUp =
           inner == null || inner.pixels <= inner.minScrollExtent + 1;
+      _wheelEdgeAccum = 0;
+      _wheelAccumSign = 0;
     }
     if (inner != null) {
       final target = (inner.pixels + dy).clamp(
@@ -393,6 +455,14 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     if (_protected) return;
     final down = dy > 0;
     if (down ? !_wheelBurstEdgeDown : !_wheelBurstEdgeUp) return;
+    final sign = down ? 1 : -1;
+    if (sign != _wheelAccumSign) {
+      _wheelAccumSign = sign;
+      _wheelEdgeAccum = 0;
+    }
+    _wheelEdgeAccum += dy.abs();
+    if (_wheelEdgeAccum < _wheelFlipAccumPx) return;
+    _wheelEdgeAccum = 0;
     _go(down ? 1 : -1);
   }
 
@@ -430,7 +500,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                       item: _items[index],
                       showBack: true,
                       pagerMode: true,
-                      scrollController: _controllerFor(_items[index].article.id),
+                      scrollController: _controllerFor(
+                        _items[index].article.id,
+                      ),
                       readActive: index == _index,
                       onReadThreshold: () =>
                           unawaited(store.markRead(_items[index].article.id)),

@@ -129,9 +129,9 @@ void main() {
       prev = now;
     }
     expect(store.selectedArticleId, 'mf-2');
-    expect(maxStep, lessThan(58));
-    expect(settledAt, greaterThanOrEqualTo(80));
-    expect(settledAt, lessThanOrEqualTo(140));
+    expect(maxStep, lessThan(30));
+    expect(settledAt, greaterThanOrEqualTo(160));
+    expect(settledAt, lessThanOrEqualTo(260));
     await tester.pump(const Duration(milliseconds: 60));
     expect(page.position.pixels, 600);
 
@@ -194,7 +194,7 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
     await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 130));
     expect(store.selectedArticleId, 'mf-2');
 
     final gesture = await tester.startGesture(
@@ -205,7 +205,7 @@ void main() {
     expect(page.position.pixels, greaterThan(600));
     await gesture.up();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
+    await tester.pump(const Duration(milliseconds: 250));
     expect(store.selectedArticleId, 'mf-2');
     expect(page.position.pixels, 600);
 
@@ -384,6 +384,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 350));
     await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+    await wheel(120);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(store.selectedArticleId, 'mf-2');
@@ -393,9 +395,150 @@ void main() {
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
     await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
+    await wheel(120);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(store.selectedArticleId, 'mf-3');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('flick arriving at bottom does not carry velocity into flip', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    final max = inner().position.maxScrollExtent;
+    inner().jumpTo(max - 150);
+    await tester.pump();
+
+    await tester.fling(find.byType(PageView), const Offset(0, -200), 3000);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+    expect(inner().position.pixels, max);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('fresh flick at bottom flips only above velocity threshold', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    inner().jumpTo(inner().position.maxScrollExtent);
+    await tester.pump();
+
+    await tester.fling(find.byType(PageView), const Offset(0, -100), 1000);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.fling(find.byType(PageView), const Offset(0, -100), 1300);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('reversing a page drag hands back to article scroll', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    final max = inner().position.maxScrollExtent;
+    inner().jumpTo(max);
+    await tester.pump();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(0, -250));
+    await gesture.moveBy(const Offset(0, -10));
+    await tester.pump();
+    expect(page.position.pixels, greaterThan(0));
+    await gesture.moveBy(const Offset(0, 300));
+    await gesture.moveBy(const Offset(0, 10));
+    await tester.pump();
+    expect(page.position.pixels, 0);
+    expect(inner().position.pixels, lessThan(max));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('vertical reader shows left-aligned end marker', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('reader-end-marker')), findsNothing);
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    final marker = find.byKey(const ValueKey('reader-end-marker'));
+    expect(marker, findsOneWidget);
+    final paneRect = tester.getRect(find.byType(ReaderPane).first);
+    final lineRect = tester.getRect(
+      find.descendant(of: marker, matching: find.byType(Container)),
+    );
+    expect(lineRect.left, greaterThan(paneRect.left));
+    expect(lineRect.left, lessThan(paneRect.center.dx));
+    expect(lineRect.width, lessThan(paneRect.width / 2));
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
@@ -623,6 +766,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 350));
     await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+    await wheel(120);
     await tester.pump();
     expect(store.selectedArticleId, 'mf-2');
 
@@ -631,6 +776,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-2');
 
     await tester.pump(const Duration(milliseconds: 600));
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
     await tester.pump();
     expect(store.selectedArticleId, 'mf-3');
@@ -642,6 +789,13 @@ void main() {
 
     await wheel(-120);
     await tester.pump();
+    expect(store.selectedArticleId, 'mf-3');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await wheel(-120);
+    expect(store.selectedArticleId, 'mf-3');
+    await wheel(-120);
+    await tester.pump();
     expect(store.selectedArticleId, 'mf-2');
 
     await wheel(-120);
@@ -649,6 +803,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-2');
 
     await tester.pump(const Duration(milliseconds: 600));
+    await wheel(-120);
+    expect(store.selectedArticleId, 'mf-2');
     await wheel(-120);
     await tester.pump();
     expect(store.selectedArticleId, 'mf-1');
@@ -698,16 +854,22 @@ void main() {
     await tester.pump();
 
     await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
 
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
     expect(store.selectedArticleId, 'mf-3');
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(-120);
+    expect(store.selectedArticleId, 'mf-3');
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-2');
 

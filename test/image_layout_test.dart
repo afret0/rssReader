@@ -16,6 +16,7 @@ import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
+import 'package:rss_reader/ui/video_viewer.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -26,7 +27,11 @@ Future<AppStore> _store() async {
   return store;
 }
 
-Future<void> _seed(AppStore store, String html) async {
+Future<void> _seed(
+  AppStore store,
+  String html, {
+  String link = 'https://example.com/o',
+}) async {
   await store.db.insertFeed(
     FeedsCompanion.insert(
       id: 'f1',
@@ -40,7 +45,7 @@ Future<void> _seed(AppStore store, String html) async {
       id: 'mf-11',
       feedId: 'f1',
       title: 'T',
-      link: const Value('https://example.com/o'),
+      link: Value(link),
       contentHtml: Value(html),
       publishedAt: 1,
       fetchedAt: 1,
@@ -532,5 +537,36 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('打开图片'), findsOneWidget);
     await _teardown(tester, store);
+  });
+
+  testWidgets('tall video poster shows complete within cap height', (
+    tester,
+  ) async {
+    final png = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/p.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/p.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final image = find.descendant(
+      of: find.byType(VideoBlock),
+      matching: find.byType(RssFallbackImage),
+    );
+    expect(image, findsOneWidget);
+    final size = tester.getSize(image);
+    final cap = tester.view.physicalSize.height / tester.view.devicePixelRatio * 0.8;
+    expect(size.height, lessThanOrEqualTo(cap + 0.5));
+    expect(size.width, closeTo(size.height / 4, 0.5));
+    expect(size.width, lessThan(700));
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
   });
 }
