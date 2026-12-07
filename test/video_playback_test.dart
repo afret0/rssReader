@@ -17,6 +17,7 @@ import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 class _FakeLauncher extends UrlLauncherPlatform {
@@ -38,6 +39,9 @@ class _FakeLauncher extends UrlLauncherPlatform {
 class _FakeVideoPlatform extends VideoPlayerPlatform {
   final _streams = <int, StreamController<VideoEvent>>{};
   final createdSources = <String>[];
+  final playedIds = <int>[];
+  final pausedIds = <int>[];
+  final seeks = <(int, Duration)>[];
   int _next = 0;
 
   @override
@@ -53,7 +57,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
       VideoEvent(
         eventType: VideoEventType.initialized,
         duration: const Duration(seconds: 42),
-        size: const Size(720, 1280),
+        size: const Size(1280, 720),
       ),
     );
     return id;
@@ -71,13 +75,19 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> play(int playerId) async {}
+  Future<void> play(int playerId) async {
+    playedIds.add(playerId);
+  }
 
   @override
-  Future<void> pause(int playerId) async {}
+  Future<void> pause(int playerId) async {
+    pausedIds.add(playerId);
+  }
 
   @override
-  Future<void> seekTo(int playerId, Duration position) async {}
+  Future<void> seekTo(int playerId, Duration position) async {
+    seeks.add((playerId, position));
+  }
 
   @override
   Future<Duration> getPosition(int playerId) async => Duration.zero;
@@ -428,7 +438,7 @@ void main() {
       return store;
     }
 
-    testWidgets('weibo card opens fullscreen player and Esc closes', (
+    testWidgets('weibo card plays inline with controls and fullscreen entry', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -450,19 +460,33 @@ void main() {
       expect(find.byIcon(Icons.play_arrow), findsOneWidget);
       await tester.tap(find.byIcon(Icons.play_arrow));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
-      expect(find.byType(VideoViewerPage), findsOneWidget);
-      expect(find.byType(AspectRatio), findsOneWidget);
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
         fakePlatform.createdSources,
         contains('https://f.video.weibocdn.com/fresh720.mp4'),
       );
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      expect(fakePlatform.createdSources, hasLength(2));
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
+      await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(fakePlatform.playedIds.last, 1);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -471,7 +495,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('bilibili bar card plays resolved stream', (tester) async {
+    testWidgets('bilibili bar card plays inline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
@@ -505,18 +529,16 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('播放视频 · b站视频'));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
-      expect(find.byType(VideoViewerPage), findsOneWidget);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
         fakePlatform.createdSources,
         contains('https://cn-gddg.bilivideo.com/stream.mp4'),
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump();
-      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -587,6 +609,90 @@ void main() {
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('playing second video pauses the first', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoBlock), findsNWidgets(2));
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, [1]);
+      fakePlatform.pausedIds.clear();
+      await tester.drag(find.byType(ReaderPane), const Offset(0, -150));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(fakePlatform.playedIds, contains(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('video pauses when scrolled out of viewport', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
       debugDefaultTargetPlatformOverride = null;
     });
   });
