@@ -58,6 +58,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
 | `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
+| `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）；镜像升级 hash 变要重打 |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
@@ -145,7 +146,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `zaobao/realtime/china` | 联合早报·中国实时 | |
 | `wallstreetcn/news/global` | 华尔街见闻·全球 | |
 | `readhub/topic` | Readhub 科技/商业每日话题 | 速览首选；默认只给 30 条，加 `?limit=50` 到单页上限（`limit=60` 起返回空），更早历史拿不到、靠刷新累积 |
-| `jandan/top` | 煎蛋·热榜（4小时热门） | 图床走煎蛋自建镜像 `img.toto.im`/`img.wangmoyu.com`（都在 Cloudflare 上），镜像缺部分尺寸变体：toto.im 的 `orj360/` 对任何文件都 404、wangmoyu 个别图缺 `mw600/` 只有 `large/`（2026-12-06 实测，同图换前缀即 200，新浪原图也都在）。1.0.23 起 App 加载失败自动兜底：换 mw600→large 重试，toto.im 再回退 wx1-4.sinaimg.cn 原图+Referer weibo.com（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart)），服务器无需处理。排查注意：mac 走 Clash TUN 时 CDN 全通，404 与设备/网络无关，别误判成手机网络问题 |
+| `jandan/top` | 煎蛋·热榜（4小时热门） | 图床走煎蛋自建镜像 `img.toto.im`/`img.wangmoyu.com`（都在 Cloudflare 上），镜像缺部分尺寸变体：toto.im 的 `orj360/` 对任何文件都 404、wangmoyu 个别图缺 `mw600/`（2026-12-06 实测）。1.0.23 起 App 加载失败自动兜底：换 mw600→large 重试，toto.im 再回退 wx1-4.sinaimg.cn 原图+Referer weibo.com（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart)）——但兜底走直连图床，手机网络直连 Cloudflare 被重置时救不回（2026-12-07 23:05 用户报「和平星:」图失败：mw600.jpg 真 404 + 手机直连不通，双层叠加）。**2026-12-07 起服务器侧根治**：路由补丁按存在性换档（见下节「煎蛋路由补丁」），代理链路内解决、所有设备受益。排查注意：mac 走 Clash TUN 时 CDN 全通，404 与设备/网络无关，别误判成手机网络问题；家里 WSL 的「直连」探测被 Clash fake-ip/TUN 污染（连国内 sinaimg 对照都超时），国内直连结论要用 ECS 或真机视角 |
 | `cls/telegraph` | 财联社电报 | 量大 |
 | `infzm/2` | 南方周末·新闻 | 深度报道 |
 | `yicai/brief` | 第一财经·简报 | |
@@ -161,6 +162,15 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
 | `https://www.theverge.com/rss/index.xml` | The Verge |
+
+### 煎蛋路由补丁：mw600 缺档按存在性换档（2026-12-07）
+
+用户报「和平星:」（entry 4279）图片加载失败。根因双层：①RSSHub 煎蛋路由输出的 `img.wangmoyu.com/mw600/<hash>.jpg` 在图床上真 404（该文件只有 `.jpg.webp`/`large`/`mw1024.webp` 形态，煎蛋网页自己用 `mw1024/<hash>.jpg.webp`），服务器代理如实回 404（nginx `proxy_cache_valid any 1m`，非缓存投毒）；②App 兜底链（直连原址→large→orj360）走直连 Cloudflare 图床，手机网络直连被重置，三档全灭。用户拍板：**服务器侧按存在性换档根治**（代理链路内解决，所有设备受益；App 兜底保留不动）。
+
+- `/opt/rss/patches/jandan-section-ChGbDL3S.mjs`：容器 `dist/jandan-section-<hash>.mjs` 补丁版，compose 单文件只读挂载（douyin 补丁先例）。补丁逻辑：top/板块两条 handler 的 item map 改 `p-map` 并发（concurrency 3），每条 content 里 `img src="…"` 的 wangmoyu `/mw600/` 非 webp URL 逐个 HEAD 探测（ofetch `retry:0,timeout:8e3` + 浏览器 UA，走 RSSHub 全局 fetch 代理=Clash），候选序 `原址 → 原址.webp → large/<f> → large/<f>.webp → mw1024/<f>.webp`，首个 200 即用；全 404 保留原址（不丢图）。**存在性探测不能省**：同为 mw600，旧文件 jpg 存在、新文件只有 webp，盲改后缀会把好图改坏（实测 f4747c3f 的 mw600.jpg 与 .jpg.webp 都 200，fffdf327 只有 jpg）。
+- 验证手法：容器内跑 harness（`docker cp` 进 `/app/dist/` 借用真实 ofetch chunk + `setGlobalDispatcher(new ProxyAgent('http://127.0.0.1:1087'))`，跑完即删）——缺档 URL 换到 `.jpg.webp`、存在 URL 原样保留、content 替换正确；线上 feed 9 图全保留 mw600（探测真生效的反证）。冷启动全 feed 生成 2.3s ≪ Miniflux `HTTP_CLIENT_TIMEOUT=60`。
+- 存量回补：热榜窗口滚得快，失败文章出窗后永远不会被重拉，必须 SQL 回补。本次 140 个 distinct URL 探测（132 存在/2 换档/0 全死），2 条 entry `UPDATE entries SET content=…, changed_at=now()`（4279 换 `.jpg.webp`），设备增量同步自动带回。回补脚本模式：psql `encode(convert_to(content,'UTF8'),'base64')` 导出（去换行）→ 本机走 Clash HEAD 探测生成 SQL → `psql -f` 应用（服务器无 python3，别在 WSL 宿主跑 python）。**替换必须带右边界 `(?=["'])`**：`.jpg` 是 `.jpg.webp` 的前缀，裸 replace 会把 webp 变体二次追加后缀。
+- 运维同 douyin 补丁：改后清三层缓存（koa 响应层 + 路由键 + 重启清内存 LRU）；RSSHub 镜像升级 chunk hash 变要重打；nginx imgcache 里旧 404 只缓存 1 分钟自愈，无需清。
 
 ### 抖音博主：匿名被风控封死，登录 Cookie + 路由补丁解决（2026-12-07）
 
