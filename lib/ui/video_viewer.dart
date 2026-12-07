@@ -161,6 +161,7 @@ class _VideoBlockState extends State<VideoBlock>
   bool _lent = false;
   Ticker? _visibilityTicker;
   Timer? _hideTimer;
+  VideoPlayerController? _listened;
   final FocusNode _focus = FocusNode();
 
   AppStore get store => widget.store;
@@ -189,7 +190,7 @@ class _VideoBlockState extends State<VideoBlock>
     _hideTimer?.cancel();
     _focus.dispose();
     _session.removeListener(_onSession);
-    _controller?.removeListener(_onTick);
+    _listened?.removeListener(_onTick);
     _visibilityTicker?.dispose();
     _session.release();
     super.dispose();
@@ -198,7 +199,11 @@ class _VideoBlockState extends State<VideoBlock>
   void _onSession() {
     if (!mounted) return;
     final c = _controller;
-    if (c != null) c.addListener(_onTick);
+    if (!identical(_listened, c)) {
+      _listened?.removeListener(_onTick);
+      _listened = c;
+      c?.addListener(_onTick);
+    }
     setState(() {});
   }
 
@@ -739,6 +744,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   Object? _error;
   bool _controlsVisible = true;
   Timer? _hideTimer;
+  VideoPlayerController? _listened;
   final FocusNode _focus = FocusNode();
 
   VideoPlayerController? get _controller => _session.controller;
@@ -777,7 +783,12 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onSession() {
     if (!mounted) return;
-    _controller?.addListener(_onTick);
+    final c = _controller;
+    if (!identical(_listened, c)) {
+      _listened?.removeListener(_onTick);
+      _listened = c;
+      c?.addListener(_onTick);
+    }
     setState(() {});
   }
 
@@ -821,7 +832,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     _hideTimer?.cancel();
     _focus.dispose();
     _session.removeListener(_onSession);
-    _controller?.removeListener(_onTick);
+    _listened?.removeListener(_onTick);
     _owned?.release();
     super.dispose();
   }
