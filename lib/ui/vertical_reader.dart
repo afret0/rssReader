@@ -53,7 +53,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   static const double _maxSnapVelocity = 6400;
   static const double _flingVelocity = 800;
   static const double _commitFraction = 0.25;
-  static const int _protectMs = 250;
+  static const int _protectMs = 500;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};

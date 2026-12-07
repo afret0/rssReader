@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
@@ -37,11 +39,18 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  static const int _flipProtectMs = 500;
+
   final _globalFocus = FocusNode(debugLabel: 'home');
   final _queryController = TextEditingController();
   final _queryFocus = FocusNode(debugLabel: 'query');
   final _listScroll = ScrollController();
   ScrollController? _readerScroll;
+  Duration _flipProtectUntil = Duration.zero;
+  Duration _frameTs = Duration.zero;
+  bool _panEdgeDown = false;
+  bool _panEdgeUp = false;
+  double _panDy = 0;
 
   AppStore get store => widget.store;
 
@@ -55,7 +64,23 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _listScroll.addListener(_maybeLoadMore);
+    WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
   }
+
+  Duration get _frameNow {
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase != SchedulerPhase.idle) {
+      _frameTs = binding.currentFrameTimeStamp;
+    }
+    return _frameTs;
+  }
+
+  void _trackFrame(Duration ts) {
+    _frameTs = ts;
+    if (mounted) WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
+  }
+
+  bool get _flipProtected => _frameNow < _flipProtectUntil;
 
   @override
   void dispose() {
@@ -165,6 +190,72 @@ class _HomeShellState extends State<HomeShell> {
       _prevArticle();
     }
     return KeyEventResult.handled;
+  }
+
+  void _readerEdgeFlip(int delta) {
+    if (_flipProtected) return;
+    final idx = _selectedIdx;
+    if (delta > 0) {
+      if (store.items.isEmpty) return;
+      if (idx == store.items.length - 1 && !store.hasMore) return;
+      _flipProtectUntil = _frameNow + const Duration(milliseconds: _flipProtectMs);
+      unawaited(_nextArticle());
+    } else {
+      if (idx <= 0) return;
+      _flipProtectUntil = _frameNow + const Duration(milliseconds: _flipProtectMs);
+      _prevArticle();
+    }
+  }
+
+  void _onReaderPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    final scroll = _readerScroll;
+    if (scroll == null || !scroll.hasClients) return;
+    final pos = scroll.position;
+    final down = dy > 0;
+    final atEdge = down
+        ? pos.pixels >= pos.maxScrollExtent - 1
+        : pos.pixels <= pos.minScrollExtent + 1;
+    if (!atEdge) return;
+    _readerEdgeFlip(down ? 1 : -1);
+  }
+
+  void _onReaderPanStart(PointerPanZoomStartEvent event) {
+    _panDy = 0;
+    final scroll = _readerScroll;
+    if (scroll == null || !scroll.hasClients) {
+      _panEdgeDown = false;
+      _panEdgeUp = false;
+      return;
+    }
+    final pos = scroll.position;
+    _panEdgeDown = pos.pixels >= pos.maxScrollExtent - 1;
+    _panEdgeUp = pos.pixels <= pos.minScrollExtent + 1;
+  }
+
+  void _onReaderPanUpdate(PointerPanZoomUpdateEvent event) {
+    _panDy += event.panDelta.dy;
+  }
+
+  void _onReaderPanEnd(PointerPanZoomEndEvent event) {
+    final scroll = _readerScroll;
+    var down = false;
+    var up = false;
+    if (scroll != null && scroll.hasClients) {
+      final pos = scroll.position;
+      down = _panEdgeDown && _panDy < 0 && pos.pixels >= pos.maxScrollExtent - 1;
+      up = _panEdgeUp && _panDy > 0 && pos.pixels <= pos.minScrollExtent + 1;
+    }
+    _panEdgeDown = false;
+    _panEdgeUp = false;
+    _panDy = 0;
+    if (down) {
+      _readerEdgeFlip(1);
+    } else if (up) {
+      _readerEdgeFlip(-1);
+    }
   }
 
   void _prevArticle() {
@@ -306,9 +397,15 @@ class _HomeShellState extends State<HomeShell> {
                 child: Stack(
                   children: [
                     Positioned.fill(
-                      child: ReaderPane(
-                        store: store,
-                        onScrollController: (c) => _readerScroll = c,
+                      child: Listener(
+                        onPointerSignal: _onReaderPointerSignal,
+                        onPointerPanZoomStart: _onReaderPanStart,
+                        onPointerPanZoomUpdate: _onReaderPanUpdate,
+                        onPointerPanZoomEnd: _onReaderPanEnd,
+                        child: ReaderPane(
+                          store: store,
+                          onScrollController: (c) => _readerScroll = c,
+                        ),
                       ),
                     ),
                     if (store.pagerEnabled)

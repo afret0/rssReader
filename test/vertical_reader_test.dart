@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -208,7 +209,7 @@ void main() {
     expect(store.selectedArticleId, 'mf-2');
     expect(page.position.pixels, 600);
 
-    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-3');
@@ -501,6 +502,226 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-1');
 
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop wheel scrolls first, flips only after reaching edge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await store.openArticle('mf-1');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .controller!;
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(ReaderPane)),
+          scrollDelta: Offset(0, dy),
+        ),
+      );
+      await tester.pump();
+    }
+
+    final max = inner().position.maxScrollExtent;
+    expect(max, greaterThan(0));
+
+    await wheel(120);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    inner().jumpTo(max - 50);
+    await tester.pump();
+    await wheel(120);
+    expect(inner().position.pixels, max);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await wheel(120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await wheel(120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await wheel(120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-3');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await wheel(120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-3');
+
+    await wheel(-120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await wheel(-120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await wheel(-120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    await wheel(-120);
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    expect(inner().position.pixels, 0);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop trackpad needs fresh gesture after edge to flip', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await store.openArticle('mf-1');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .controller!;
+    final center = tester.getCenter(find.byType(ReaderPane));
+    final max = inner().position.maxScrollExtent;
+    expect(max, greaterThan(0));
+    inner().jumpTo(max - 30);
+    await tester.pump();
+
+    var gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -120));
+    await tester.pump();
+    expect(inner().position.pixels, max);
+    expect(store.selectedArticleId, 'mf-1');
+    await gesture.panZoomEnd();
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+
+    gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    await gesture.panZoomEnd();
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
+    await gesture.panZoomEnd();
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
+    await gesture.panZoomEnd();
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-3');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop trackpad bouncing physics flips after fresh gesture', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await store.openArticle('mf-1');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .controller!;
+    final center = tester.getCenter(find.byType(ReaderPane));
+    final max = inner().position.maxScrollExtent;
+    expect(max, greaterThan(0));
+    inner().jumpTo(max - 30);
+    await tester.pump();
+
+    var gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -200));
+    await tester.pump();
+    expect(inner().position.pixels, greaterThan(max));
+    expect(store.selectedArticleId, 'mf-1');
+    await gesture.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+    expect(inner().position.pixels, max);
+
+    gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomEnd();
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    debugDefaultTargetPlatformOverride = null;
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
