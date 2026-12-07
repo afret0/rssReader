@@ -159,6 +159,20 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
 | `https://www.theverge.com/rss/index.xml` | The Verge |
 
+### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
+
+`https://www.bandwagonhost.net/feed`（Bandwagonhost中文网，210 号源）的 `<description>` 只给正文开头 + `[…]` + 「最先出现在…」footer，无 `content:encoded`——WordPress 摘要 feed，客户端只能看到摘要。根治 = 给该源开 Miniflux 抓取原文（crawler，服务器 readability 抓原页，此后新文自动全文、所有设备生效）：
+
+```bash
+curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
+  -d '{"crawler":true}' http://127.0.0.1:8080/v1/feeds/210   # 返回 201
+```
+
+- 开 crawler **不回填旧文**：逐条 `GET /v1/entries/<id>/fetch-content?update_content=true`（不改已读状态），完成后必须抬 changed_at 让设备增量重拉：`UPDATE entries SET changed_at=now() WHERE feed_id=210 AND length(content)>1000`（2026-12-07 已对全部 10 篇执行，458~497 字符摘要 → 1.4万~4.8万全文）。
+- **不带 `update_content` 参数的 fetch-content 是只读试抓**（不落库），可先验证 readability 对该站有效再批量执行。
+- 刮回的全文尾部带主题模板的「邮件订阅/补货通知/未经允许不得转载」boilerplate，readability 默认规则去不掉，属可接受噪音；要精修再配 per-feed `scraper_rules`。
+- App 1.0.44 起 `[…]` 也列入截断标记（`html_plain.dart truncationMarkers`），此类摘要文章阅读页会显示「获取全文」按钮兜底；服务器开了 crawler 的源通常用不到。
+
 ### 路径 B：rssReader App（本仓库客户端，1.0.6 起 Miniflux 后端模式）
 
 **2026-12-06 拍板：App 不再客户端直抓，改为 app ← Miniflux ← RSSHub。** 服务器是唯一权威：订阅、分组、已读状态都在 Miniflux 上，App 只从服务器拉取镜像到本地 SQLite（离线可读、中文搜索走本地 plainLower+instr——服务器 Postgres english 分词对中文无效）。多设备一致性由服务器天然保证，原 S3/WebDAV 云同步已随 1.0.6 撤下。

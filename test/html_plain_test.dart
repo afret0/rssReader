@@ -38,6 +38,12 @@ void main() {
       true,
     );
     expect(hasTruncationMarker('continue reading here'), true);
+    expect(
+      hasTruncationMarker(makePlainLower(
+          '测评', '<p>正文开头 [&#8230;]</p><p><a>标题</a>最先出现在<a>某站</a>。</p>')),
+      true,
+    );
+    expect(hasTruncationMarker('正文自然省略… 并非截断'), false);
     expect(hasTruncationMarker('完整正文第一段 第二段'), false);
     expect(hasTruncationMarker(''), false);
   });

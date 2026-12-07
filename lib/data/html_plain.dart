@@ -46,6 +46,7 @@ const truncationMarkers = [
   '阅读全文',
   'read more',
   'continue reading',
+  '[…]',
 ];
 
 bool hasTruncationMarker(String plainLower) =>
