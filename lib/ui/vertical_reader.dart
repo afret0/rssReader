@@ -21,21 +21,6 @@ class _PagerPhysics extends PageScrollPhysics {
   bool shouldAcceptUserOffset(ScrollMetrics position) => false;
 }
 
-class _SnapCurve extends Curve {
-  const _SnapCurve();
-
-  static const double _linearPart = 0.8;
-  static const double rate = 2 / (_linearPart + 1);
-
-  @override
-  double transformInternal(double t) {
-    if (t <= _linearPart) return rate * t;
-    final u = (t - _linearPart) / (1 - _linearPart);
-    const linearDone = rate * _linearPart;
-    return linearDone + (1 - linearDone) * (1 - (1 - u) * (1 - u));
-  }
-}
-
 class VerticalReaderPage extends StatefulWidget {
   final AppStore store;
   final String initialArticleId;
@@ -50,11 +35,7 @@ class VerticalReaderPage extends StatefulWidget {
 }
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
-  static const double _snapMinVelocity = 1600;
-  static const double _snapMaxVelocity = 3600;
-  static const double _snapRestVelocity = 2400;
-  static const int _snapMinMs = 200;
-  static const int _snapMaxMs = 360;
+  static const int _snapFullPageMs = 300;
   static const double _flingVelocity = 1200;
   static const double _commitFraction = 0.25;
   static const int _protectMs = 500;
@@ -253,24 +234,19 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   bool get _protected => clock.now().isBefore(_protectUntil);
 
-  void _snapTo(int target, {bool protect = false, double velocity = 0}) {
+  void _snapTo(int target, {bool protect = false}) {
     final position = _page.position;
-    final distance = (target * position.viewportDimension - position.pixels)
-        .abs();
+    final viewport = position.viewportDimension;
+    if (viewport <= 0) return;
+    final distance = (target * viewport - position.pixels).abs();
     if (distance < 0.5) return;
-    final peak = velocity.abs() > 0
-        ? velocity.abs().clamp(_snapMinVelocity, _snapMaxVelocity)
-        : _snapRestVelocity;
-    final ms = (1000 * _SnapCurve.rate * distance / peak).ceil().clamp(
-      _snapMinMs,
-      _snapMaxMs,
-    );
+    final ms = (distance / viewport * _snapFullPageMs).ceil();
     unawaited(
       _page
           .animateToPage(
             target,
             duration: Duration(milliseconds: ms),
-            curve: const _SnapCurve(),
+            curve: Curves.linear,
           )
           .then((_) {
             if (mounted && protect) {
@@ -409,11 +385,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
       target = (origin + dir).clamp(0, _items.length - 1);
     }
-    _snapTo(
-      target,
-      protect: target != origin,
-      velocity: flung && target != origin ? velocity : 0,
-    );
+    _snapTo(target, protect: target != origin);
   }
 
   void _onDragCancel() {

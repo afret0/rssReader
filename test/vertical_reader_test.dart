@@ -104,7 +104,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('hard fling snaps one page with capped velocity', (tester) async {
+  testWidgets('hard fling snaps one page at uniform speed', (tester) async {
     final store = await _store();
     await _seed(store);
     await tester.pumpWidget(
@@ -118,20 +118,25 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
     await tester.fling(find.byType(PageView), const Offset(0, -100), 20000);
     var maxStep = 0.0;
+    var minStep = double.infinity;
     var prev = page.position.pixels;
     var settledAt = -1;
     for (var i = 0; i < 400; i++) {
       await tester.pump(const Duration(milliseconds: 8));
       final now = page.position.pixels;
       final step = (now - prev).abs();
-      if (step > maxStep) maxStep = step;
+      if (now < 599.5 && step > 0.5) {
+        if (step > maxStep) maxStep = step;
+        if (step < minStep) minStep = step;
+      }
       if (settledAt < 0 && (now - 600).abs() < 0.5) settledAt = i * 8;
       prev = now;
     }
     expect(store.selectedArticleId, 'mf-2');
-    expect(maxStep, lessThan(30));
-    expect(settledAt, greaterThanOrEqualTo(160));
-    expect(settledAt, lessThanOrEqualTo(260));
+    expect(maxStep, lessThan(20));
+    expect(maxStep - minStep, lessThan(2));
+    expect(settledAt, greaterThanOrEqualTo(200));
+    expect(settledAt, lessThanOrEqualTo(300));
     await tester.pump(const Duration(milliseconds: 60));
     expect(page.position.pixels, 600);
 
@@ -160,7 +165,8 @@ void main() {
       touchSlopY: 0,
       warnIfMissed: false,
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
     expect(page.position.pixels, 0);
     expect(store.selectedArticleId, 'mf-1');
 
