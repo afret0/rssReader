@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:developer' as developer;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -65,12 +64,15 @@ class VideoSession extends ChangeNotifier {
     final gen = ++_gen;
     VideoPlayerController? next;
     VideoStream? stream;
+    final sw = Stopwatch()..start();
+    var resolveMs = -1;
     try {
       stream = await _resolver.resolve(
         ref,
         quality: quality,
         biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
       );
+      resolveMs = sw.elapsedMilliseconds;
       if (gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return;
@@ -109,13 +111,18 @@ class VideoSession extends ChangeNotifier {
       deleteBiliManifest(oldManifest);
       claimPlayback();
       notifyListeners();
+      debugPrint(
+        'done, 视频起播, provider: ${ref.provider.name}, id: ${ref.id}, '
+        'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
+      );
       if (autoplay) await next.play();
     } catch (e) {
       await next?.dispose();
       deleteBiliManifest(stream?.manifestPath);
       if (gen != _gen) return;
-      developer.log(
-        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
+      debugPrint(
+        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, '
+        'resolve: ${resolveMs}ms, cost: ${sw.elapsedMilliseconds}ms, err: $e',
       );
       starting = false;
       switching = false;

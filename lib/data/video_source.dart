@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'bili_manifest.dart';
@@ -161,7 +163,6 @@ class VideoResolver {
   final http.Client client;
   static const requestTimeout = Duration(seconds: 15);
   static const douyinProbeTimeout = Duration(seconds: 5);
-  static const douyinProbeMaxLines = 9;
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -178,40 +179,71 @@ class VideoResolver {
     final lines = <String>{
       if (ref.streamUrl.isNotEmpty) ref.streamUrl,
       ...ref.streamUrlL,
-    }.take(douyinProbeMaxLines).toList();
+    }.toList();
     if (lines.isEmpty) {
       throw VideoResolveException('douyin no stream url');
     }
     const headers = <String, String>{'User-Agent': _desktopUa};
-    Object? lastErr;
+    final sw = Stopwatch()..start();
+    final probes = [
+      for (final url in lines) _probeDouyinLine(url, headers),
+    ];
+    final failures = <String>[];
     for (var i = 0; i < lines.length; i++) {
-      final url = lines[i];
-      try {
-        final req = http.Request('GET', Uri.parse(url))
-          ..headers.addAll(headers)
-          ..headers['Range'] = 'bytes=0-1'
-          ..followRedirects = false;
-        var resp = await client.send(req).timeout(douyinProbeTimeout);
-        if (resp.statusCode >= 300 && resp.statusCode < 400) {
-          final loc = resp.headers['location'];
-          await resp.stream.drain<void>();
-          if (loc == null || loc.isEmpty) {
-            throw VideoResolveException('douyin redirect without location');
-          }
-          final cdn = http.Request('GET', Uri.parse(url).resolve(loc))
-            ..headers.addAll(headers)
-            ..headers['Range'] = 'bytes=0-1';
-          resp = await client.send(cdn).timeout(douyinProbeTimeout);
+      final err = await probes[i];
+      if (err == null) {
+        debugPrint(
+          'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
+          'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
+        );
+        return VideoStream(url: lines[i], headers: headers);
+      }
+      failures.add('line$i $err');
+    }
+    debugPrint(
+      'fail, 抖音全部线路探测失败, count: ${lines.length}, '
+      'cost: ${sw.elapsedMilliseconds}ms, 明细: ${failures.join('; ')}',
+    );
+    throw VideoResolveException('douyin all lines failed: ${failures.join('; ')}');
+  }
+
+  Future<String?> _probeDouyinLine(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    var hop = 'play';
+    var cdnHost = '';
+    try {
+      final req = http.Request('GET', Uri.parse(url))
+        ..headers.addAll(headers)
+        ..headers['Range'] = 'bytes=0-1'
+        ..followRedirects = false;
+      var resp = await client.send(req).timeout(douyinProbeTimeout);
+      if (resp.statusCode >= 300 && resp.statusCode < 400) {
+        final loc = resp.headers['location'];
+        await resp.stream.drain<void>();
+        if (loc == null || loc.isEmpty) {
+          return 'play ${resp.statusCode} no location';
         }
+        final cdnUri = Uri.parse(url).resolve(loc);
+        cdnHost = cdnUri.host;
+        hop = 'cdn';
+        final cdn = http.Request('GET', cdnUri)
+          ..headers.addAll(headers)
+          ..headers['Range'] = 'bytes=0-1';
+        resp = await client.send(cdn).timeout(douyinProbeTimeout);
         final ok = resp.statusCode == 200 || resp.statusCode == 206;
         await resp.stream.drain<void>();
-        if (ok) return VideoStream(url: url, headers: headers);
-        lastErr = VideoResolveException('HTTP ${resp.statusCode}');
-      } catch (e) {
-        lastErr = e;
+        return ok ? null : 'cdn ${resp.statusCode} @$cdnHost';
       }
+      final ok = resp.statusCode == 200 || resp.statusCode == 206;
+      await resp.stream.drain<void>();
+      return ok ? null : 'play ${resp.statusCode}';
+    } on TimeoutException {
+      return hop == 'cdn' ? 'cdn timeout @$cdnHost' : 'play timeout';
+    } catch (e) {
+      return hop == 'cdn' ? 'cdn @$cdnHost $e' : 'play $e';
     }
-    throw VideoResolveException('douyin all lines failed: $lastErr');
   }
 
   Future<Map<String, dynamic>> _getJson(

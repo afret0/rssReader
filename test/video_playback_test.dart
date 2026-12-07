@@ -442,24 +442,94 @@ void main() {
         ),
       );
       expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?file_id=good');
-      expect(seen, [
+      expect(seen, containsAll(<String>[
         'https://www.douyin.com/aweme/v1/play/?file_id=bad',
         'https://badcdn.example/v.mp4',
         'https://www.douyin.com/aweme/v1/play/?file_id=good',
         'https://goodcdn.example/v.mp4',
-      ]);
+      ]));
     });
 
-    test('douyin all lines dead throws', () async {
+    test('douyin parallel probes keep feed order over speed', () async {
       final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.toString().contains('file_id=slow')) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=slow',
+          streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=fast'],
+        ),
+      );
+      expect(
+        stream.url,
+        'https://www.douyin.com/aweme/v1/play/?file_id=slow',
+      );
+    });
+
+    test('douyin returns on first good line without waiting others', () async {
+      final hang = Completer<void>();
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.toString().contains('file_id=hang')) {
+          await hang.future;
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=good',
+          streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=hang'],
+        ),
+      );
+      expect(
+        stream.url,
+        'https://www.douyin.com/aweme/v1/play/?file_id=good',
+      );
+      expect(hang.isCompleted, isFalse);
+      hang.complete();
+    });
+
+    test('douyin probes all lines beyond nine', () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        final n = int.parse(req.url.queryParameters['file_id']!);
+        return http.Response('', n >= 9 ? 206 : 403);
+      }));
+      final stream = await resolver.resolve(
+        RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=0',
+          streamUrlL: [
+            for (var i = 1; i < 12; i++)
+              'https://www.douyin.com/aweme/v1/play/?file_id=$i',
+          ],
+        ),
+      );
+      expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?file_id=9');
+    });
+
+    test('douyin all lines dead throws without retry', () async {
+      final hits = <String, int>{};
+      final resolver = VideoResolver(MockClient((req) async {
+        hits.update(req.url.toString(), (v) => v + 1, ifAbsent: () => 1);
         if (req.url.host == 'www.douyin.com') {
           return http.Response('', 302, headers: {
-            'location': 'https://badcdn.example/v.mp4',
+            'location':
+                'https://badcdn.example/${req.url.queryParameters['file_id']}.mp4',
           });
         }
         return http.Response('', 403);
       }));
-      expect(
+      await expectLater(
         () => resolver.resolve(
           const RssVideoRef(
             provider: VideoProvider.douyin,
@@ -471,6 +541,8 @@ void main() {
         ),
         throwsA(isA<VideoResolveException>()),
       );
+      expect(hits.values.every((n) => n == 1), isTrue);
+      expect(hits, hasLength(4));
     });
 
     test('douyin without stored url throws', () async {
