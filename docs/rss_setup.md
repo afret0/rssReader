@@ -52,9 +52,12 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码）、`MEDIA_PROXY_PRIVATE_KEY` |
 | `bili_cookie.env`（600） | `BILIBILI_COOKIE_<DedeUserID>`，b站登录 Cookie |
 | `feeds_rewritten.opml.xml` | 首次迁移用的 217 源 OPML（含已删的 10 个死源，可找回 URL） |
-| `imgcache.conf` | nginx 前置缓存配置（`/proxy/` 磁盘缓存，其余透传） |
+| `imgcache.conf` | nginx 前置缓存配置（`/proxy/` 磁盘缓存，`/feeds/` 静态 feed，其余透传） |
 | `img_warm.py` / `img_warm.cron` | 新文章图片预热脚本与 crontab（每 10 分钟） |
 | `img_warm.state` / `img_warm.log` | 预热游标（unix 秒）与运行日志 |
+| `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
+| `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
+| `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
@@ -164,6 +167,16 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 路由 `/douyin/user/<sec_uid>`：sec_uid = 博主主页 URL `douyin.com/user/` 后面那串 `MS4wLjABAAAA…`（去掉 `?from_tab_name`/`?vid` 等 query）。需要 Playwright，chromium-bundled 镜像已满足。
 - 实测连续 3 次 503：`Douyin API returned invalid JSON (HTTP 200). Anonymous access may be blocked by the source site.`——页面能加载、签名 XHR 发得出去，但抖音对**匿名**作品列表 API 回非 JSON（空 body），是源站风控不是部署问题：出口已核实为家里宽带 IP（与 ECS frps 看到的 frpc 源 IP 一致），与代理节点无关；RSSHub 为最新 build 也复现。上游 DIYgod/RSSHub#12029 大量同报错、间歇性可用，路由不支持 Cookie 登录态。官方 rsshub.app 也别指望：feed reader UA 直接 403 + Cloudflare 质询。
 - 现在加源只会得到红徽标失败源；`POLLING_PARSING_ERROR_LIMIT=0` 会每小时续试，风控放宽即自愈。是否可用先测：`curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>'` 200 且有 `<item>` 再加。
+
+### b站纪录片频道上新（2026-12-07，222 号源，脚本生成 feed）
+
+频道页 `https://www.bilibili.com/documentary/` **没有 RSSHub 现成路由**：`/bilibili/ranking/3` 数字 rid 走 UGC 排行接口（返回 2025-04 的陈旧数据），部署版不识别英文代号 `/ranking/documentary`（回欢迎页），且排行榜语义也不是「上新」。方案 = 服务器脚本直抓频道页同款索引 API 生成 Atom（2026-12-07 用户拍板：脚本+cron，沿用 img_warm 先例）：
+
+- 数据源：`GET https://api.bilibili.com/pgc/season/index/result?season_type=3&order=5&page=1&pagesize=20&type=1`。season_type 3=纪录片（1番剧/2电影/4国创/5电视剧/7综艺），order 5=开播时间倒序、「即将开播」置顶（2=播放量 3=追剧人数 4=评分）；匿名可访问无需 Cookie/wbi。**参数名是 `season_type`，写 `st` 回 -400**；条目无时间戳字段，只有开播时间展示文本。
+- **服务器直连 api.bilibili.com 被 Connection reset，必须走 Clash `127.0.0.1:1087`**（脚本内置 ProxyHandler，与 Miniflux/RSSHub 出网同例；本机 mac 直连反而是通的，别拿本机结果推断服务器）。
+- 链路：cron */10 `flock + docker run python:3-alpine` 跑 `bili_doc_new.py` → 写 `feeds/bili_doc_new.xml` → nginx `/feeds/` 静态出服 → Miniflux 订阅 `http://127.0.0.1:8080/feeds/bili_doc_new.xml`（222 号源，b 站分组）。nginx 侧改动 = imgcache.conf 加 `/feeds/` location + compose 给 imgcache 加 `./feeds` 只读挂载，`docker compose up -d imgcache` 重建生效（改前备份 `compose.yaml.bak-docfeed` / `imgcache.conf.bak-docfeed`）。
+- 语义：去重键 = 条目 ss 链接（Atom id）；发布时间 = 首次发现时刻（首批回填 12h 前保证进未读窗，同批按 API 顺序每条错开 1s，App 的 publishedAt DESC 列表才是开播倒序）；标题 = 片名（开播时间文本，入库时快照）；正文 = 角标/更新状态/开播时间/评分 + 简介 + 封面 img（Miniflux `MEDIA_PROXY_MODE=all` 自动改写成 proxy URL，进图片磁盘缓存与预热链路）。XML 无变化不重写文件，保 Last-Modified/ETag 让 Miniflux 条件 GET 拿 304。
+- 局限：order=5 按**开播时间**排序，老片补充上架不会出现在头部（B站索引没有上架时间排序）。补充手段：盯单部剧更新用 `/bilibili/bangumi/media/<mediaid>`；官方号「哔哩哔哩纪录片」uid=**7584632** 的视频源 `/bilibili/user/video/7584632` 已实测可用（含定档预告，花絮/推广噪音多，未订阅）。
 
 ### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
 
