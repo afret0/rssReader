@@ -103,7 +103,7 @@ class SilentUpdateDownload extends ChangeNotifier {
             downloaded = await downloadFrom(a.url);
           }
         }
-        final path = downloaded!;
+        final path = downloaded;
         if (_generation != gen) return;
         readyPath = path;
         developer.log('done, 更新包静默下载完成, version: $version');
