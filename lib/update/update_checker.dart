@@ -115,7 +115,7 @@ UpdateRelease? parseRelease(Map<String, dynamic> json) {
   );
 }
 
-Future<UpdateRelease?> fetchLatestRelease({http.Client? client}) async {
+Future<UpdateRelease?> fetchLatestGithubRelease({http.Client? client}) async {
   final c = client ?? http.Client();
   try {
     final res = await c.get(Uri.parse(updateRepoApiLatest), headers: {

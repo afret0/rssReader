@@ -294,7 +294,7 @@ systemctl daemon-reload && systemctl restart docker && systemctl enable --now cr
 - 旧全量备份（2026-12-06，含文章整库 pg_dump）在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`，仅留档；其手动命令见本文件 git 历史。
 ## 更新包 WebDAV 镜像（2026-12-07 拍板）
 
-日常 Clash 是小水管（快节点贵不常用），GitHub release CDN 下载 apk/dmg 实测 ~65KB/s、35MB 要 ~9 分钟。方案：**安装包包走 WebDAV 镜像，GitHub 只当版本真相源**（api.github.com 查 latest 只有几 KB，不慢）。
+日常 Clash 是小水管（快节点贵不常用），GitHub release CDN 下载 apk/dmg 实测 ~65KB/s、35MB 要 ~9 分钟。方案：**安装包与版本检查都走 WebDAV 镜像优先，GitHub 作回落**（1.0.80 用户拍板：CI 传完包即提示新版，不等 release job 发布；此前 1.0.69 只改下载、检查仍等 release，用户实测「点检查更新没提示」）。
 
 拓扑（两条写入路径互为兜底，下载全匿名）：
 
@@ -311,4 +311,4 @@ flowchart LR
 - **目录契约**：`/updates/<纯版本号>/<产物名>` + 随包 `<产物名>.sha256` 副文件（64 位 hex 纯文本），如 `/updates/1.0.72/rssReader_1.0.72.apk{,.sha256}`；**先传包后传副文件，副文件存在=包已传完**（完整性自证，不依赖 GitHub release）。App 镜像探测与收尾 apk 取件优先 GET 副文件→下包→sha256 比对；无副文件的旧包回落「content-length==GitHub asset.size」比对。保留最新 **3** 个版本目录（家里服务器 prune，DELETE 整目录）。
 - **CI 直传**（release.yml 四端 job 的 `Upload to WebDAV mirror` 步）：MKCOL（405=已存在忽略）+ `curl -T` 包 + `sha256sum` 生成副文件再 `curl -T`，`continue-on-error` 不阻塞 GitHub 发布；secrets 未配置自动跳过。**单次尝试 -m 180 + 失速保护（60s <10KB/s 即断）+ 重试 1 次**：实测健康上传 90MB 仅 24s（apk）/13s（dmg），但美国 runner→国内 ECS 偶发跨洋限速（web.zip 曾 14KB/s 爬 15 分钟才断）——慢就快速失败交家里 cron 兜底，别拖住 release job（上传步在 job 内，慢上传=晚发布）。
 - **家里服务器兜底**（`/opt/rss/update_mirror.py` + cron */10，flock + docker python:3-alpine + `--network host`，img_warm 先例）：拉 `releases?per_page=1`（GitHub 走 Clash `127.0.0.1:1087`，WebDAV 国内**不走代理**）→ 逐资产 HEAD 镜像，缺失才下载（`/opt/rss/update_mirror_cache/` 断点续传，每轮最多 6 次尝试，下不完下轮接着下——「爱慢就慢」）→ PUT → HEAD 复核 → 删缓存 → prune 旧版本。日志 `/opt/rss/update_mirror.log`。**家里 DNS 被 Clash fake-IP 接管（webdav 域名解析成 198.18.x.x，直连必 connection reset，实测）**：docker run 必须带 `--add-host webdav.kekeyuyin.com:121.40.66.234` 钉死真实 ECS IP（国内直连仍成立，ECS 换 IP 要同步改 cron）。手动跑一轮：`flock -n /tmp/update_mirror.lock docker run --rm --network host --add-host webdav.kekeyuyin.com:121.40.66.234 -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/update_mirror.py`。
-- **App 侧**（1.0.69 起；1.0.75 sha256 自证）：更新检查仍 api.github.com（几 KB 不慢）；下载先 GET 镜像 `<产物名>.sha256` 副文件，有效则 HEAD 包存在即走镜像（**不依赖 release 是否发布/大小**），无副文件回落 HEAD 大小比对，否则/中途失败回落 GitHub 直连（lib/update/update_mirror.dart + SilentUpdateDownload）。收尾 apk 走 `tool/fetch_apk.sh <ver>` 后台轮询：sha256 副文件为权威下包校验，**不等 GitHub release**；旧包无副文件才回落 release asset.size / GitHub 直链断点续传。
+- **App 侧**（1.0.69 起；1.0.75 sha256 自证；1.0.80 版本检查也走镜像）：**版本检查先 GET dufs `?json` 列举 `/updates/` 版本目录取最大号，再列举该版本目录、只认「包+`.sha256` 副文件齐全且 size>0」的资产**（副文件在=包完整，CI 先包后副文件）；当前平台无完整包/列举失败/无版本目录→回落 api.github.com latest；web 恒 GitHub。资产 url 仍指 GitHub download（作下载回落），size 取镜像 listing。下载先 GET 镜像 `<产物名>.sha256` 副文件，有效则 HEAD 包存在即走镜像（**不依赖 release 是否发布/大小**），无副文件回落 HEAD 大小比对，否则/中途失败回落 GitHub 直连（lib/update/update_mirror.dart + SilentUpdateDownload）。收尾 apk 走 `tool/fetch_apk.sh <ver>` 后台轮询：sha256 副文件为权威下包校验，**不等 GitHub release**；旧包无副文件才回落 release asset.size / GitHub 直链断点续传。

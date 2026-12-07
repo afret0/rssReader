@@ -1,7 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rss_reader/update/update_checker.dart';
 import 'package:rss_reader/update/update_download.dart';
 import 'package:rss_reader/update/update_installer_io.dart';
@@ -196,6 +199,135 @@ void main() {
           '${tempDir.path}/rssReader_9.9.9.dmg');
       expect(urls, ['http://mirror/9.9.9/rssReader_9.9.9.dmg', asset.url]);
       expect(silent.error, isNull);
+    });
+
+    group('版本检查', () {
+      Map<String, dynamic> dirEntry(String type, String name, int size) =>
+          {'path_type': type, 'name': name, 'size': size};
+
+      MockClient mirrorClient({
+        required List<Map<String, dynamic>> rootPaths,
+        required Map<String, List<Map<String, dynamic>>> dirs,
+        Map<String, dynamic>? githubLatest,
+        int rootStatus = 200,
+        List<String>? seen,
+      }) {
+        return MockClient((req) async {
+          seen?.add(req.url.toString());
+          if (req.url.host == 'api.github.com') {
+            if (githubLatest == null) return http.Response('', 404);
+            return http.Response.bytes(
+                utf8.encode(jsonEncode(githubLatest)), 200);
+          }
+          final path = req.url.path;
+          if (path == '/updates/' || path == '/updates') {
+            if (rootStatus != 200) return http.Response('', rootStatus);
+            return http.Response.bytes(
+                utf8.encode(jsonEncode({'paths': rootPaths})), 200);
+          }
+          final ver = path.split('/').where((s) => s.isNotEmpty).last;
+          final entries = dirs[ver];
+          if (entries == null) return http.Response('', 404);
+          return http.Response.bytes(
+              utf8.encode(jsonEncode({'paths': entries})), 200);
+        });
+      }
+
+      test('镜像最大版本目录+副文件齐全才成资产, URL 仍指 GitHub', () async {
+        final seen = <String>[];
+        final client = mirrorClient(
+          seen: seen,
+          rootPaths: [
+            dirEntry('Dir', '1.0.9', 8),
+            dirEntry('Dir', '1.0.80', 8),
+            dirEntry('Dir', 'garbage', 8),
+            dirEntry('File', 'notes.txt', 3),
+          ],
+          dirs: {
+            '1.0.80': [
+              dirEntry('File', 'rssReader_1.0.80.apk', 100),
+              dirEntry('File', 'rssReader_1.0.80.apk.sha256', 65),
+              dirEntry('File', 'rssReader_1.0.80.dmg', 200),
+              dirEntry('File', 'rssReader_1.0.80.dmg.sha256', 65),
+              dirEntry('File', 'rssReader_1.0.80_web.zip', 300),
+              dirEntry('File', 'rssReader_1.0.80_windows.zip', 0),
+              dirEntry('File', 'rssReader_1.0.80_windows.zip.sha256', 65),
+            ],
+          },
+        );
+        final release = await fetchLatestRelease(
+            client: client, platform: 'android');
+        expect(release, isNotNull);
+        expect(release!.version, '1.0.80');
+        expect(release.assets.map((a) => a.name),
+            ['rssReader_1.0.80.apk', 'rssReader_1.0.80.dmg']);
+        expect(release.assetFor('android')!.url,
+            '$updateRepoDownloadBase/v1.0.80/rssReader_1.0.80.apk');
+        expect(release.assetFor('android')!.size, 100);
+        expect(seen.where((u) => u.contains('api.github.com')), isEmpty);
+      });
+
+      test('镜像缺当前平台完整包回落 GitHub', () async {
+        final seen = <String>[];
+        final client = mirrorClient(
+          seen: seen,
+          rootPaths: [dirEntry('Dir', '1.0.80', 8)],
+          dirs: {
+            '1.0.80': [
+              dirEntry('File', 'rssReader_1.0.80.apk', 100),
+              dirEntry('File', 'rssReader_1.0.80.apk.sha256', 65),
+            ],
+          },
+          githubLatest: {
+            'tag_name': 'v1.0.79',
+            'assets': [
+              {
+                'name': 'rssReader_1.0.79.dmg',
+                'browser_download_url': 'https://github/x.dmg',
+                'size': 5,
+              }
+            ],
+          },
+        );
+        final release = await fetchLatestRelease(
+            client: client, platform: 'macos');
+        expect(release!.version, '1.0.79');
+        expect(seen.last, contains('api.github.com'));
+      });
+
+      test('镜像列举失败回落 GitHub', () async {
+        final client = mirrorClient(
+          rootStatus: 500,
+          rootPaths: const [],
+          dirs: const {},
+          githubLatest: {
+            'tag_name': 'v1.0.79',
+            'assets': [
+              {
+                'name': 'rssReader_1.0.79.dmg',
+                'browser_download_url': 'https://github/x.dmg',
+                'size': 5,
+              }
+            ],
+          },
+        );
+        final release = await fetchLatestRelease(
+            client: client, platform: 'macos');
+        expect(release!.version, '1.0.79');
+      });
+
+      test('镜像无副文件不算完整包, 全缺回落 GitHub', () async {
+        final client = mirrorClient(
+          rootPaths: [dirEntry('Dir', '1.0.80', 8)],
+          dirs: {
+            '1.0.80': [dirEntry('File', 'rssReader_1.0.80.apk', 100)],
+          },
+          githubLatest: {'tag_name': 'v1.0.79', 'assets': []},
+        );
+        final release = await fetchLatestRelease(
+            client: client, platform: 'android');
+        expect(release!.version, '1.0.79');
+      });
     });
 
     test('GitHub 直连也失败时错误 surfaced, 不无限重试', () async {

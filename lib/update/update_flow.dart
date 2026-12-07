@@ -8,6 +8,7 @@ import 'update_checker.dart';
 import 'update_dialog.dart';
 import 'update_download.dart';
 import 'update_installer.dart';
+import 'update_mirror.dart';
 import 'update_prefs.dart';
 
 Future<void> checkUpdateSilently(UpdatePrefs prefs, BuildContext context,
