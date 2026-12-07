@@ -60,7 +60,7 @@ jobs:
       - run: flutter test
 
   macos:
-    needs: [detect, verify]
+    needs: detect
     if: needs.detect.outputs.exists == 'false'
     runs-on: macos-latest
     timeout-minutes: 45
@@ -89,7 +89,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    needs: [detect, verify]
+    needs: detect
     if: needs.detect.outputs.exists == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -117,6 +117,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          cache: gradle
+      - name: Cache NDK + CMake
+        if: steps.signing.outputs.configured == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/28.2.13676358
+            /usr/local/lib/android/sdk/cmake/3.22.1
+          key: android-sdk-extras-${{ env.FLUTTER_VERSION }}-ndk28.2.13676358-cmake3.22.1
       - uses: subosito/flutter-action@v2
         if: steps.signing.outputs.configured == 'true'
         with:
@@ -139,7 +148,7 @@ jobs:
           if-no-files-found: error
 
   web:
-    needs: [detect, verify]
+    needs: detect
     if: needs.detect.outputs.exists == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -163,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: [detect, verify]
+    needs: detect
     if: needs.detect.outputs.exists == 'false'
     runs-on: windows-latest
     timeout-minutes: 45
