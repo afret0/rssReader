@@ -15,7 +15,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # Read more about iOS versioning at
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # Version is maintained in pubspec only (X.Y.Z, no +build); Android versionCode derives from patch.
-version: 1.0.52
+version: 1.0.53
 
 environment:
   sdk: ^3.13.5
@@ -49,6 +49,7 @@ dependencies:
   archive: ^4.7.1
   video_player: ^2.14.1
   video_player_win: ^3.3.2
+  qr_flutter: ^4.1.0
 
 dev_dependencies:
   flutter_test:

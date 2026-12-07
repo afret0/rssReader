@@ -27,10 +27,23 @@ class RssVideoRef {
   );
 }
 
+class VideoQuality {
+  final int id;
+  final String label;
+  const VideoQuality({required this.id, required this.label});
+}
+
 class VideoStream {
   final String url;
   final Map<String, String> headers;
-  const VideoStream({required this.url, this.headers = const {}});
+  final List<VideoQuality> qualities;
+  final int quality;
+  const VideoStream({
+    required this.url,
+    this.headers = const {},
+    this.qualities = const [],
+    this.quality = 0,
+  });
 }
 
 class VideoResolveException implements Exception {
@@ -111,9 +124,13 @@ class VideoResolver {
   static const requestTimeout = Duration(seconds: 15);
   VideoResolver(this.client);
 
-  Future<VideoStream> resolve(RssVideoRef ref) => switch (ref.provider) {
-    VideoProvider.weibo => _resolveWeibo(ref.id),
-    VideoProvider.bilibili => _resolveBilibili(ref.id),
+  Future<VideoStream> resolve(
+    RssVideoRef ref, {
+    int? quality,
+    String? biliCookie,
+  }) => switch (ref.provider) {
+    VideoProvider.weibo => _resolveWeibo(ref.id, quality),
+    VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
   };
 
   Future<Map<String, dynamic>> _getJson(
@@ -131,7 +148,7 @@ class VideoResolver {
     return data;
   }
 
-  Future<VideoStream> _resolveWeibo(String bid) async {
+  Future<VideoStream> _resolveWeibo(String bid, int? quality) async {
     final data = await _getJson(
       Uri.parse('https://m.weibo.cn/statuses/show?id=$bid'),
       {
@@ -147,20 +164,26 @@ class VideoResolver {
     }
     final urls = pageInfo['urls'] as Map? ?? const {};
     final media = pageInfo['media_info'] as Map? ?? const {};
-    final candidates = [
-      urls['mp4_720p_mp4'],
-      urls['mp4_hd_mp4'],
-      urls['mp4_ld_mp4'],
-      media['stream_url_hd'],
-      media['stream_url'],
+    final tiers = <(int, String, String?)>[
+      (720, '720p', urls['mp4_720p_mp4'] as String?),
+      (480, '480p', (urls['mp4_hd_mp4'] ?? media['stream_url_hd']) as String?),
+      (360, '360p', (urls['mp4_ld_mp4'] ?? media['stream_url']) as String?),
     ];
-    final url = candidates.whereType<String>().firstWhere(
-      (u) => u.isNotEmpty,
-      orElse: () => '',
+    final present = tiers
+        .where((t) => (t.$3 ?? '').isNotEmpty)
+        .map((t) => (id: t.$1, label: t.$2, url: t.$3!))
+        .toList();
+    if (present.isEmpty) throw VideoResolveException('weibo no stream url');
+    final pick = present.firstWhere(
+      (t) => t.id == quality,
+      orElse: () => present.first,
     );
-    if (url.isEmpty) throw VideoResolveException('weibo no stream url');
     return VideoStream(
-      url: url,
+      url: pick.url,
+      qualities: [
+        for (final t in present) VideoQuality(id: t.id, label: t.label),
+      ],
+      quality: pick.id,
       headers: const {
         'User-Agent': _desktopUa,
         'Referer': 'https://weibo.com/',
@@ -168,12 +191,17 @@ class VideoResolver {
     );
   }
 
-  Future<VideoStream> _resolveBilibili(String id) async {
+  Future<VideoStream> _resolveBilibili(
+    String id,
+    int? quality,
+    String? biliCookie,
+  ) async {
     final isBvid = id.startsWith('BV');
     final query = isBvid ? 'bvid=$id' : 'aid=$id';
-    const headers = {
+    final headers = {
       'User-Agent': _desktopUa,
       'Referer': 'https://www.bilibili.com',
+      if ((biliCookie ?? '').isNotEmpty) 'Cookie': 'SESSDATA=$biliCookie',
     };
     final view = await _getJson(
       Uri.parse('https://api.bilibili.com/x/web-interface/view?$query'),
@@ -191,16 +219,34 @@ class VideoResolver {
     final play = await _getJson(
       Uri.parse(
         'https://api.bilibili.com/x/player/playurl'
-        '?$playQuery&cid=$cid&qn=64&platform=html5&high_quality=1&fnval=1',
+        '?$playQuery&cid=$cid&qn=${quality ?? 120}'
+        '&platform=html5&high_quality=1&fnval=1',
       ),
       headers,
     );
     if (play['code'] != 0) {
       throw VideoResolveException('bilibili playurl ${play['message']}');
     }
-    final durl = (play['data'] as Map?)?['durl'] as List?;
+    final playData = play['data'] as Map?;
+    final durl = playData?['durl'] as List?;
     final url = (durl?.firstOrNull as Map?)?['url'] as String? ?? '';
     if (url.isEmpty) throw VideoResolveException('bilibili no stream url');
-    return VideoStream(url: url, headers: headers);
+    final acceptQuality = (playData?['accept_quality'] as List?) ?? const [];
+    final acceptDesc = (playData?['accept_description'] as List?) ?? const [];
+    final qualities = <VideoQuality>[];
+    for (var i = 0; i < acceptQuality.length; i++) {
+      final q = acceptQuality[i];
+      if (q is! int) continue;
+      final label = i < acceptDesc.length && acceptDesc[i] is String
+          ? acceptDesc[i] as String
+          : '$q';
+      qualities.add(VideoQuality(id: q, label: label));
+    }
+    return VideoStream(
+      url: url,
+      headers: headers,
+      qualities: qualities,
+      quality: (playData?['quality'] as int?) ?? (quality ?? 64),
+    );
   }
 }

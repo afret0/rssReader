@@ -15,12 +15,14 @@ class ResizableAssetBox extends StatefulWidget {
     required this.assetId,
     required this.builder,
     this.storedWidth,
+    this.maxWidth,
     this.onResize,
   });
 
   final String assetId;
   final ResizableAssetBuilder builder;
   final double? storedWidth;
+  final double? maxWidth;
   final void Function(double width)? onResize;
 
   @override
@@ -132,10 +134,10 @@ class _ResizableAssetBoxState extends State<ResizableAssetBox> {
     final onResize = widget.onResize;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final avail = constraints.maxWidth;
+        final avail = widget.maxWidth ?? constraints.maxWidth;
         final fixed = _dragWidth ?? widget.storedWidth;
         final lo = avail < assetResizeMinWidth ? avail : assetResizeMinWidth;
-        final width = fixed?.clamp(lo, avail);
+        final width = (fixed ?? avail).clamp(lo, avail);
         final content = widget.builder(context, width);
         final narrow = MediaQuery.sizeOf(context).width < 900;
         if (onResize == null || narrow) {

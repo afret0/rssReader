@@ -62,6 +62,7 @@ class AppStore extends ChangeNotifier {
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
   static const videoWidthsKey = 'video.widths';
+  static const biliSessdataKey = 'bili.sessdata';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const scopeKindKey = 'scope.kind';
@@ -89,6 +90,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerY = 1;
   bool pagerEnabled = true;
   Map<String, double> videoWidths = {};
+  String biliSessdata = '';
   bool imageProxyEnabled = true;
   int starRetentionDays = starRetentionDefaultDays;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
@@ -217,6 +219,7 @@ class AppStore extends ChangeNotifier {
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
+    biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
     imageProxyEnabledNotifier.value = imageProxyEnabled;
@@ -1168,6 +1171,12 @@ class AppStore extends ChangeNotifier {
   Future<void> setVideoWidth(String videoKey, double width) async {
     videoWidths[videoKey] = width;
     await db.writeSetting(videoWidthsKey, jsonEncode(videoWidths));
+    _safeNotify();
+  }
+
+  Future<void> setBiliSessdata(String sessdata) async {
+    biliSessdata = sessdata;
+    await db.writeSetting(biliSessdataKey, sessdata);
     _safeNotify();
   }
 

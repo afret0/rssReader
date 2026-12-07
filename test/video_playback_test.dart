@@ -42,6 +42,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final playedIds = <int>[];
   final pausedIds = <int>[];
   final seeks = <(int, Duration)>[];
+  Size size = const Size(1280, 720);
   int _next = 0;
 
   @override
@@ -57,7 +58,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
       VideoEvent(
         eventType: VideoEventType.initialized,
         duration: const Duration(seconds: 42),
-        size: const Size(1280, 720),
+        size: size,
       ),
     );
     return id;
@@ -311,7 +312,7 @@ void main() {
       expect(seen[0].queryParameters['bvid'], 'BV1vJkez1Eec');
       expect(seen[1].queryParameters['cid'], '999');
       expect(seen[1].queryParameters['platform'], 'html5');
-      expect(seen[1].queryParameters['qn'], '64');
+      expect(seen[1].queryParameters['qn'], '120');
       expect(stream.headers['Referer'], 'https://www.bilibili.com');
     });
 
@@ -928,6 +929,171 @@ void main() {
       await fakePlatform.closeAll();
       await tester.pump();
       debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('portrait video fits height cap inline', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.size = const Size(720, 1280);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      final box = tester.getSize(find.byType(VideoPlayer));
+      expect(box.height, closeTo(480, 1));
+      expect(box.width, closeTo(270, 1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('paused fullscreen shows central play and controls', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump();
+      fakePlatform.playedIds.clear();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      final inPage = find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byIcon(Icons.play_arrow),
+      );
+      expect(inPage, findsNWidgets(2));
+      expect(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byIcon(Icons.close),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(inPage.first);
+      await tester.pump();
+      expect(fakePlatform.playedIds, isNotEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('quality switch keeps position and playing state', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await session.controller!.seekTo(const Duration(seconds: 5));
+      await session.switchQuality(480);
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(
+        fakePlatform.createdSources.last,
+        'https://f.video.weibocdn.com/freshhd.mp4',
+      );
+      expect(session.controller!.value.position, const Duration(seconds: 5));
+      expect(session.stream!.quality, 480);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('bilibili resolver sends cookie and exposes qualities', () async {
+      final seen = <String, Map<String, String>>{};
+      final client = MockClient((req) async {
+        seen[req.url.path] = req.headers;
+        if (req.url.path.contains('view')) {
+          return _json({'code': 0, 'data': {'cid': 7}});
+        }
+        return _json({
+          'code': 0,
+          'data': {
+            'quality': 80,
+            'accept_quality': [80, 64],
+            'accept_description': ['高清 1080P', '高清 720P'],
+            'durl': [
+              {'url': 'https://cn-gddg.bilivideo.com/stream.mp4'},
+            ],
+          },
+        });
+      });
+      final stream = await VideoResolver(client).resolve(
+        const RssVideoRef(
+          provider: VideoProvider.bilibili,
+          id: 'BV1vJkez1Eec',
+          pageUrl: 'https://www.bilibili.com/video/BV1vJkez1Eec',
+        ),
+        quality: 80,
+        biliCookie: 'SESS-ABC',
+      );
+      final playHeaders = seen.entries
+          .firstWhere((e) => e.key.contains('playurl'))
+          .value;
+      expect(playHeaders['Cookie'], contains('SESSDATA=SESS-ABC'));
+      expect(stream.qualities.map((q) => q.id), [80, 64]);
+      expect(stream.quality, 80);
     });
   });
 }

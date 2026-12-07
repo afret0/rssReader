@@ -12,6 +12,7 @@ import '../state/bg_state.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
+import 'bili_login_dialog.dart';
 import 'feed_manage_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -452,6 +453,7 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
+      _biliCard(context),
       _syncCard(context),
       _card(context, '服务器', [
         TextField(
@@ -615,6 +617,41 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  Widget _biliCard(BuildContext context) {
+    final t = inkOf(context);
+    final loggedIn = store.biliSessdata.isNotEmpty;
+    return _card(context, 'B站登录', [
+      _row(
+        context,
+        '状态',
+        Text(
+          loggedIn ? '已登录' : '未登录（最高720p）',
+          style: TextStyle(fontSize: 13, color: t.ink),
+        ),
+      ),
+      const SizedBox(height: RssSpacing.sm),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: loggedIn
+            ? TextButton(
+                onPressed: () => store.setBiliSessdata(''),
+                child: const Text('退出登录'),
+              )
+            : FilledButton(
+                onPressed: () async {
+                  final ok = await showBiliLoginDialog(context, store);
+                  if (ok && mounted) setState(() {});
+                },
+                child: const Text('扫码登录'),
+              ),
+      ),
+      Text(
+        '登录仅用于解锁更高画质；凭据存本机，不上云。',
+        style: TextStyle(fontSize: 12, color: t.inkMuted),
+      ),
+    ]);
   }
 
   Widget _syncCard(BuildContext context) {

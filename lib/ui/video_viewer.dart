@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:developer' as developer;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -22,6 +22,123 @@ String _fmtVideoTime(Duration d) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
+class VideoSession extends ChangeNotifier {
+  final AppStore store;
+  final RssVideoRef ref;
+  VideoPlayerController? controller;
+  VideoStream? stream;
+  bool starting = false;
+  bool switching = false;
+  int _gen = 0;
+
+  VideoSession(this.store, this.ref);
+
+  VideoResolver get _resolver => VideoResolver(store.httpClient);
+
+  Future<void> boot() => _load(null, Duration.zero, autoplay: true);
+
+  Future<void> switchQuality(int q) async {
+    final at = controller?.value.position ?? Duration.zero;
+    final wasPlaying = controller?.value.isPlaying ?? false;
+    switching = true;
+    notifyListeners();
+    await _load(q, at, autoplay: wasPlaying);
+    switching = false;
+    notifyListeners();
+  }
+
+  Future<void> _load(int? quality, Duration startAt, {required bool autoplay}) async {
+    final gen = ++_gen;
+    VideoPlayerController? next;
+    try {
+      final stream = await _resolver.resolve(
+        ref,
+        quality: quality,
+        biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
+      );
+      if (gen != _gen) return;
+      next = VideoPlayerController.networkUrl(
+        Uri.parse(stream.url),
+        httpHeaders: stream.headers,
+      );
+      await next.initialize();
+      if (gen != _gen) {
+        await next.dispose();
+        return;
+      }
+      if (startAt > Duration.zero) {
+        await next.seekTo(
+          startAt > next.value.duration ? next.value.duration : startAt,
+        );
+        if (gen != _gen) {
+          await next.dispose();
+          return;
+        }
+      }
+      final old = controller;
+      controller = next;
+      this.stream = stream;
+      starting = false;
+      if (old != null) {
+        if (identical(_activeInlineController, old)) _activeInlineController = null;
+        unawaited(old.dispose());
+      }
+      claimPlayback();
+      notifyListeners();
+      if (autoplay) await next.play();
+    } catch (e) {
+      await next?.dispose();
+      if (gen != _gen) return;
+      starting = false;
+      switching = false;
+      if (controller == null) {
+        notifyListeners();
+        rethrow;
+      }
+      notifyListeners();
+    }
+  }
+
+  void claimPlayback() {
+    final c = controller;
+    if (c == null) return;
+    final prev = _activeInlineController;
+    if (prev != null && !identical(prev, c)) unawaited(prev.pause());
+    _activeInlineController = c;
+  }
+
+  void togglePlay() {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (c.value.isPlaying) {
+      unawaited(c.pause());
+    } else {
+      claimPlayback();
+      unawaited(c.play());
+    }
+  }
+
+  void seekBy(Duration delta) {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    final target = c.value.position + delta;
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (target > c.value.duration ? c.value.duration : target);
+    unawaited(c.seekTo(clamped));
+  }
+
+  void release() {
+    final c = controller;
+    if (c != null && identical(_activeInlineController, c)) {
+      _activeInlineController = null;
+    }
+    unawaited(c?.dispose());
+    controller = null;
+    super.dispose();
+  }
+}
+
 class VideoBlock extends StatefulWidget {
   final AppStore store;
   final RssVideoRef ref;
@@ -39,18 +156,23 @@ class VideoBlock extends StatefulWidget {
 
 class _VideoBlockState extends State<VideoBlock>
     with SingleTickerProviderStateMixin {
-  VideoPlayerController? _controller;
-  bool _starting = false;
+  late final VideoSession _session = VideoSession(widget.store, widget.ref);
   bool _controlsVisible = true;
-  Ticker? _visibilityTicker;
-  int _bootGen = 0;
-  final FocusNode _focus = FocusNode();
-  Timer? _hideTimer;
   bool _lent = false;
+  Ticker? _visibilityTicker;
+  Timer? _hideTimer;
+  final FocusNode _focus = FocusNode();
 
   AppStore get store => widget.store;
   RssVideoRef get ref => widget.ref;
   bool get _playableHere => !kIsWeb && ref.playable;
+  VideoPlayerController? get _controller => _session.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _session.addListener(_onSession);
+  }
 
   @override
   void didChangeDependencies() {
@@ -66,14 +188,18 @@ class _VideoBlockState extends State<VideoBlock>
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
-    final c = _controller;
-    if (c != null) {
-      if (identical(_activeInlineController, c)) _activeInlineController = null;
-      c.removeListener(_onTick);
-      unawaited(c.dispose());
-    }
+    _session.removeListener(_onSession);
+    _controller?.removeListener(_onTick);
     _visibilityTicker?.dispose();
+    _session.release();
     super.dispose();
+  }
+
+  void _onSession() {
+    if (!mounted) return;
+    final c = _controller;
+    if (c != null) c.addListener(_onTick);
+    setState(() {});
   }
 
   void _onCardTap() {
@@ -81,63 +207,26 @@ class _VideoBlockState extends State<VideoBlock>
       unawaited(openRssLink(store, ref.pageUrl));
       return;
     }
-    if (_starting) return;
-    setState(() => _starting = true);
+    if (_session.starting) return;
+    setState(() => _session.starting = true);
     unawaited(_boot());
   }
 
-  Future<void> _boot({Duration startAt = Duration.zero}) async {
-    final gen = ++_bootGen;
-    VideoPlayerController? controller;
+  Future<void> _boot() async {
     try {
-      final stream = await VideoResolver(store.httpClient).resolve(ref);
-      if (!mounted || gen != _bootGen) return;
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(stream.url),
-        httpHeaders: stream.headers,
-      );
-      await controller.initialize();
-      if (!mounted || gen != _bootGen) {
-        await controller.dispose();
-        return;
-      }
-      _controller = controller;
-      controller.addListener(_onTick);
-      if (startAt > Duration.zero) {
-        await controller.seekTo(_clampPosition(controller, startAt));
-        if (!mounted || gen != _bootGen) return;
-      }
-      _claimPlayback(controller);
-      setState(() {
-        _starting = false;
-        _controlsVisible = true;
-      });
+      await _session.boot();
+      if (!mounted) return;
       _focus.requestFocus();
+      _controlsVisible = true;
       _restartHideTimer();
-      await controller.play();
-    } catch (e) {
-      await controller?.dispose();
-      if (!mounted || gen != _bootGen) return;
-      developer.log(
-        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
       );
-      setState(() {
-        _controller = null;
-        _starting = false;
-      });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败，已转浏览器打开')));
       unawaited(openRssLink(store, ref.pageUrl));
     }
-  }
-
-  Duration _clampPosition(VideoPlayerController c, Duration at) =>
-      at > c.value.duration ? c.value.duration : at;
-
-  void _claimPlayback(VideoPlayerController c) {
-    final prev = _activeInlineController;
-    if (prev != null && !identical(prev, c)) unawaited(prev.pause());
-    _activeInlineController = c;
   }
 
   void _onTick() {
@@ -146,9 +235,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (playing) {
       final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
       if (!ticker.isActive) ticker.start();
-      if (!_lent && _controlsVisible && _hideTimer == null) {
-        _restartHideTimer();
-      }
+      if (!_lent && _controlsVisible && _hideTimer == null) _restartHideTimer();
     } else {
       _visibilityTicker?.stop();
       _hideTimer?.cancel();
@@ -159,6 +246,7 @@ class _VideoBlockState extends State<VideoBlock>
   }
 
   void _restartHideTimer() {
+    if (!(_controller?.value.isPlaying ?? false)) return;
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       _hideTimer = null;
@@ -177,18 +265,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _onSurfaceTap() {
     _focus.requestFocus();
     _pokeControls();
-    _togglePlay();
-  }
-
-  void _seekBy(Duration delta) {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    final target = c.value.position + delta;
-    final clamped = target < Duration.zero
-        ? Duration.zero
-        : (target > c.value.duration ? c.value.duration : target);
-    unawaited(c.seekTo(clamped));
-    _pokeControls();
+    _session.togglePlay();
   }
 
   void _checkVisible() {
@@ -214,30 +291,18 @@ class _VideoBlockState extends State<VideoBlock>
     if (!rect.overlaps(visible)) unawaited(c.pause());
   }
 
-  void _togglePlay() {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    _pokeControls();
-    if (c.value.isPlaying) {
-      unawaited(c.pause());
-    } else {
-      _claimPlayback(c);
-      unawaited(c.play());
-    }
-  }
-
   Future<void> _openFullscreen() async {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
     setState(() => _lent = true);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => VideoViewerPage(store: store, ref: ref, controller: c),
+        builder: (_) => VideoViewerPage(store: store, ref: ref, session: _session),
       ),
     );
     if (!mounted) return;
     setState(() => _lent = false);
-    _claimPlayback(c);
+    _session.claimPlayback();
     _pokeControls();
   }
 
@@ -256,15 +321,45 @@ class _VideoBlockState extends State<VideoBlock>
     }
   }
 
+  Future<void> _showQualityMenu(Offset pos) async {
+    final stream = _session.stream;
+    if (stream == null || stream.qualities.isEmpty) return;
+    final q = await showRowMenu<String>(
+      context,
+      pos,
+      [
+        for (final quality in stream.qualities)
+          rowMenuItem(
+            quality.id.toString(),
+            quality.id == stream.quality ? '${quality.label} · 当前' : quality.label,
+          ),
+      ],
+    );
+    if (!mounted || q == null) return;
+    final id = int.parse(q);
+    if (id == stream.quality) return;
+    await _session.switchQuality(id);
+  }
+
   @override
   Widget build(BuildContext context) {
     final videoKey = '${ref.provider.name}:${ref.id}';
-    return ResizableAssetBox(
-      assetId: videoKey,
-      storedWidth: store.videoWidths[videoKey],
-      onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
-      builder: (context, width) => _card(width),
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final c = _controller;
+      final aspect = (c != null && c.value.isInitialized)
+          ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
+          : null;
+      final hi = aspect == null
+          ? constraints.maxWidth
+          : math.min(constraints.maxWidth, widget.capHeight * aspect);
+      return ResizableAssetBox(
+        assetId: videoKey,
+        maxWidth: hi,
+        storedWidth: store.videoWidths[videoKey],
+        onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
+        builder: (context, width) => _card(width),
+      );
+    });
   }
 
   Widget _card(double? width) {
@@ -277,9 +372,9 @@ class _VideoBlockState extends State<VideoBlock>
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            _seekBy(const Duration(seconds: -5)),
+            _session.seekBy(const Duration(seconds: -5)),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            _seekBy(const Duration(seconds: 5)),
+            _session.seekBy(const Duration(seconds: 5)),
       },
       child: Focus(
         focusNode: _focus,
@@ -309,7 +404,7 @@ class _VideoBlockState extends State<VideoBlock>
             padding: const EdgeInsets.symmetric(horizontal: RssSpacing.md),
             child: Row(
               children: [
-                if (_starting)
+                if (_session.starting)
                   const SizedBox(
                     width: 32,
                     height: 32,
@@ -342,9 +437,7 @@ class _VideoBlockState extends State<VideoBlock>
                     alignment: Alignment.center,
                     children: [
                       ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: widget.capHeight,
-                        ),
+                        constraints: BoxConstraints(maxHeight: widget.capHeight),
                         child: RssFallbackImage(
                           url: poster,
                           width: width,
@@ -376,7 +469,7 @@ class _VideoBlockState extends State<VideoBlock>
                           ),
                         ),
                       ),
-                      if (_starting)
+                      if (_session.starting)
                         Container(
                           width: 56,
                           height: 56,
@@ -412,6 +505,7 @@ class _VideoBlockState extends State<VideoBlock>
         final aspect = c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio;
         final width = stored ?? constraints.maxWidth;
         final height = width / aspect;
+        final stream = _session.stream;
         return Align(
           child: ClipRRect(
             borderRadius: RssRadius.field,
@@ -434,7 +528,7 @@ class _VideoBlockState extends State<VideoBlock>
                             unawaited(_showMenu(d.globalPosition)),
                       ),
                     ),
-                    if (c.value.isBuffering)
+                    if (c.value.isBuffering || _session.switching)
                       const IgnorePointer(
                         child: SizedBox(
                           width: 28,
@@ -445,11 +539,13 @@ class _VideoBlockState extends State<VideoBlock>
                           ),
                         ),
                       ),
-                    if (!c.value.isPlaying && !c.value.isBuffering)
+                    if (!c.value.isPlaying &&
+                        !c.value.isBuffering &&
+                        !_session.switching)
                       MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
-                          onTap: _togglePlay,
+                          onTap: () => _session.togglePlay(),
                           child: const _PlayGlyph(size: 56),
                         ),
                       ),
@@ -489,7 +585,7 @@ class _VideoBlockState extends State<VideoBlock>
                                       ? Icons.pause
                                       : Icons.play_arrow,
                                   label: c.value.isPlaying ? '暂停' : '播放',
-                                  onTap: _togglePlay,
+                                  onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
                                 Text(
@@ -515,6 +611,25 @@ class _VideoBlockState extends State<VideoBlock>
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: RssSpacing.xs),
+                                if (stream != null && stream.qualities.isNotEmpty)
+                                  Builder(
+                                    builder: (anchor) => _ctrlButton(
+                                      icon: Icons.hd_outlined,
+                                      label: '画质',
+                                      onTap: () {
+                                        final box = anchor.findRenderObject()
+                                            as RenderBox;
+                                        unawaited(
+                                          _showQualityMenu(
+                                            box.localToGlobal(
+                                              Offset(0, box.size.height),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
                                 const SizedBox(width: RssSpacing.xs),
                                 _ctrlButton(
                                   icon: Icons.fullscreen,
@@ -603,16 +718,14 @@ class _VideoBadge extends StatelessWidget {
 class VideoViewerPage extends StatefulWidget {
   final AppStore store;
   final RssVideoRef ref;
-  final VideoResolver? resolver;
+  final VideoSession? session;
   final Duration initialPosition;
-  final VideoPlayerController? controller;
   const VideoViewerPage({
     super.key,
     required this.store,
     required this.ref,
-    this.resolver,
+    this.session,
     this.initialPosition = Duration.zero,
-    this.controller,
   });
 
   @override
@@ -620,67 +733,52 @@ class VideoViewerPage extends StatefulWidget {
 }
 
 class _VideoViewerPageState extends State<VideoViewerPage> {
-  VideoPlayerController? _controller;
+  VideoSession? _owned;
+  VideoSession get _session =>
+      widget.session ?? (_owned ??= VideoSession(widget.store, widget.ref));
   Object? _error;
   bool _controlsVisible = true;
-  bool _borrowed = false;
   Timer? _hideTimer;
   final FocusNode _focus = FocusNode();
+
+  VideoPlayerController? get _controller => _session.controller;
 
   @override
   void initState() {
     super.initState();
-    final borrowed = widget.controller;
-    if (borrowed != null && borrowed.value.isInitialized) {
-      _borrowed = true;
-      _controller = borrowed;
-      borrowed.addListener(_onTick);
-      _restartHideTimer();
+    _session.addListener(_onSession);
+    if (widget.session != null) {
+      if (_controller?.value.isPlaying ?? false) _restartHideTimer();
     } else {
-      unawaited(_boot());
+      unawaited(_bootOwned());
     }
   }
 
-  Future<void> _boot() async {
-    VideoPlayerController? controller;
+  Future<void> _bootOwned() async {
     try {
-      final resolver =
-          widget.resolver ?? VideoResolver(widget.store.httpClient);
-      final stream = await resolver.resolve(widget.ref);
+      await _session.boot();
       if (!mounted) return;
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(stream.url),
-        httpHeaders: stream.headers,
-      );
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      setState(() => _controller = controller);
-      controller.addListener(_onTick);
-      if (widget.initialPosition > Duration.zero) {
-        final duration = controller.value.duration;
-        final target = widget.initialPosition > duration
-            ? duration
-            : widget.initialPosition;
-        await controller.seekTo(target);
-        if (!mounted) return;
+      final at = widget.initialPosition;
+      final c = _controller;
+      if (at > Duration.zero && c != null) {
+        await c.seekTo(at > c.value.duration ? c.value.duration : at);
       }
       _restartHideTimer();
-      await controller.play();
     } catch (e) {
-      await controller?.dispose();
       if (!mounted) return;
-      developer.log(
-        'fail, 视频起播失败, provider: ${widget.ref.provider.name}, id: ${widget.ref.id}, err: $e',
-      );
       setState(() => _error = e);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败，已转浏览器打开')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
+      );
       unawaited(openRssLink(widget.store, widget.ref.pageUrl));
       Navigator.of(context).maybePop();
     }
+  }
+
+  void _onSession() {
+    if (!mounted) return;
+    _controller?.addListener(_onTick);
+    setState(() {});
   }
 
   void _onTick() {
@@ -697,6 +795,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   }
 
   void _restartHideTimer() {
+    if (!(_controller?.value.isPlaying ?? false)) return;
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       _hideTimer = null;
@@ -714,37 +813,17 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onSurfaceTap() {
     _pokeControls();
-    _togglePlay();
+    _session.togglePlay();
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
+    _session.removeListener(_onSession);
     _controller?.removeListener(_onTick);
-    if (!_borrowed) _controller?.dispose();
+    _owned?.release();
     super.dispose();
-  }
-
-  void _togglePlay() {
-    final c = _controller;
-    if (c == null) return;
-    _pokeControls();
-    if (c.value.isPlaying) {
-      c.pause();
-    } else {
-      c.play();
-    }
-  }
-
-  void _seekBy(Duration delta) {
-    final c = _controller;
-    if (c == null) return;
-    final target = c.value.position + delta;
-    final clamped = target < Duration.zero
-        ? Duration.zero
-        : (target > c.value.duration ? c.value.duration : target);
-    c.seekTo(clamped);
   }
 
   Future<void> _showMenu(BuildContext anchor) async {
@@ -766,6 +845,28 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     }
   }
 
+  Future<void> _showQualityMenu(BuildContext anchor) async {
+    final stream = _session.stream;
+    if (stream == null || stream.qualities.isEmpty) return;
+    final box = anchor.findRenderObject() as RenderBox;
+    final pos = box.localToGlobal(Offset(0, box.size.height));
+    final q = await showRowMenu<String>(
+      context,
+      pos,
+      [
+        for (final quality in stream.qualities)
+          rowMenuItem(
+            quality.id.toString(),
+            quality.id == stream.quality ? '${quality.label} · 当前' : quality.label,
+          ),
+      ],
+    );
+    if (!mounted || q == null) return;
+    final id = int.parse(q);
+    if (id == stream.quality) return;
+    await _session.switchQuality(id);
+  }
+
   void _close() {
     Navigator.of(context).pop(_controller?.value.position);
   }
@@ -776,14 +877,15 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   Widget build(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
     final c = _controller;
+    final stream = _session.stream;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _close,
-        const SingleActivator(LogicalKeyboardKey.space): _togglePlay,
+        const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            _seekBy(const Duration(seconds: -5)),
+            _session.seekBy(const Duration(seconds: -5)),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            _seekBy(const Duration(seconds: 5)),
+            _session.seekBy(const Duration(seconds: 5)),
       },
       child: Focus(
         focusNode: _focus,
@@ -824,7 +926,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   ),
                 ),
               ),
-              if (c != null && c.value.isBuffering)
+              if (c != null && (c.value.isBuffering || _session.switching))
                 const Center(
                   child: SizedBox(
                     width: 28,
@@ -835,6 +937,20 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     ),
                   ),
                 ),
+              if (c != null &&
+                  c.value.isInitialized &&
+                  !c.value.isPlaying &&
+                  !c.value.isBuffering &&
+                  !_session.switching)
+                Center(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      onTap: () => _session.togglePlay(),
+                      child: const _PlayGlyph(size: 56),
+                    ),
+                  ),
+                ),
               if (_controlsVisible)
                 Positioned(
                   top: safe.top + RssSpacing.sm,
@@ -842,7 +958,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   right: RssSpacing.sm,
                   child: Row(
                     children: [
-                      _barButton(icon: Icons.close, label: '关闭', onTap: _close),
+                      _barButton(
+                        icon: Icons.close,
+                        label: '关闭',
+                        onTap: _close,
+                      ),
                       const Spacer(),
                       Flexible(
                         child: Text(
@@ -880,7 +1000,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                               ? Icons.pause
                               : Icons.play_arrow,
                           label: c.value.isPlaying ? '暂停' : '播放',
-                          onTap: _togglePlay,
+                          onTap: () => _session.togglePlay(),
                         ),
                         const SizedBox(width: RssSpacing.sm),
                         Text(
@@ -905,6 +1025,16 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                             ),
                           ),
                         ),
+                        if (stream != null && stream.qualities.isNotEmpty) ...[
+                          const SizedBox(width: RssSpacing.sm),
+                          Builder(
+                            builder: (anchor) => _barButton(
+                              icon: Icons.hd_outlined,
+                              label: '画质',
+                              onTap: () => _showQualityMenu(anchor),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
