@@ -27,69 +27,32 @@ String? macAppBundlePath(String executablePath) {
   return executablePath.substring(0, idx + 4);
 }
 
-Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
-  if (expectedSize <= 0) return null;
+Future<File?> _updateDownloadTarget(String fileName) async {
   final dir = Platform.isAndroid
       ? await getExternalStorageDirectory()
       : await getTemporaryDirectory();
   if (dir == null) return null;
-  final file = File(
-      Platform.isAndroid ? '${dir.path}/Download/$fileName' : '${dir.path}/$fileName');
-  if (file.existsSync() && file.lengthSync() == expectedSize) return file.path;
-  return null;
+  return File(Platform.isAndroid
+      ? '${dir.path}/Download/$fileName'
+      : '${dir.path}/$fileName');
 }
 
-Future<String> downloadViaSystem(String url, String fileName,
-    {required void Function(int received, int total) onProgress,
-    required bool Function() isCancelled,
-    int expectedSize = 0,
-    MethodChannel channel = const MethodChannel(updateChannelName),
-    Duration pollInterval = const Duration(milliseconds: 500)}) async {
-  final id = await channel.invokeMethod<int>('enqueueDownload',
-      {'url': url, 'fileName': fileName, 'expectedSize': expectedSize});
-  if (id == null) throw const HttpException('系统下载器未返回任务 id');
-  developer.log('hit, 更新包交系统下载器, fileName: $fileName, id: $id');
-  while (true) {
-    if (isCancelled()) {
-      await channel.invokeMethod('cancelDownload', {'id': id, 'fileName': fileName});
-      throw const HttpException('下载已取消');
-    }
-    final raw = await channel.invokeMethod<Map>('downloadStatus', {'id': id});
-    final status = (raw?['status'] as num?)?.toInt() ?? -1;
-    final downloaded = (raw?['downloaded'] as num?)?.toInt() ?? 0;
-    final total = (raw?['total'] as num?)?.toInt() ?? 0;
-    switch (status) {
-      case 8:
-        final uri = raw?['localUri'] as String?;
-        final path = uri == null ? null : Uri.parse(uri).toFilePath();
-        if (path == null || !File(path).existsSync()) {
-          throw HttpException('系统下载完成但文件不存在, uri: $uri');
-        }
-        developer.log('done, 系统下载器完成更新包, path: $path');
-        return path;
-      case 16:
-        final reason = (raw?['reason'] as num?)?.toInt() ?? 0;
-        developer.log('fail, 系统下载器报失败, fileName: $fileName, reason: $reason');
-        throw HttpException('系统下载失败, reason: $reason');
-      case -1:
-        throw const HttpException('系统下载任务不存在');
-      default:
-        onProgress(downloaded, total > 0 ? total : expectedSize);
-    }
-    await Future<void>.delayed(pollInterval);
+Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
+  if (expectedSize <= 0) return null;
+  final file = await _updateDownloadTarget(fileName);
+  if (file != null && file.existsSync() && file.lengthSync() == expectedSize) {
+    return file.path;
   }
+  return null;
 }
 
 Future<String> downloadUpdate(String url, String fileName,
     {required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
     Duration idleTimeout = const Duration(seconds: 30)}) async {
-  if (Platform.isAndroid) {
-    return downloadViaSystem(url, fileName,
-        onProgress: onProgress, isCancelled: isCancelled);
-  }
-  final dir = await getTemporaryDirectory();
-  final file = File('${dir.path}/$fileName');
+  final file = await _updateDownloadTarget(fileName);
+  if (file == null) throw const HttpException('无法获取更新包存储目录');
+  file.parent.createSync(recursive: true);
   if (file.existsSync()) file.deleteSync();
   final client = http.Client();
   IOSink? sink;

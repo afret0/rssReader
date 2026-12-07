@@ -62,98 +62,20 @@ void main() {
     expect(File(path).lengthSync(), 100);
   });
 
-  void mockSystemChannel(Future<Object?> Function(MethodCall call) handler) {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('rss_reader/update'),
-            (call) async => handler(call));
-    addTearDown(() => TestDefaultBinaryMessengerBinding
-        .instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('rss_reader/update'), null));
-  }
+  const reusedName = 'rssReader_9.9.9.apk';
 
-  test('安卓系统下载器: 轮询进度到完成返回文件路径', () async {
-    final file = File('${tempDir.path}/rssReader_9.9.9.apk')
-      ..writeAsBytesSync(List.filled(100, 7));
-    var polls = 0;
-    final calls = <String>[];
-    mockSystemChannel((call) async {
-      calls.add(call.method);
-      if (call.method == 'enqueueDownload') {
-        expect(call.arguments['url'], 'https://x/a.apk');
-        expect(call.arguments['fileName'], 'rssReader_9.9.9.apk');
-        return 42;
-      }
-      polls++;
-      if (polls == 1) return {'status': 2, 'downloaded': 40, 'total': 100};
-      return {
-        'status': 8,
-        'downloaded': 100,
-        'total': 100,
-        'localUri': 'file://${file.path}',
-      };
+  test('下载完成后 existingDownloadPath 命中同一路径复用', () async {
+    server.listen((req) async {
+      req.response.contentLength = 100;
+      req.response.add(List.filled(100, 7));
+      await req.response.close();
     });
-    final progress = <List<int>>[];
-    final path = await downloadViaSystem(
-        'https://x/a.apk', 'rssReader_9.9.9.apk',
-        onProgress: (r, t) => progress.add([r, t]),
-        isCancelled: () => false,
-        pollInterval: const Duration(milliseconds: 1));
-    expect(path, file.path);
-    expect(progress.first, [40, 100]);
-    expect(calls, ['enqueueDownload', 'downloadStatus', 'downloadStatus']);
-  });
-
-  test('安卓系统下载器: 失败状态抛错带 reason', () async {
-    mockSystemChannel((call) async {
-      if (call.method == 'enqueueDownload') return 42;
-      return {'status': 16, 'reason': 490};
-    });
-    await expectLater(
-      downloadViaSystem('https://x/a.apk', 'a.apk',
-          onProgress: (r, t) {},
-          isCancelled: () => false,
-          pollInterval: const Duration(milliseconds: 1)),
-      throwsA(isA<HttpException>().having(
-          (e) => e.message, 'message', contains('reason: 490'))),
-    );
-  });
-
-  test('安卓系统下载器: 取消会移除系统任务', () async {
-    var cancelled = false;
-    final cancelArgs = <Map>[];
-    mockSystemChannel((call) async {
-      if (call.method == 'enqueueDownload') return 42;
-      if (call.method == 'cancelDownload') {
-        cancelArgs.add(Map.of(call.arguments as Map));
-        return 'ok';
-      }
-      return {'status': 2, 'downloaded': 10, 'total': 100};
-    });
-    await expectLater(
-      downloadViaSystem('https://x/a.apk', 'a.apk',
-          onProgress: (r, t) => cancelled = true,
-          isCancelled: () => cancelled,
-          pollInterval: const Duration(milliseconds: 1)),
-      throwsA(isA<HttpException>()
-          .having((e) => e.message, 'message', contains('下载已取消'))),
-    );
-    expect(cancelArgs, [
-      {'id': 42, 'fileName': 'a.apk'}
-    ]);
-  });
-
-  test('安卓系统下载器: 任务不存在抛错', () async {
-    mockSystemChannel((call) async {
-      if (call.method == 'enqueueDownload') return 42;
-      return {'status': -1};
-    });
-    await expectLater(
-      downloadViaSystem('https://x/a.apk', 'a.apk',
-          onProgress: (r, t) {},
-          isCancelled: () => false,
-          pollInterval: const Duration(milliseconds: 1)),
-      throwsA(isA<HttpException>()),
-    );
+    expect(await existingDownloadPath(reusedName, 100), isNull);
+    final path = await downloadUpdate(
+        'http://127.0.0.1:${server.port}/$reusedName', reusedName,
+        onProgress: (r, t) {}, isCancelled: () => false);
+    expect(await existingDownloadPath(reusedName, 100), path);
+    expect(await existingDownloadPath(reusedName, 99), isNull);
   });
 
   test('静默下载失败后 restart 可恢复并 waitReady 拿到路径', () async {

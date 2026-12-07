@@ -1,10 +1,8 @@
 package com.afreto.rss_reader
 
-import android.app.DownloadManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -59,30 +57,6 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success("ok")
                     return@setMethodCallHandler
                 }
-                when (call.method) {
-                    "enqueueDownload" -> {
-                        result.success(enqueueDownload(
-                            call.argument<String>("url")!!,
-                            call.argument<String>("fileName")!!,
-                            (call.argument<Number>("expectedSize") ?: 0).toLong(),
-                        ))
-                        return@setMethodCallHandler
-                    }
-                    "downloadStatus" -> {
-                        result.success(downloadStatus(
-                            (call.argument<Number>("id") ?: -1).toLong()
-                        ))
-                        return@setMethodCallHandler
-                    }
-                    "cancelDownload" -> {
-                        cancelDownload(
-                            (call.argument<Number>("id") ?: -1).toLong(),
-                            call.argument<String>("fileName") ?: "",
-                        )
-                        result.success("ok")
-                        return@setMethodCallHandler
-                    }
-                }
                 if (call.method != "installApk") {
                     result.notImplemented()
                     return@setMethodCallHandler
@@ -108,73 +82,4 @@ class MainActivity : FlutterFragmentActivity() {
             }
     }
 
-    private fun downloadPrefs() = getSharedPreferences("update_downloads", MODE_PRIVATE)
-
-    private fun enqueueDownload(url: String, fileName: String, expectedSize: Long): Long {
-        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        val prefs = downloadPrefs()
-        val oldId = prefs.getLong(fileName, -1L)
-        if (oldId >= 0) {
-            val cursor = dm.query(DownloadManager.Query().setFilterById(oldId))
-            cursor.use {
-                if (it.moveToFirst()) {
-                    val status = it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                    if (status == DownloadManager.STATUS_PENDING ||
-                        status == DownloadManager.STATUS_RUNNING ||
-                        status == DownloadManager.STATUS_PAUSED
-                    ) {
-                        Log.i("rssReader", "hit, 续用系统下载任务, fileName: $fileName, id: $oldId, status: $status")
-                        return oldId
-                    }
-                    val localUri = it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))
-                    val file = localUri?.let { uri -> File(Uri.parse(uri).path ?: "") }
-                    if (status == DownloadManager.STATUS_SUCCESSFUL &&
-                        file != null && file.exists() &&
-                        (expectedSize <= 0 || file.length() == expectedSize)
-                    ) {
-                        Log.i("rssReader", "hit, 系统下载任务已完成复用, fileName: $fileName, id: $oldId")
-                        return oldId
-                    }
-                }
-            }
-            dm.remove(oldId)
-            prefs.edit().remove(fileName).apply()
-        }
-        val dest = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName)
-        if (dest.exists()) dest.delete()
-        val request = DownloadManager.Request(Uri.parse(url))
-            .setTitle("rssReader 更新包")
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName)
-            .setAllowedOverMetered(true)
-            .setAllowedOverRoaming(true)
-        val id = dm.enqueue(request)
-        prefs.edit().putLong(fileName, id).apply()
-        Log.i("rssReader", "hit, 更新包交系统下载器, fileName: $fileName, id: $id")
-        return id
-    }
-
-    private fun downloadStatus(id: Long): Map<String, Any?> {
-        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        val cursor = dm.query(DownloadManager.Query().setFilterById(id))
-        cursor.use {
-            if (!it.moveToFirst()) {
-                return mapOf("status" to -1)
-            }
-            return mapOf(
-                "status" to it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
-                "downloaded" to it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                "total" to it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
-                "reason" to it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON)),
-                "localUri" to it.getString(it.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI)),
-            )
-        }
-    }
-
-    private fun cancelDownload(id: Long, fileName: String) {
-        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-        dm.remove(id)
-        if (fileName.isNotEmpty()) downloadPrefs().edit().remove(fileName).apply()
-        Log.i("rssReader", "done, 已取消系统下载任务, id: $id, fileName: $fileName")
-    }
 }
