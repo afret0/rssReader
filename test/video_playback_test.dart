@@ -381,11 +381,11 @@ void main() {
       );
     });
 
-    test('douyin plays stored direct url without extra requests', () async {
-      var calls = 0;
+    test('douyin probes stored url and plays it when ok', () async {
+      final seen = <String>[];
       final resolver = VideoResolver(MockClient((req) async {
-        calls++;
-        return http.Response('', 500);
+        seen.add('${req.method} ${req.url}');
+        return http.Response('', 206);
       }));
       final stream = await resolver.resolve(
         const RssVideoRef(
@@ -395,10 +395,73 @@ void main() {
           streamUrl: 'https://www.douyin.com/aweme/v1/play/?video_id=v0200f',
         ),
       );
-      expect(calls, 0);
+      expect(seen, [
+        'GET https://www.douyin.com/aweme/v1/play/?video_id=v0200f',
+      ]);
       expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?video_id=v0200f');
       expect(stream.qualities, isEmpty);
       expect(stream.headers['User-Agent'], isNotNull);
+    });
+
+    test('douyin follows redirect and skips dead cdn line', () async {
+      final seen = <String>[];
+      final resolver = VideoResolver(MockClient((req) async {
+        seen.add(req.url.toString());
+        final u = req.url.toString();
+        if (u.contains('file_id=bad') || u.contains('badcdn')) {
+          if (req.url.host == 'www.douyin.com') {
+            return http.Response('', 302, headers: {
+              'location': 'https://badcdn.example/v.mp4',
+            });
+          }
+          return http.Response('403 Forbidden', 403);
+        }
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://goodcdn.example/v.mp4',
+          });
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=bad',
+          streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=good'],
+        ),
+      );
+      expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?file_id=good');
+      expect(seen, [
+        'https://www.douyin.com/aweme/v1/play/?file_id=bad',
+        'https://badcdn.example/v.mp4',
+        'https://www.douyin.com/aweme/v1/play/?file_id=good',
+        'https://goodcdn.example/v.mp4',
+      ]);
+    });
+
+    test('douyin all lines dead throws', () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://badcdn.example/v.mp4',
+          });
+        }
+        return http.Response('', 403);
+      }));
+      expect(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.douyin,
+            id: '1',
+            pageUrl: 'https://www.douyin.com/video/1',
+            streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+            streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
     });
 
     test('douyin without stored url throws', () async {
@@ -625,6 +688,23 @@ void main() {
       holder.dispose();
     });
 
+    test('douyin card keeps all backup lines in order', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<video controls>'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=a&amp;sign=1"></source>'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=b"></source>'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=a&amp;sign=1"></source>'
+        '</video>',
+        holder,
+        articleLink: 'https://www.douyin.com/video/7716432921237962601',
+      );
+      final ref = blocks.single.video!;
+      expect(ref.streamUrl, 'https://www.douyin.com/aweme/v1/play/?file_id=a&sign=1');
+      expect(ref.streamUrlL, ['https://www.douyin.com/aweme/v1/play/?file_id=b']);
+      holder.dispose();
+    });
+
     test('weibo article link keeps weibo provider for video tags', () {
       final holder = LinkCursorHolder();
       final blocks = parseHtmlBlocks(
@@ -728,7 +808,7 @@ void main() {
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
       final store = await seedStore(
-        MockClient((req) async => http.Response('', 500)),
+        MockClient((req) async => http.Response('', 206)),
         '<video controls preload="metadata" poster="https://p3.example/cover.jpeg">'
         '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v0200f"></source>'
         '</video>',

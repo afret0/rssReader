@@ -224,9 +224,11 @@ List<RssBlock> parseHtmlBlocks(
   }
 
   void addDouyinCard(dom.Element node) {
-    final source = node.querySelector('source[src]');
-    final href =
-        source?.attributes['src'] ?? node.attributes['src'] ?? '';
+    final hrefL = [
+      for (final s in node.querySelectorAll('source[src]'))
+        if ((s.attributes['src'] ?? '').isNotEmpty) s.attributes['src']!,
+      if ((node.attributes['src'] ?? '').isNotEmpty) node.attributes['src']!,
+    ].map((h) => _absUrl(h, base)).where((h) => h.isNotEmpty).toSet().toList();
     blocks.add(
       RssBlock(
         kind: BlockKind.video,
@@ -236,7 +238,8 @@ List<RssBlock> parseHtmlBlocks(
           id: douyinAwemeIdFromLink(articleLink) ?? '',
           pageUrl: articleLink,
           posterUrl: _absUrl(node.attributes['poster'] ?? '', base),
-          streamUrl: _absUrl(href, base),
+          streamUrl: hrefL.isEmpty ? '' : hrefL.first,
+          streamUrlL: hrefL.length > 1 ? hrefL.sublist(1) : const [],
         ),
       ),
     );
