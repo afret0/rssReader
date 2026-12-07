@@ -32,6 +32,8 @@ class VideoSession extends ChangeNotifier {
   VideoStream? stream;
   bool starting = false;
   bool switching = false;
+  bool userPaused = false;
+  bool autoPaused = false;
   bool _playingIntent = false;
   int _gen = 0;
 
@@ -138,9 +140,12 @@ class VideoSession extends ChangeNotifier {
     if (c == null || !c.value.isInitialized) return;
     if (c.value.isPlaying) {
       _playingIntent = false;
+      userPaused = true;
       unawaited(c.pause());
     } else {
       _playingIntent = true;
+      userPaused = false;
+      autoPaused = false;
       claimPlayback();
       unawaited(c.play());
     }
@@ -189,10 +194,13 @@ class _VideoBlockState extends State<VideoBlock>
   Size? _posterNatural;
   bool _controlsVisible = true;
   bool _lent = false;
+  bool _bootFailed = false;
   Ticker? _visibilityTicker;
   Timer? _hideTimer;
   VideoPlayerController? _listened;
   final FocusNode _focus = FocusNode();
+  final List<ScrollPosition> _scrollPositions = [];
+  bool _autoplayCheckQueued = false;
 
   AppStore get store => widget.store;
   RssVideoRef get ref => widget.ref;
@@ -203,6 +211,8 @@ class _VideoBlockState extends State<VideoBlock>
   void initState() {
     super.initState();
     _session.addListener(_onSession);
+    store.addListener(_onStoreNotice);
+    _queueAutoplayCheck();
   }
 
   @override
@@ -214,6 +224,7 @@ class _VideoBlockState extends State<VideoBlock>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _bindScrollPositions();
     if (_lent) return;
     if (!TickerMode.valuesOf(context).enabled) {
       final c = _controller;
@@ -226,10 +237,34 @@ class _VideoBlockState extends State<VideoBlock>
     _hideTimer?.cancel();
     _focus.dispose();
     _session.removeListener(_onSession);
+    store.removeListener(_onStoreNotice);
+    for (final p in _scrollPositions) {
+      p.removeListener(_onScrollActivity);
+    }
     _listened?.removeListener(_onTick);
     _visibilityTicker?.dispose();
     _session.release();
     super.dispose();
+  }
+
+  void _bindScrollPositions() {
+    final found = <ScrollPosition>[];
+    var scrollable = Scrollable.maybeOf(context);
+    while (scrollable != null) {
+      found.add(scrollable.position);
+      scrollable = scrollable.context
+          .findAncestorStateOfType<ScrollableState>();
+    }
+    for (final p in _scrollPositions) {
+      if (!found.contains(p)) p.removeListener(_onScrollActivity);
+    }
+    for (final p in found) {
+      if (!_scrollPositions.contains(p)) p.addListener(_onScrollActivity);
+    }
+    _scrollPositions
+      ..clear()
+      ..addAll(found);
+    _queueAutoplayCheck();
   }
 
   void _onSession() {
@@ -249,6 +284,7 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_session.starting) return;
+    _bootFailed = false;
     setState(() => _session.starting = true);
     unawaited(_boot());
   }
@@ -262,6 +298,7 @@ class _VideoBlockState extends State<VideoBlock>
       _restartHideTimer();
     } catch (_) {
       if (!mounted) return;
+      _bootFailed = true;
       setState(() {});
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('视频加载失败')));
@@ -272,6 +309,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted) return;
     final playing = _controller?.value.isPlaying ?? false;
     if (playing) {
+      _session.autoPaused = false;
       final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
       if (!ticker.isActive) ticker.start();
       if (!_lent && _controlsVisible && _hideTimer == null) _restartHideTimer();
@@ -280,6 +318,7 @@ class _VideoBlockState extends State<VideoBlock>
       _hideTimer?.cancel();
       _hideTimer = null;
       _controlsVisible = true;
+      _queueAutoplayCheck();
     }
     setState(() {});
   }
@@ -307,12 +346,16 @@ class _VideoBlockState extends State<VideoBlock>
     _session.togglePlay();
   }
 
-  void _checkVisible() {
-    final c = _controller;
-    if (_lent) return;
-    if (!mounted || c == null || !c.value.isPlaying) return;
+  Rect? _globalRect() {
     final box = context.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return;
+    if (box is! RenderBox || !box.hasSize) return null;
+    return MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+  }
+
+  Rect _visibleRect() {
     var visible = Offset.zero & MediaQuery.sizeOf(context);
     final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
     if (viewport is RenderBox && viewport.hasSize) {
@@ -323,11 +366,71 @@ class _VideoBlockState extends State<VideoBlock>
         ),
       );
     }
-    final rect = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    if (!rect.overlaps(visible)) unawaited(c.pause());
+    return visible;
+  }
+
+  void _checkVisible() {
+    final c = _controller;
+    if (_lent) return;
+    if (!mounted || c == null || !c.value.isPlaying) return;
+    final rect = _globalRect();
+    if (rect == null) return;
+    if (!rect.overlaps(_visibleRect())) {
+      _session.autoPaused = true;
+      unawaited(c.pause());
+    }
+  }
+
+  void _onStoreNotice() {
+    if (mounted) _queueAutoplayCheck();
+  }
+
+  void _onScrollActivity() {
+    _queueAutoplayCheck();
+  }
+
+  void _queueAutoplayCheck() {
+    if (!mounted || _autoplayCheckQueued) return;
+    _autoplayCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoplayCheckQueued = false;
+      _maybeAutoplay();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _maybeAutoplay() {
+    if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    if (_session.starting || _session.switching) return;
+    final c = _controller;
+    if (c == null && _bootFailed) return;
+    if (c != null &&
+        (!c.value.isInitialized ||
+            c.value.isPlaying ||
+            c.value.isBuffering ||
+            _session.userPaused ||
+            c.value.position >= c.value.duration)) {
+      return;
+    }
+    final rect = _globalRect();
+    if (rect == null) return;
+    if (rect.top >= MediaQuery.sizeOf(context).height) return;
+    final visible = _visibleRect();
+    if (!rect.overlaps(visible)) {
+      if (c != null) _session.autoPaused = true;
+      return;
+    }
+    final inter = rect.intersect(visible);
+    if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
+    if (c == null) {
+      setState(() => _session.starting = true);
+      unawaited(_boot());
+    } else if (_session.autoPaused) {
+      _session.autoPaused = false;
+      _session.claimPlayback();
+      unawaited(c.play());
+    }
   }
 
   Future<void> _openFullscreen() async {
@@ -342,6 +445,7 @@ class _VideoBlockState extends State<VideoBlock>
     );
     if (!mounted) return;
     setState(() => _lent = false);
+    if (!(_controller?.value.isPlaying ?? false)) _session.userPaused = true;
     _session.claimPlayback();
     _pokeControls();
   }
@@ -394,6 +498,7 @@ class _VideoBlockState extends State<VideoBlock>
         final hi = aspect == null
             ? constraints.maxWidth
             : math.min(constraints.maxWidth, widget.capHeight * aspect);
+        if (store.videoAutoplay) _queueAutoplayCheck();
         return ResizableAssetBox(
           assetId: videoKey,
           maxWidth: hi,
@@ -500,6 +605,7 @@ class _VideoBlockState extends State<VideoBlock>
                                 _posterNatural!.width != s.width ||
                                 _posterNatural!.height != s.height) {
                               setState(() => _posterNatural = s);
+                              _queueAutoplayCheck();
                             }
                           },
                           loadingBuilder: (context, child, progress) {

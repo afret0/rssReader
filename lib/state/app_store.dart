@@ -61,6 +61,7 @@ class AppStore extends ChangeNotifier {
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
+  static const videoAutoplayKey = 'video.autoplay';
   static const videoWidthsKey = 'video.widths';
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
@@ -90,6 +91,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerX = 1;
   double verticalPagerY = 1;
   bool pagerEnabled = true;
+  bool videoAutoplay = false;
   Map<String, double> videoWidths = {};
   String biliSessdata = '';
   bool imageProxyEnabled = true;
@@ -220,6 +222,7 @@ class AppStore extends ChangeNotifier {
     verticalPagerX = verticalPager.$1;
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
+    videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     imageProxyEnabled =
@@ -1185,6 +1188,12 @@ class AppStore extends ChangeNotifier {
   Future<void> setPagerEnabled(bool enabled) async {
     pagerEnabled = enabled;
     await db.writeSetting(pagerEnabledKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoAutoplay(bool enabled) async {
+    videoAutoplay = enabled;
+    await db.writeSetting(videoAutoplayKey, '$enabled');
     _safeNotify();
   }
 

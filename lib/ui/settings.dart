@@ -342,6 +342,20 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: store.setPagerEnabled,
           contentPadding: EdgeInsets.zero,
         ),
+        if (!kIsWeb)
+          SwitchListTile(
+            title: Text(
+              '视频自动播放',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '抖音/微博/B站等视频可见过半时自动播放，滚出视口自动暂停、滚回续播；手动暂停的不续播',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.videoAutoplay,
+            onChanged: store.setVideoAutoplay,
+            contentPadding: EdgeInsets.zero,
+          ),
         SwitchListTile(
           title: Text(
             '图片走服务器缓存',
