@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
+import '../data/bili_manifest.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'asset_resize.dart';
@@ -61,13 +62,17 @@ class VideoSession extends ChangeNotifier {
   }) async {
     final gen = ++_gen;
     VideoPlayerController? next;
+    VideoStream? stream;
     try {
-      final stream = await _resolver.resolve(
+      stream = await _resolver.resolve(
         ref,
         quality: quality,
         biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
       );
-      if (gen != _gen) return;
+      if (gen != _gen) {
+        deleteBiliManifest(stream.manifestPath);
+        return;
+      }
       next = VideoPlayerController.networkUrl(
         Uri.parse(stream.url),
         httpHeaders: stream.headers,
@@ -75,6 +80,7 @@ class VideoSession extends ChangeNotifier {
       await next.initialize();
       if (gen != _gen) {
         await next.dispose();
+        deleteBiliManifest(stream.manifestPath);
         return;
       }
       if (startAt > Duration.zero) {
@@ -83,23 +89,28 @@ class VideoSession extends ChangeNotifier {
         );
         if (gen != _gen) {
           await next.dispose();
+          deleteBiliManifest(stream.manifestPath);
           return;
         }
       }
       final old = controller;
+      final oldManifest = this.stream?.manifestPath;
       controller = next;
       this.stream = stream;
       starting = false;
       if (old != null) {
-        if (identical(_activeInlineController, old))
+        if (identical(_activeInlineController, old)) {
           _activeInlineController = null;
+        }
         unawaited(old.dispose());
       }
+      deleteBiliManifest(oldManifest);
       claimPlayback();
       notifyListeners();
       if (autoplay) await next.play();
     } catch (e) {
       await next?.dispose();
+      deleteBiliManifest(stream?.manifestPath);
       if (gen != _gen) return;
       developer.log(
         'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
@@ -151,6 +162,7 @@ class VideoSession extends ChangeNotifier {
       _activeInlineController = null;
     }
     unawaited(c?.dispose());
+    deleteBiliManifest(stream?.manifestPath);
     controller = null;
     super.dispose();
   }
