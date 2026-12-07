@@ -488,6 +488,22 @@ void main() {
       holder.dispose();
     });
 
+    test('relative image and link urls resolve against article link', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<img src="/img/a.png"/><img src="//cdn.example.com/b.png"/>'
+        '<a href="/post/1">相对链接</a><a href="#top">锚</a>',
+        holder,
+        articleLink: 'https://example.com/post/9',
+      );
+      expect(blocks[0].imageUrl, 'https://example.com/img/a.png');
+      expect(blocks[1].imageUrl, 'https://cdn.example.com/b.png');
+      final links = blocks[2].spans.whereType<RssLinkSpan>().toList();
+      expect(links, hasLength(1));
+      expect(links.single.href, 'https://example.com/post/1');
+      holder.dispose();
+    });
+
     test('video nested in paragraph does not leak fallback text', () {
       final holder = LinkCursorHolder();
       final blocks = parseHtmlBlocks(

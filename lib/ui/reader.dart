@@ -174,6 +174,13 @@ bool _isBlankSpan(InlineSpan span) =>
     (span.children == null || span.children!.isEmpty) &&
     (span.text ?? '').trim().isEmpty;
 
+String _absUrl(String raw, Uri? base) {
+  if (base == null) return raw;
+  final uri = Uri.tryParse(raw);
+  if (uri == null || uri.hasScheme) return raw;
+  return base.resolveUri(uri).toString();
+}
+
 List<RssBlock> parseHtmlBlocks(
   String html,
   LinkCursorHolder holder, {
@@ -181,12 +188,13 @@ List<RssBlock> parseHtmlBlocks(
 }) {
   final fragment = html_parser.parseFragment(html);
   final blocks = <RssBlock>[];
+  final base = Uri.tryParse(articleLink);
   var weiboCardAdded = false;
 
   void addWeiboCard(dom.Element node) {
     weiboCardAdded = true;
     final anchor = node.querySelector('a[href]');
-    final href = anchor?.attributes['href'] ?? '';
+    final href = _absUrl(anchor?.attributes['href'] ?? '', base);
     final bid = weiboBidFromLink(articleLink) ?? '';
     final pageUrl = isWeiboVideoPageUrl(href)
         ? href
@@ -199,7 +207,7 @@ List<RssBlock> parseHtmlBlocks(
           provider: VideoProvider.weibo,
           id: bid,
           pageUrl: pageUrl,
-          posterUrl: node.attributes['poster'] ?? '',
+          posterUrl: _absUrl(node.attributes['poster'] ?? '', base),
         ),
       ),
     );
@@ -301,9 +309,9 @@ List<RssBlock> parseHtmlBlocks(
       case 'tt':
         next = next.merge(code: true);
       case 'a':
-        final href = node.attributes['href'] ?? '';
-        if (href.isNotEmpty && !href.startsWith('#')) {
-          next = next.merge(href: href);
+        final rawHref = node.attributes['href'] ?? '';
+        if (rawHref.isNotEmpty && !rawHref.startsWith('#')) {
+          next = next.merge(href: _absUrl(rawHref, base));
         }
     }
     return [for (final child in node.nodes) ...inline(child, next)];
@@ -406,7 +414,7 @@ List<RssBlock> parseHtmlBlocks(
         addInline(spans, kind, level: level, depth: quoteDepth);
         for (final child in node.children) {
           if (child.localName == 'img') {
-            final src = child.attributes['src'] ?? '';
+            final src = _absUrl(child.attributes['src'] ?? '', base);
             if (src.isNotEmpty) {
               blocks.add(
                 RssBlock(
@@ -464,7 +472,7 @@ List<RssBlock> parseHtmlBlocks(
                     _containerTags.contains(child.localName))) {
               walkBlock(child, depth: depth + 1, quoteDepth: quoteDepth);
             } else if (child is dom.Element && child.localName == 'img') {
-              final src = child.attributes['src'] ?? '';
+              final src = _absUrl(child.attributes['src'] ?? '', base);
               if (src.isNotEmpty) {
                 blocks.add(
                   RssBlock(
@@ -497,7 +505,7 @@ List<RssBlock> parseHtmlBlocks(
         blocks.add(RssBlock(kind: BlockKind.hr, ordinal: blocks.length));
         return;
       case 'img':
-        final src = node.attributes['src'] ?? '';
+        final src = _absUrl(node.attributes['src'] ?? '', base);
         if (src.isNotEmpty) {
           blocks.add(
             RssBlock(

@@ -170,6 +170,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 
 - 开 crawler **不回填旧文**：逐条 `GET /v1/entries/<id>/fetch-content?update_content=true`（不改已读状态），完成后必须抬 changed_at 让设备增量重拉：`UPDATE entries SET changed_at=now() WHERE feed_id=210 AND length(content)>1000`（2026-12-07 已对全部 10 篇执行，458~497 字符摘要 → 1.4万~4.8万全文）。
 - **不带 `update_content` 参数的 fetch-content 是只读试抓**（不落库），可先验证 readability 对该站有效再批量执行。
+- **fetch-content 不补相对地址**（上游行为，2026-12-07 实测）：readability 原页里的 `<img src="/x.jpg">`、`//cdn/x.jpg` 原样落库，Miniflux 代理改写只处理绝对地址 → 相对地址图在客户端必坏（代理请求都发不出去）。App 1.0.48 起 `parseHtmlBlocks` 以 articleLink 为 base 把 img src / video poster / 链接 href 补成绝对地址（协议相对补 https），服务器无需处理。
 - 刮回的全文尾部带主题模板的「邮件订阅/补货通知/未经允许不得转载」boilerplate，readability 默认规则去不掉，属可接受噪音；要精修再配 per-feed `scraper_rules`。
 - App 1.0.44 起 `[…]` 也列入截断标记（`html_plain.dart truncationMarkers`），此类摘要文章阅读页会显示「获取全文」按钮兜底；服务器开了 crawler 的源通常用不到。
 
