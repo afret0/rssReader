@@ -78,7 +78,17 @@ class _LinkLongPressRecognizer extends LongPressGestureRecognizer {
   }
 }
 
-enum BlockKind { paragraph, heading, listItem, quote, pre, hr, image, caption, video }
+enum BlockKind {
+  paragraph,
+  heading,
+  listItem,
+  quote,
+  pre,
+  hr,
+  image,
+  caption,
+  video,
+}
 
 class RssBlock {
   final BlockKind kind;
@@ -317,7 +327,8 @@ List<RssBlock> parseHtmlBlocks(
     return [for (final child in node.nodes) ...inline(child, next)];
   }
 
-  late final void Function(dom.Node node, {int depth, int quoteDepth}) walkBlock;
+  late final void Function(dom.Node node, {int depth, int quoteDepth})
+  walkBlock;
   void walkNodes(List<dom.Node> nodes, {int depth = 0, int quoteDepth = 0}) {
     var pending = <InlineSpan>[];
     void flush() {
@@ -385,8 +396,7 @@ List<RssBlock> parseHtmlBlocks(
     }
     if (tag == 'p' && weiboCardAdded) {
       final href = node.querySelector('a[href]')?.attributes['href'] ?? '';
-      if (node.text.trim().startsWith('视频无法显示') &&
-          isWeiboVideoPageUrl(href)) {
+      if (node.text.trim().startsWith('视频无法显示') && isWeiboVideoPageUrl(href)) {
         return;
       }
     }
@@ -567,8 +577,7 @@ List<RssBlock> parseHtmlBlocks(
       }
     } else if (prev != null && prev.kind == BlockKind.image) {
       posterIndex = i - 1;
-    } else if (i + 1 < blocks.length &&
-        blocks[i + 1].kind == BlockKind.image) {
+    } else if (i + 1 < blocks.length && blocks[i + 1].kind == BlockKind.image) {
       posterIndex = i + 1;
     }
     if (posterIndex < 0 && labelIndex < 0) {
@@ -639,8 +648,9 @@ class _ReaderPaneState extends State<ReaderPane> {
   late final ScrollController _scroll =
       widget.scrollController ?? ScrollController();
   final _holder = LinkCursorHolder();
-  late final _LinkLongPressRecognizer _linkLongPress =
-      _LinkLongPressRecognizer(hitLink: (pos) => _linkAt(pos) != null);
+  late final _LinkLongPressRecognizer _linkLongPress = _LinkLongPressRecognizer(
+    hitLink: (pos) => _linkAt(pos) != null,
+  );
   final List<GlobalKey> _paragraphKeys = [];
   List<RssBlock> _blocks = [];
   String? _parsedArticleId;
@@ -688,11 +698,15 @@ class _ReaderPaneState extends State<ReaderPane> {
       _scheduleAnchor();
       if (_scroll.hasClients) _scroll.jumpTo(0);
       _readFired = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _checkReadThreshold());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _checkReadThreshold(),
+      );
       setState(() {});
     }
     if (widget.readActive && !oldWidget.readActive) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _checkReadThreshold());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _checkReadThreshold(),
+      );
     }
   }
 
@@ -719,11 +733,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     }
     final box = _titleKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
-    final threshold = clampDouble(
-      box.size.height,
-      0,
-      position.maxScrollExtent,
-    );
+    final threshold = clampDouble(box.size.height, 0, position.maxScrollExtent);
     if (position.pixels >= threshold) {
       _readFired = true;
       widget.onReadThreshold!();
@@ -764,7 +774,8 @@ class _ReaderPaneState extends State<ReaderPane> {
     }
     final selected = store.selected;
     final idChanged = selected?.article.id != _parsedArticleId;
-    final contentChanged = selected != null &&
+    final contentChanged =
+        selected != null &&
         !identical(selected.article.contentHtml, _parsedContentHtml);
     if (idChanged || contentChanged) {
       _reparseIfNeeded();
@@ -1108,79 +1119,77 @@ class _ReaderPaneState extends State<ReaderPane> {
                   RssSpacing.lg,
                   RssSpacing.xxl,
                 ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: RssLayout.readerMaxMeasure,
-                    ),
-                    child: SelectionArea(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          KeyedSubtree(
-                            key: _titleKey,
-                            child: _titleWidget(article.title, article.link),
-                          ),
-                          const SizedBox(height: RssSpacing.sm),
-                          Row(
-                            children: [
-                              Text(
-                                fullTime(article.publishedAt),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: t.inkFaint,
-                                ),
-                              ),
-                              if (metaName.isNotEmpty) ...[
+                child: SelectionArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _measure(
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            KeyedSubtree(
+                              key: _titleKey,
+                              child: _titleWidget(article.title, article.link),
+                            ),
+                            const SizedBox(height: RssSpacing.sm),
+                            Row(
+                              children: [
                                 Text(
-                                  ' · ',
+                                  fullTime(article.publishedAt),
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: t.inkFaint,
                                   ),
                                 ),
-                                Flexible(
-                                  child: _FeedNameLink(
-                                    store: store,
-                                    feedId: selected.feed.id,
-                                    name: metaName,
+                                if (metaName.isNotEmpty) ...[
+                                  Text(
+                                    ' · ',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: t.inkFaint,
+                                    ),
                                   ),
-                                ),
+                                  Flexible(
+                                    child: _FeedNameLink(
+                                      store: store,
+                                      feedId: selected.feed.id,
+                                      name: metaName,
+                                    ),
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                          const SizedBox(height: RssSpacing.xl),
-                          Listener(
-                            onPointerUp: _onPointerUp,
-                            child: RawGestureDetector(
-                              behavior: HitTestBehavior.translucent,
-                              gestures: {
-                                TapGestureRecognizer:
-                                    GestureRecognizerFactoryWithHandlers<
-                                      TapGestureRecognizer
-                                    >(
-                                      () => TapGestureRecognizer(),
-                                      (r) =>
-                                          r.onSecondaryTapUp = _onSecondaryTap,
-                                    ),
-                                _LinkLongPressRecognizer:
-                                    GestureRecognizerFactoryWithHandlers<
-                                      _LinkLongPressRecognizer
-                                    >(
-                                      () => _linkLongPress,
-                                      (r) =>
-                                          r.onLongPressStart = _onLinkLongPress,
-                                    ),
-                              },
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: _bodyChildrenCached(t, article.id),
-                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: RssSpacing.xl),
+                          ],
+                        ),
                       ),
-                    ),
+                      Listener(
+                        onPointerUp: _onPointerUp,
+                        child: RawGestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          gestures: {
+                            TapGestureRecognizer:
+                                GestureRecognizerFactoryWithHandlers<
+                                  TapGestureRecognizer
+                                >(
+                                  () => TapGestureRecognizer(),
+                                  (r) => r.onSecondaryTapUp = _onSecondaryTap,
+                                ),
+                            _LinkLongPressRecognizer:
+                                GestureRecognizerFactoryWithHandlers<
+                                  _LinkLongPressRecognizer
+                                >(
+                                  () => _linkLongPress,
+                                  (r) => r.onLongPressStart = _onLinkLongPress,
+                                ),
+                          },
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: _bodyChildrenCached(t, article.id),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1191,9 +1200,8 @@ class _ReaderPaneState extends State<ReaderPane> {
     );
   }
 
-  Widget _maybeScrollbar(Widget child) => widget.pagerMode
-      ? child
-      : Scrollbar(controller: _scroll, child: child);
+  Widget _maybeScrollbar(Widget child) =>
+      widget.pagerMode ? child : Scrollbar(controller: _scroll, child: child);
 
   List<RssImageRef> _imageRefs(String articleId) => [
     for (final b in _blocks)
@@ -1230,7 +1238,8 @@ class _ReaderPaneState extends State<ReaderPane> {
     while (i < _blocks.length) {
       final block = _blocks[i];
       if (block.kind != BlockKind.image) {
-        widgets.add(_blockWidget(t, block, i));
+        final w = _blockWidget(t, block, i);
+        widgets.add(block.kind == BlockKind.video ? w : _measure(w));
         i++;
         continue;
       }
@@ -1242,31 +1251,35 @@ class _ReaderPaneState extends State<ReaderPane> {
       final startGlobal = globalImage;
       if (runLen == 1) {
         widgets.add(
-          Padding(
-            key: _paragraphKeys[i],
-            padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
-            child: _ImageBlock(
-              url: block.imageUrl,
-              tag: refs[startGlobal].tag,
-              capHeight: cap,
-              onLoaded: _onImageLoaded,
-              onOpen: (url) => _openLink(url),
-              onView: () => _openViewer(articleId, startGlobal),
+          _measure(
+            Padding(
+              key: _paragraphKeys[i],
+              padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+              child: _ImageBlock(
+                url: block.imageUrl,
+                tag: refs[startGlobal].tag,
+                capHeight: cap,
+                onLoaded: _onImageLoaded,
+                onOpen: (url) => _openLink(url),
+                onView: () => _openViewer(articleId, startGlobal),
+              ),
             ),
           ),
         );
       } else {
         widgets.add(
-          Padding(
-            key: _paragraphKeys[i],
-            padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
-            child: _ImageCarousel(
-              images: refs.sublist(startGlobal, startGlobal + runLen),
-              startIndex: startGlobal,
-              capHeight: cap,
-              onLoaded: _onImageLoaded,
-              onOpen: (url) => _openLink(url),
-              onView: (g) => _openViewer(articleId, g),
+          _measure(
+            Padding(
+              key: _paragraphKeys[i],
+              padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+              child: _ImageCarousel(
+                images: refs.sublist(startGlobal, startGlobal + runLen),
+                startIndex: startGlobal,
+                capHeight: cap,
+                onLoaded: _onImageLoaded,
+                onOpen: (url) => _openLink(url),
+                onView: (g) => _openViewer(articleId, g),
+              ),
             ),
           ),
         );
@@ -1276,6 +1289,13 @@ class _ReaderPaneState extends State<ReaderPane> {
     }
     return widgets;
   }
+
+  Widget _measure(Widget child) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
+      child: child,
+    ),
+  );
 
   void _onImageLoaded() {
     if (_needAnchor) _scheduleAnchor();
@@ -1690,10 +1710,7 @@ class _ImageBlockState extends State<_ImageBlock> {
 
 Widget _longImageBadge(RssTokens t) {
   return Container(
-    padding: const EdgeInsets.symmetric(
-      horizontal: RssSpacing.sm,
-      vertical: 2,
-    ),
+    padding: const EdgeInsets.symmetric(horizontal: RssSpacing.sm, vertical: 2),
     decoration: BoxDecoration(
       color: Colors.black.withValues(alpha: 0.55),
       borderRadius: BorderRadius.circular(999),
@@ -1791,7 +1808,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                           final displayH = n == null
                               ? 120.0
                               : targetW * n.height / n.width;
-                          final capped = n != null && displayH > widget.capHeight;
+                          final capped =
+                              n != null && displayH > widget.capHeight;
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
@@ -1846,29 +1864,26 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                           }
                                           return child;
                                         },
-                                    loadingBuilder:
-                                        (context, child, progress) {
-                                          if (progress == null) return child;
-                                          return Container(
-                                            height: 120,
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color: t.surfaceAlt,
-                                              borderRadius: RssRadius.field,
-                                            ),
-                                            child: const SizedBox(
-                                              width: 20,
-                                              height: 20,
-                                              child:
-                                                  CircularProgressIndicator(
-                                                    strokeWidth: 2,
-                                                  ),
-                                            ),
-                                          );
-                                        },
-                                    errorBuilder:
-                                        (context, error, stack) =>
-                                            imageErrorBadge(context),
+                                    loadingBuilder: (context, child, progress) {
+                                      if (progress == null) return child;
+                                      return Container(
+                                        height: 120,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: t.surfaceAlt,
+                                          borderRadius: RssRadius.field,
+                                        ),
+                                        child: const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    errorBuilder: (context, error, stack) =>
+                                        imageErrorBadge(context),
                                   ),
                                 ),
                               ),
@@ -2033,10 +2048,8 @@ class _FeedNameLinkState extends State<_FeedNameLink> {
   Future<void> _open() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => FeedManagePage(
-          store: widget.store,
-          focusFeedId: widget.feedId,
-        ),
+        builder: (_) =>
+            FeedManagePage(store: widget.store, focusFeedId: widget.feedId),
       ),
     );
   }

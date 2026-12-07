@@ -56,6 +56,7 @@ class AppStore extends ChangeNotifier {
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
+  static const videoWidthsKey = 'video.widths';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
@@ -81,6 +82,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerX = 1;
   double verticalPagerY = 1;
   bool pagerEnabled = true;
+  Map<String, double> videoWidths = {};
   bool imageProxyEnabled = true;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
@@ -192,6 +194,7 @@ class AppStore extends ChangeNotifier {
     verticalPagerX = verticalPager.$1;
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
+    videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
     imageProxyEnabledNotifier.value = imageProxyEnabled;
@@ -245,6 +248,21 @@ class AppStore extends ChangeNotifier {
     try {
       final list = jsonDecode(raw);
       return list is List ? list.whereType<String>().toSet() : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Map<String, double> _decodeVideoWidths(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final map = jsonDecode(raw);
+      if (map is! Map) return {};
+      return {
+        for (final e in map.entries)
+          if (e.key is String && e.value is num && e.value > 0)
+            e.key as String: (e.value as num).toDouble(),
+      };
     } catch (_) {
       return {};
     }
@@ -909,6 +927,12 @@ class AppStore extends ChangeNotifier {
   Future<void> setPagerEnabled(bool enabled) async {
     pagerEnabled = enabled;
     await db.writeSetting(pagerEnabledKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoWidth(String videoKey, double width) async {
+    videoWidths[videoKey] = width;
+    await db.writeSetting(videoWidthsKey, jsonEncode(videoWidths));
     _safeNotify();
   }
 

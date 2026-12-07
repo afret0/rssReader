@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import '../data/video_source.dart';
 import '../state/app_store.dart';
+import 'asset_resize.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -42,6 +43,9 @@ class _VideoBlockState extends State<VideoBlock>
   bool _controlsVisible = true;
   Ticker? _visibilityTicker;
   int _bootGen = 0;
+  final FocusNode _focus = FocusNode();
+  Timer? _hideTimer;
+  bool _lent = false;
 
   AppStore get store => widget.store;
   RssVideoRef get ref => widget.ref;
@@ -50,6 +54,7 @@ class _VideoBlockState extends State<VideoBlock>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_lent) return;
     if (!TickerMode.valuesOf(context).enabled) {
       final c = _controller;
       if (c != null && c.value.isPlaying) unawaited(c.pause());
@@ -58,6 +63,8 @@ class _VideoBlockState extends State<VideoBlock>
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
+    _focus.dispose();
     final c = _controller;
     if (c != null) {
       if (identical(_activeInlineController, c)) _activeInlineController = null;
@@ -104,6 +111,8 @@ class _VideoBlockState extends State<VideoBlock>
         _starting = false;
         _controlsVisible = true;
       });
+      _focus.requestFocus();
+      _restartHideTimer();
       await controller.play();
     } catch (e) {
       await controller?.dispose();
@@ -112,9 +121,8 @@ class _VideoBlockState extends State<VideoBlock>
         _controller = null;
         _starting = false;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('视频加载失败，已转浏览器打开')));
       unawaited(openRssLink(store, ref.pageUrl));
     }
   }
@@ -132,17 +140,56 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted) return;
     final playing = _controller?.value.isPlaying ?? false;
     if (playing) {
-      final ticker =
-          _visibilityTicker ??= createTicker((_) => _checkVisible());
+      final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
       if (!ticker.isActive) ticker.start();
+      if (!_lent && _controlsVisible && _hideTimer == null) {
+        _restartHideTimer();
+      }
     } else {
       _visibilityTicker?.stop();
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _controlsVisible = true;
     }
     setState(() {});
   }
 
+  void _restartHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      _hideTimer = null;
+      if (mounted && (_controller?.value.isPlaying ?? false)) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _pokeControls() {
+    if (!mounted) return;
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    if (_controller?.value.isPlaying ?? false) _restartHideTimer();
+  }
+
+  void _onSurfaceTap() {
+    _focus.requestFocus();
+    _pokeControls();
+    _togglePlay();
+  }
+
+  void _seekBy(Duration delta) {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    final target = c.value.position + delta;
+    final clamped = target < Duration.zero
+        ? Duration.zero
+        : (target > c.value.duration ? c.value.duration : target);
+    unawaited(c.seekTo(clamped));
+    _pokeControls();
+  }
+
   void _checkVisible() {
     final c = _controller;
+    if (_lent) return;
     if (!mounted || c == null || !c.value.isPlaying) return;
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return;
@@ -166,6 +213,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _togglePlay() {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
+    _pokeControls();
     if (c.value.isPlaying) {
       unawaited(c.pause());
     } else {
@@ -177,23 +225,16 @@ class _VideoBlockState extends State<VideoBlock>
   Future<void> _openFullscreen() async {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
-    final at = c.value.position;
-    await c.pause();
-    if (!mounted) return;
-    final result = await Navigator.of(context).push<Duration>(
+    setState(() => _lent = true);
+    await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => VideoViewerPage(
-          store: store,
-          ref: ref,
-          initialPosition: at,
-        ),
+        builder: (_) => VideoViewerPage(store: store, ref: ref, controller: c),
       ),
     );
     if (!mounted) return;
-    await c.seekTo(_clampPosition(c, result ?? at));
-    if (!mounted) return;
+    setState(() => _lent = false);
     _claimPlayback(c);
-    await c.play();
+    _pokeControls();
   }
 
   Future<void> _showMenu(Offset pos) async {
@@ -213,10 +254,45 @@ class _VideoBlockState extends State<VideoBlock>
 
   @override
   Widget build(BuildContext context) {
+    final videoKey = '${ref.provider.name}:${ref.id}';
+    return ResizableAssetBox(
+      assetId: videoKey,
+      storedWidth: store.videoWidths[videoKey],
+      onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
+      builder: (context, width) => _card(width),
+    );
+  }
+
+  Widget _card(double? width) {
     final c = _controller;
-    if (c != null && c.value.isInitialized) {
-      return SelectionContainer.disabled(child: _player(c));
-    }
+    final initialized = c != null && c.value.isInitialized;
+    final Widget body = initialized
+        ? SelectionContainer.disabled(child: _player(c, width))
+        : _poster(width);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _seekBy(const Duration(seconds: -5)),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _seekBy(const Duration(seconds: 5)),
+      },
+      child: Focus(
+        focusNode: _focus,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onHover: (_) => _pokeControls(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: initialized ? _onSurfaceTap : _onCardTap,
+            child: body,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _poster(double? stored) {
     final t = inkOf(context);
     final poster = ref.posterUrl;
     final body = poster.isEmpty
@@ -253,7 +329,7 @@ class _VideoBlockState extends State<VideoBlock>
           )
         : LayoutBuilder(
             builder: (context, constraints) {
-              final width = constraints.maxWidth;
+              final width = stored ?? constraints.maxWidth;
               return ClipRRect(
                 borderRadius: RssRadius.field,
                 child: SizedBox(
@@ -262,7 +338,9 @@ class _VideoBlockState extends State<VideoBlock>
                     alignment: Alignment.center,
                     children: [
                       ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: widget.capHeight),
+                        constraints: BoxConstraints(
+                          maxHeight: widget.capHeight,
+                        ),
                         child: RssFallbackImage(
                           url: poster,
                           width: width,
@@ -321,26 +399,15 @@ class _VideoBlockState extends State<VideoBlock>
               );
             },
           );
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _onCardTap,
-        child: body,
-      ),
-    );
+    return body;
   }
 
-  Widget _player(VideoPlayerController c) {
+  Widget _player(VideoPlayerController c, double? stored) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final aspect = c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio;
-        var width = constraints.maxWidth;
-        var height = width / aspect;
-        if (height > widget.capHeight) {
-          height = widget.capHeight;
-          width = height * aspect;
-        }
+        final width = stored ?? constraints.maxWidth;
+        final height = width / aspect;
         return Align(
           child: ClipRRect(
             borderRadius: RssRadius.field,
@@ -356,9 +423,7 @@ class _VideoBlockState extends State<VideoBlock>
                     Positioned.fill(
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => setState(
-                          () => _controlsVisible = !_controlsVisible,
-                        ),
+                        onTap: _onSurfaceTap,
                         onSecondaryTapUp: (d) =>
                             unawaited(_showMenu(d.globalPosition)),
                         onLongPressStart: (d) =>
@@ -396,60 +461,64 @@ class _VideoBlockState extends State<VideoBlock>
                         left: 0,
                         right: 0,
                         bottom: 0,
-                        child: Container(
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomCenter,
-                              end: Alignment.topCenter,
-                              colors: [Colors.black54, Colors.transparent],
+                        child: Listener(
+                          onPointerDown: (_) => _pokeControls(),
+                          onPointerMove: (_) => _pokeControls(),
+                          child: Container(
+                            decoration: const BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                colors: [Colors.black54, Colors.transparent],
+                              ),
                             ),
-                          ),
-                          padding: const EdgeInsets.fromLTRB(
-                            RssSpacing.sm,
-                            RssSpacing.lg,
-                            RssSpacing.sm,
-                            RssSpacing.xs,
-                          ),
-                          child: Row(
-                            children: [
-                              _ctrlButton(
-                                icon: c.value.isPlaying
-                                    ? Icons.pause
-                                    : Icons.play_arrow,
-                                label: c.value.isPlaying ? '暂停' : '播放',
-                                onTap: _togglePlay,
-                              ),
-                              const SizedBox(width: RssSpacing.xs),
-                              Text(
-                                '${_fmtVideoTime(c.value.position)} / '
-                                '${_fmtVideoTime(c.value.duration)}',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
+                            padding: const EdgeInsets.fromLTRB(
+                              RssSpacing.sm,
+                              RssSpacing.lg,
+                              RssSpacing.sm,
+                              RssSpacing.xs,
+                            ),
+                            child: Row(
+                              children: [
+                                _ctrlButton(
+                                  icon: c.value.isPlaying
+                                      ? Icons.pause
+                                      : Icons.play_arrow,
+                                  label: c.value.isPlaying ? '暂停' : '播放',
+                                  onTap: _togglePlay,
                                 ),
-                              ),
-                              const SizedBox(width: RssSpacing.sm),
-                              Expanded(
-                                child: VideoProgressIndicator(
-                                  c,
-                                  allowScrubbing: true,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: RssSpacing.sm,
-                                  ),
-                                  colors: const VideoProgressColors(
-                                    playedColor: Color(0xFF93C6A9),
-                                    bufferedColor: Colors.white30,
-                                    backgroundColor: Colors.white12,
+                                const SizedBox(width: RssSpacing.xs),
+                                Text(
+                                  '${_fmtVideoTime(c.value.position)} / '
+                                  '${_fmtVideoTime(c.value.duration)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: RssSpacing.xs),
-                              _ctrlButton(
-                                icon: Icons.fullscreen,
-                                label: '全屏播放',
-                                onTap: () => unawaited(_openFullscreen()),
-                              ),
-                            ],
+                                const SizedBox(width: RssSpacing.sm),
+                                Expanded(
+                                  child: VideoProgressIndicator(
+                                    c,
+                                    allowScrubbing: true,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: RssSpacing.sm,
+                                    ),
+                                    colors: const VideoProgressColors(
+                                      playedColor: Color(0xFF93C6A9),
+                                      bufferedColor: Colors.white30,
+                                      backgroundColor: Colors.white12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: RssSpacing.xs),
+                                _ctrlButton(
+                                  icon: Icons.fullscreen,
+                                  label: '全屏播放',
+                                  onTap: () => unawaited(_openFullscreen()),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -532,12 +601,14 @@ class VideoViewerPage extends StatefulWidget {
   final RssVideoRef ref;
   final VideoResolver? resolver;
   final Duration initialPosition;
+  final VideoPlayerController? controller;
   const VideoViewerPage({
     super.key,
     required this.store,
     required this.ref,
     this.resolver,
     this.initialPosition = Duration.zero,
+    this.controller,
   });
 
   @override
@@ -548,18 +619,29 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   VideoPlayerController? _controller;
   Object? _error;
   bool _controlsVisible = true;
+  bool _borrowed = false;
+  Timer? _hideTimer;
   final FocusNode _focus = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    unawaited(_boot());
+    final borrowed = widget.controller;
+    if (borrowed != null && borrowed.value.isInitialized) {
+      _borrowed = true;
+      _controller = borrowed;
+      borrowed.addListener(_onTick);
+      _restartHideTimer();
+    } else {
+      unawaited(_boot());
+    }
   }
 
   Future<void> _boot() async {
     VideoPlayerController? controller;
     try {
-      final resolver = widget.resolver ?? VideoResolver(widget.store.httpClient);
+      final resolver =
+          widget.resolver ?? VideoResolver(widget.store.httpClient);
       final stream = await resolver.resolve(widget.ref);
       if (!mounted) return;
       controller = VideoPlayerController.networkUrl(
@@ -581,34 +663,66 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
         await controller.seekTo(target);
         if (!mounted) return;
       }
+      _restartHideTimer();
       await controller.play();
     } catch (e) {
       await controller?.dispose();
       if (!mounted) return;
       setState(() => _error = e);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('视频加载失败，已转浏览器打开')));
       unawaited(openRssLink(widget.store, widget.ref.pageUrl));
       Navigator.of(context).maybePop();
     }
   }
 
   void _onTick() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final playing = _controller?.value.isPlaying ?? false;
+    if (playing) {
+      if (_controlsVisible && _hideTimer == null) _restartHideTimer();
+    } else {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _controlsVisible = true;
+    }
+    setState(() {});
+  }
+
+  void _restartHideTimer() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      _hideTimer = null;
+      if (mounted && (_controller?.value.isPlaying ?? false)) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _pokeControls() {
+    if (!mounted) return;
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    if (_controller?.value.isPlaying ?? false) _restartHideTimer();
+  }
+
+  void _onSurfaceTap() {
+    _pokeControls();
+    _togglePlay();
   }
 
   @override
   void dispose() {
+    _hideTimer?.cancel();
     _focus.dispose();
     _controller?.removeListener(_onTick);
-    _controller?.dispose();
+    if (!_borrowed) _controller?.dispose();
     super.dispose();
   }
 
   void _togglePlay() {
     final c = _controller;
     if (c == null) return;
+    _pokeControls();
     if (c.value.isPlaying) {
       c.pause();
     } else {
@@ -672,33 +786,35 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
           body: Stack(
             children: [
               Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () =>
-                      setState(() => _controlsVisible = !_controlsVisible),
-                  child: c == null
-                      ? Center(
-                          child: _error != null
-                              ? const Icon(
-                                  Icons.error_outline,
-                                  color: Colors.white38,
-                                  size: 40,
-                                )
-                              : const SizedBox(
-                                  width: 28,
-                                  height: 28,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white54,
+                child: MouseRegion(
+                  onHover: (_) => _pokeControls(),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _onSurfaceTap,
+                    child: c == null
+                        ? Center(
+                            child: _error != null
+                                ? const Icon(
+                                    Icons.error_outline,
+                                    color: Colors.white38,
+                                    size: 40,
+                                  )
+                                : const SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white54,
+                                    ),
                                   ),
-                                ),
-                        )
-                      : Center(
-                          child: AspectRatio(
-                            aspectRatio: c.value.aspectRatio,
-                            child: VideoPlayer(c),
+                          )
+                        : Center(
+                            child: AspectRatio(
+                              aspectRatio: c.value.aspectRatio,
+                              child: VideoPlayer(c),
+                            ),
                           ),
-                        ),
+                  ),
                 ),
               ),
               if (c != null && c.value.isBuffering)
@@ -719,11 +835,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   right: RssSpacing.sm,
                   child: Row(
                     children: [
-                      _barButton(
-                        icon: Icons.close,
-                        label: '关闭',
-                        onTap: _close,
-                      ),
+                      _barButton(icon: Icons.close, label: '关闭', onTap: _close),
                       const Spacer(),
                       Flexible(
                         child: Text(
@@ -751,39 +863,43 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   left: RssSpacing.sm,
                   right: RssSpacing.sm,
                   bottom: safe.bottom + RssSpacing.sm,
-                  child: Row(
-                    children: [
-                      _barButton(
-                        icon: c.value.isPlaying
-                            ? Icons.pause
-                            : Icons.play_arrow,
-                        label: c.value.isPlaying ? '暂停' : '播放',
-                        onTap: _togglePlay,
-                      ),
-                      const SizedBox(width: RssSpacing.sm),
-                      Text(
-                        '${_fmt(c.value.position)} / ${_fmt(c.value.duration)}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
+                  child: Listener(
+                    onPointerDown: (_) => _pokeControls(),
+                    onPointerMove: (_) => _pokeControls(),
+                    child: Row(
+                      children: [
+                        _barButton(
+                          icon: c.value.isPlaying
+                              ? Icons.pause
+                              : Icons.play_arrow,
+                          label: c.value.isPlaying ? '暂停' : '播放',
+                          onTap: _togglePlay,
                         ),
-                      ),
-                      const SizedBox(width: RssSpacing.sm),
-                      Expanded(
-                        child: VideoProgressIndicator(
-                          c,
-                          allowScrubbing: true,
-                          padding: const EdgeInsets.symmetric(
-                            vertical: RssSpacing.sm,
-                          ),
-                          colors: const VideoProgressColors(
-                            playedColor: Color(0xFF93C6A9),
-                            bufferedColor: Colors.white30,
-                            backgroundColor: Colors.white12,
+                        const SizedBox(width: RssSpacing.sm),
+                        Text(
+                          '${_fmt(c.value.position)} / ${_fmt(c.value.duration)}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: RssSpacing.sm),
+                        Expanded(
+                          child: VideoProgressIndicator(
+                            c,
+                            allowScrubbing: true,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: RssSpacing.sm,
+                            ),
+                            colors: const VideoProgressColors(
+                              playedColor: Color(0xFF93C6A9),
+                              bufferedColor: Colors.white30,
+                              backgroundColor: Colors.white12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
             ],
