@@ -1371,12 +1371,16 @@ class _ReaderPaneState extends State<ReaderPane> {
       case BlockKind.image:
         return const SizedBox.shrink();
       case BlockKind.video:
+        final video = block.video!;
         return Padding(
           key: key,
           padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
           child: VideoBlock(
+            key: ValueKey(
+              '${_parsedArticleId ?? ''}/${video.provider.name}/${video.id}',
+            ),
             store: store,
-            ref: block.video!,
+            ref: video,
             capHeight: MediaQuery.sizeOf(context).height * 0.8,
           ),
         );

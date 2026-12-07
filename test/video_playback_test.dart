@@ -927,6 +927,69 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('switching article rebuilds video block instead of old session', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'VideoTitle2',
+          link: const Value('https://www.douyin.com/video/222'),
+          contentHtml: const Value(
+            '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=b"></source></video>',
+          ),
+          publishedAt: 2,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        contains('https://www.douyin.com/aweme/v1/play/?video_id=a'),
+      );
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      await store.openArticle('mf-12');
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoPlayer), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        contains('https://www.douyin.com/aweme/v1/play/?video_id=b'),
+      );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('bilibili merged poster card plays inline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
