@@ -78,7 +78,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 链路：**App → frp 18080 / 局域网 8080 → nginx imgcache（8080）→ Miniflux（8082）→ Clash → 源站**。对外地址/端口全不变，frpc 不用改；nginx 只缓存 `/proxy/` 路径，API 与网页透传。
 
-- nginx（`imgcache.conf`）：`proxy_cache_valid 200 90d`、`inactive=90d`、`max_size=10g`（占满淘汰最久未用），`proxy_ignore_headers Cache-Control Expires`（否则 Miniflux 的 72h 头会把缓存压到 72h）；`proxy_cache_lock` 合并并发同图请求；`proxy_cache_use_stale` 源站抖动时供旧图；清掉客户端 `If-None-Match`（Miniflux 见到它直接回 304 不抓图，会毒化缓存）。响应带 `X-Cache-Status` 头可看 HIT/MISS/EXPIRED。
+- nginx（`imgcache.conf`）：`proxy_cache_valid 200 90d`、`inactive=90d`、`max_size=30g`（占满淘汰最久未用），`proxy_ignore_headers Cache-Control Expires`（否则 Miniflux 的 72h 头会把缓存压到 72h）；`proxy_cache_lock` 合并并发同图请求；`proxy_cache_use_stale` 源站抖动时供旧图；清掉客户端 `If-None-Match`（Miniflux 见到它直接回 304 不抓图，会毒化缓存）。响应带 `X-Cache-Status` 头可看 HIT/MISS/EXPIRED。
 - 预热：cron 每 10 分钟 `docker run --rm --network host -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/img_warm.py`（flock 防重叠），按 changed_at 增量扫新文章、GET 其 proxy URL 落缓存；单轮上限 3000 图，超出下轮继续；日志 `img_warm.log`。
 - **坑① UA 透传**：Miniflux 代理把客户端请求的 User-Agent 原样转发给源站，Cloudflare 图床（煎蛋镜像 img.toto.im / img.wangmoyu.com）**拒绝空 UA / python-urllib 等非浏览器 UA 回 403**（浏览器 UA 与 Miniflux 自身 UA 放行，已实测）。预热脚本必须带浏览器 UA；App 的 Dart HttpClient 不带 UA → Miniflux 用自身 UA → 放行；web 端浏览器 UA 同样放行。
 - **坑② crontab 文件必须尾换行**，否则 `crontab` 报 `missing newline before EOF` 拒装。
