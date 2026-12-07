@@ -617,20 +617,22 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(scopeArticleKey, id);
     if (markRead && !row.isRead) {
       await db.setRead(id, true);
-      _pushEntryStatus(int.parse(id.substring(3)), 'read');
+      await _pushEntryStatus(int.parse(id.substring(3)), 'read');
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
     _safeNotify();
   }
 
-  void _pushEntryStatus(int entryId, String status) {
+  Future<void> _pushEntryStatus(int entryId, String status) async {
+    final op = ReadOp.entry(entryId, status);
+    await db.appendReadOps([op]);
     unawaited(_serialized(() async {
       try {
         await minifluxClient().setEntriesStatus([entryId], status);
+        await db.removeReadOps([op]);
       } catch (e) {
-        await db.appendReadOps([ReadOp.entry(entryId, status)]);
-        debugPrint('skip, 已读推送失败转离线队列, entryId: $entryId, err: $e');
+        debugPrint('skip, 已读推送失败留离线队列, entryId: $entryId, err: $e');
       }
     }));
   }
@@ -643,14 +645,14 @@ class AppStore extends ChangeNotifier {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     await db.setStarred(id, target, nowMs);
     final entryId = int.parse(id.substring(3));
+    final op = ReadOp.star(entryId, target ? 'star' : 'unstar');
+    await db.appendReadOps([op]);
     unawaited(_serialized(() async {
       try {
         await minifluxClient().setEntriesStarred([entryId], target);
+        await db.removeReadOps([op]);
       } catch (e) {
-        await db.appendReadOps([
-          ReadOp.star(entryId, target ? 'star' : 'unstar'),
-        ]);
-        debugPrint('skip, 收藏推送失败转离线队列, entryId: $entryId, err: $e');
+        debugPrint('skip, 收藏推送失败留离线队列, entryId: $entryId, err: $e');
       }
     }));
     _patchItemStarred(id, target, target ? nowMs : 0);
@@ -692,7 +694,7 @@ class AppStore extends ChangeNotifier {
     final row = await db.articleById(id);
     if (row == null || row.isRead) return;
     await db.setRead(id, true);
-    _pushEntryStatus(int.parse(id.substring(3)), 'read');
+    await _pushEntryStatus(int.parse(id.substring(3)), 'read');
     _patchItemRead(id, true);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -709,7 +711,7 @@ class AppStore extends ChangeNotifier {
     if (row == null) return;
     final target = !row.isRead;
     await db.setRead(id, target);
-    _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
+    await _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
     _patchItemRead(id, target);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -739,7 +741,16 @@ class AppStore extends ChangeNotifier {
           row.isRead ? 'read' : 'unread',
         );
         final e = await client.entry(serverId);
-        await db.upsertArticle(articleCompanionOf(e, row.feedId));
+        await db.upsertArticle(articleCompanionOf(
+          e,
+          row.feedId,
+          starred: e.starred,
+          starredAt: e.starred
+              ? (row.starred && row.starredAt > 0
+                  ? row.starredAt
+                  : DateTime.now().millisecondsSinceEpoch)
+              : 0,
+        ));
         final fresh = await db.articleById(id);
         if (fresh == null) return;
         items = [
@@ -775,38 +786,45 @@ class AppStore extends ChangeNotifier {
       final categoryId = groupName == null
           ? null
           : feeds.where((f) => f.groupName == groupName).firstOrNull?.categoryId;
+      final entryOps = [
+        for (final id in changedIds)
+          ReadOp.entry(int.parse(id.substring(3)), 'read'),
+      ];
+      final useEntryOps = queryLower != null || starredOnly;
+      final scopeOp = feed != null
+          ? ReadOp.feed(feed.serverId)
+          : categoryId != null
+          ? ReadOp.category(categoryId)
+          : const ReadOp.user();
+      final ops = useEntryOps ? entryOps : [scopeOp];
+      await db.appendReadOps(ops);
       unawaited(_serialized(() async {
-        final entryOps = [
-          for (final id in changedIds)
-            ReadOp.entry(int.parse(id.substring(3)), 'read'),
-        ];
+        var remaining = ops.length;
         try {
           final client = minifluxClient();
-          if (queryLower != null || starredOnly) {
+          if (useEntryOps) {
             for (var i = 0; i < entryOps.length; i += 100) {
               final chunk = entryOps.skip(i).take(100).toList();
               await client.setEntriesStatus(
                 [for (final op in chunk) op.id],
                 'read',
               );
+              await db.removeReadOps(chunk);
+              remaining -= chunk.length;
             }
-          } else if (feed != null) {
-            await client.markFeedRead(feed.serverId);
-          } else if (categoryId != null) {
-            await client.markCategoryRead(categoryId);
           } else {
-            await client.markUserRead(await client.userId());
+            if (feed != null) {
+              await client.markFeedRead(feed.serverId);
+            } else if (categoryId != null) {
+              await client.markCategoryRead(categoryId);
+            } else {
+              await client.markUserRead(await client.userId());
+            }
+            await db.removeReadOps([scopeOp]);
+            remaining = 0;
           }
         } catch (e) {
-          final ops = queryLower != null || starredOnly
-              ? entryOps
-              : feed != null
-              ? [ReadOp.feed(feed.serverId)]
-              : categoryId != null
-              ? [ReadOp.category(categoryId)]
-              : [const ReadOp.user()];
-          await db.appendReadOps(ops);
-          debugPrint('skip, 全部已读推送失败转离线队列, count: ${ops.length}, err: $e');
+          debugPrint('skip, 全部已读推送失败留离线队列, count: $remaining, err: $e');
         }
       }));
     }

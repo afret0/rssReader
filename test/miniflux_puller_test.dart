@@ -395,4 +395,115 @@ void main() {
     ]);
     expect(await db.pendingReadOps(), isEmpty);
   });
+
+  test('entries paging requests desc order, star baseline requests id asc',
+      () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    server.addEntry(feedId: fid, starred: true);
+
+    await puller.pull(client);
+
+    final gets = server.requests
+        .where((r) => r.method == 'GET' && r.url.path == '/v1/entries')
+        .toList();
+    final incremental =
+        gets.where((r) => r.url.queryParameters['starred'] != 'true');
+    expect(incremental, isNotEmpty);
+    for (final r in incremental) {
+      expect(r.url.queryParameters['order'], 'changed_at');
+      expect(r.url.queryParameters['direction'], 'desc');
+    }
+    final baseline =
+        gets.firstWhere((r) => r.url.queryParameters['starred'] == 'true');
+    expect(baseline.url.queryParameters['order'], 'id');
+    expect(baseline.url.queryParameters['direction'], 'asc');
+  });
+
+  test('shield keeps mid-pull local read/star against stale server snapshot',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(
+      feedId: fid,
+      status: 'unread',
+      changedAtMs: now - 1000,
+    );
+    await puller.pull(client);
+    expect((await db.articleById('mf-$eid'))!.isRead, false);
+
+    server.entriesGetDelay = const Duration(milliseconds: 300);
+    final pulling = puller.pull(client);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await db.setRead('mf-$eid', true);
+    await db.setStarred('mf-$eid', true, now);
+    await db.appendReadOps([
+      ReadOp.entry(eid, 'read'),
+      ReadOp.star(eid, 'star'),
+    ]);
+    await pulling;
+
+    final row = (await db.articleById('mf-$eid'))!;
+    expect(row.isRead, true);
+    expect(row.starred, true);
+    expect(row.starredAt, now);
+    expect((await db.pendingReadOps()).length, 2);
+    expect(server.entries[eid]!['status'], 'unread');
+  });
+
+  test('shield: pending mark-user-read keeps local reads during pull',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(
+      feedId: fid,
+      status: 'unread',
+      changedAtMs: now - 1000,
+    );
+    await puller.pull(client);
+
+    server.entriesGetDelay = const Duration(milliseconds: 300);
+    final pulling = puller.pull(client);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await db.setRead('mf-$eid', true);
+    await db.appendReadOps([const ReadOp.user()]);
+    await pulling;
+
+    expect((await db.articleById('mf-$eid'))!.isRead, true);
+  });
+
+  test('no shield without queued ops: server snapshot wins on divergence',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(
+      feedId: fid,
+      status: 'unread',
+      changedAtMs: now - 1000,
+    );
+    await puller.pull(client);
+    await db.setRead('mf-$eid', true);
+
+    await puller.pull(client);
+
+    expect((await db.articleById('mf-$eid'))!.isRead, false);
+  });
+
+  test('flush removes only pushed prefix, concurrent append survives',
+      () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final e1 = server.addEntry(feedId: fid);
+    final e2 = server.addEntry(feedId: fid);
+    await db.appendReadOps([ReadOp.entry(e1, 'read')]);
+
+    server.entriesPutDelay = const Duration(milliseconds: 300);
+    final flushing = puller.flushReadOps(client);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await db.appendReadOps([ReadOp.entry(e2, 'read')]);
+    await flushing;
+
+    expect(server.entries[e1]!['status'], 'read');
+    expect(server.entries[e2]!['status'], 'unread');
+    final left = await db.pendingReadOps();
+    expect(left.single.id, e2);
+  });
 }

@@ -102,6 +102,38 @@ void main() {
     await db.close();
   });
 
+  test('取全文保留收藏状态与 starredAt 计时', () async {
+    final db = AppDb(NativeDatabase.memory());
+    final server = FakeMinifluxServer();
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(
+      feedId: fid,
+      title: '文',
+      content: truncatedHtml,
+      starred: true,
+    );
+    server.fullContent[eid] = fullHtml;
+    await store.refreshAll(manual: true);
+    final before = (await db.articleById('mf-$eid'))!;
+    expect(before.starred, true);
+    expect(before.starredAt, greaterThan(0));
+
+    await store.fetchFullContent('mf-$eid');
+
+    final after = (await db.articleById('mf-$eid'))!;
+    expect(after.contentHtml, fullHtml);
+    expect(after.starred, true);
+    expect(after.starredAt, before.starredAt);
+
+    store.dispose();
+    await db.close();
+  });
+
   testWidgets('仅疑似摘要显示取全文按钮，点击后全文替换且按钮消失', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;

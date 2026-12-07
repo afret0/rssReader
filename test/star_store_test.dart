@@ -52,7 +52,7 @@ void main() {
     expect(store.items.single.article.starred, true);
     await _until(() async => server.entries[eid]!['starred'] == true);
     await _until(() async => store.starredCount == 1);
-    expect(await db.pendingReadOps(), isEmpty);
+    await _until(() async => (await db.pendingReadOps()).isEmpty);
 
     await store.toggleStar('mf-$eid');
 
@@ -60,7 +60,7 @@ void main() {
     expect((await db.articleById('mf-$eid'))!.starredAt, 0);
     await _until(() async => server.entries[eid]!['starred'] == false);
     await _until(() async => store.starredCount == 0);
-    expect(await db.pendingReadOps(), isEmpty);
+    await _until(() async => (await db.pendingReadOps()).isEmpty);
   });
 
   test('toggleStar push failure queues star op, local stays optimistic',
@@ -158,5 +158,48 @@ void main() {
     await store2.init();
     expect(store2.starRetentionDays, starRetentionDefaultDays);
     store2.dispose();
+  });
+
+  test('openArticle read op durable before push, pull cannot revert it',
+      () async {
+    final eid = server.addEntry(feedId: fid);
+    await store.refreshAll(manual: true);
+
+    server.entriesGetDelay = const Duration(milliseconds: 300);
+    final pulling = store.refreshAll(manual: true);
+    await store.openArticle('mf-$eid');
+
+    final queued = await db.pendingReadOps();
+    expect(queued.single.kind, 'entry');
+    expect(queued.single.id, eid);
+    expect(queued.single.status, 'read');
+
+    await pulling;
+    expect((await db.articleById('mf-$eid'))!.isRead, true);
+    await _until(() async => server.entries[eid]!['status'] == 'read');
+    await _until(() async => (await db.pendingReadOps()).isEmpty);
+  });
+
+  test('markAllReadInScope feed op durable before push, cleared after',
+      () async {
+    server.addEntry(feedId: fid);
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope(ScopeKind.feed, feedId: 'mf-$fid'));
+
+    server.entriesGetDelay = const Duration(milliseconds: 300);
+    final pulling = store.refreshAll(manual: true);
+    final n = await store.markAllReadInScope();
+
+    expect(n, 1);
+    final queued = await db.pendingReadOps();
+    expect(queued.single.kind, 'feed');
+    expect(queued.single.id, fid);
+
+    await pulling;
+    await _until(() async => (await db.pendingReadOps()).isEmpty);
+    final put = server.requests.firstWhere(
+      (r) => r.method == 'PUT' && r.url.path == '/v1/feeds/$fid/mark-all-as-read',
+    );
+    expect(put.method, 'PUT');
   });
 }

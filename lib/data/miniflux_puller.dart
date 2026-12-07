@@ -23,6 +23,7 @@ class PullSummary {
 ArticlesCompanion articleCompanionOf(
   MinifluxEntry e,
   String localFeedId, {
+  bool? isRead,
   bool starred = false,
   int starredAt = 0,
 }) => ArticlesCompanion.insert(
@@ -37,10 +38,36 @@ ArticlesCompanion articleCompanionOf(
   publishedAt: e.publishedAtMs,
   fetchedAt: e.createdAtMs > 0 ? e.createdAtMs : e.publishedAtMs,
   changedAt: Value(e.changedAtMs),
-  isRead: Value(e.isRead),
+  isRead: Value(isRead ?? e.isRead),
   starred: Value(starred),
   starredAt: Value(starredAt),
 );
+
+class _PendingShield {
+  final Set<int> entries = {};
+  final Set<int> stars = {};
+  final Set<int> feeds = {};
+  final Set<int> categories = {};
+  bool user = false;
+
+  _PendingShield(List<ReadOp> ops) {
+    for (final op in ops) {
+      switch (op.kind) {
+        case 'entry':
+          entries.add(op.id);
+        case 'star':
+          stars.add(op.id);
+        case 'feed':
+          feeds.add(op.id);
+        case 'category':
+          categories.add(op.id);
+        case 'user':
+          user = true;
+      }
+    }
+  }
+
+}
 
 class MinifluxPuller {
   final AppDb db;
@@ -98,11 +125,13 @@ class MinifluxPuller {
     var maxChanged = cursor;
     var offset = 0;
     var pages = 0;
+    var shield = _PendingShield(await db.pendingReadOps());
     while (true) {
       final page = await client.entriesPage(
         offset: offset,
         changedAfterMs: cursor > 0 ? cursor : null,
         feedId: feedId,
+        direction: 'desc',
       );
       pages++;
       for (final e in page.entries) {
@@ -117,7 +146,26 @@ class MinifluxPuller {
         }
         final id = 'mf-${e.id}';
         final existing = await db.articleById(id);
-        final starredAt = e.starred
+        var isRead = e.isRead;
+        var starred = e.starred;
+        if (existing != null &&
+            (existing.isRead != isRead || existing.starred != starred)) {
+          shield = _PendingShield(await db.pendingReadOps());
+          final keepRead = shield.user ||
+              shield.entries.contains(e.id) ||
+              shield.feeds.contains(e.feedId) ||
+              shield.categories
+                  .contains(localByServerId[e.feedId]?.categoryId);
+          final keepStar = shield.stars.contains(e.id);
+          if (keepRead) isRead = existing.isRead;
+          if (keepStar) starred = existing.starred;
+          if ((keepRead && existing.isRead != e.isRead) ||
+              (keepStar && existing.starred != e.starred)) {
+            debugPrint(
+                'skip, 服务器快照与本地分歧且有在途操作, 保留本地状态, entryId: ${e.id}, serverRead: ${e.isRead}, localRead: ${existing.isRead}, serverStar: ${e.starred}, localStar: ${existing.starred}');
+          }
+        }
+        final starredAt = starred
             ? (existing != null && existing.starred && existing.starredAt > 0
                 ? existing.starredAt
                 : nowMs)
@@ -125,7 +173,8 @@ class MinifluxPuller {
         await db.upsertArticle(articleCompanionOf(
           e,
           localFeedId,
-          starred: e.starred,
+          isRead: isRead,
+          starred: starred,
           starredAt: starredAt,
         ));
         if (existing != null) {
@@ -176,7 +225,12 @@ class MinifluxPuller {
     var pages = 0;
     var count = 0;
     while (true) {
-      final page = await client.entriesPage(offset: offset, starredOnly: true);
+      final page = await client.entriesPage(
+        offset: offset,
+        starredOnly: true,
+        order: 'id',
+        direction: 'asc',
+      );
       for (final e in page.entries) {
         final localFeedId = feedRows[e.feedId];
         if (localFeedId == null) {
@@ -224,14 +278,14 @@ class MinifluxPuller {
     final ids = [for (final a in expired) int.parse(a.id.substring(3))];
     for (var i = 0; i < ids.length; i += statusBatchLimit) {
       final chunk = ids.skip(i).take(statusBatchLimit).toList();
+      final ops = [for (final id in chunk) ReadOp.star(id, 'unstar')];
+      await db.appendReadOps(ops);
       try {
         await client.setEntriesStarred(chunk, false);
+        await db.removeReadOps(ops);
       } catch (e) {
-        await db.appendReadOps([
-          for (final id in chunk) ReadOp.star(id, 'unstar'),
-        ]);
         debugPrint(
-            'skip, 收藏过期取消推送失败转离线队列, count: ${chunk.length}, err: $e');
+            'skip, 收藏过期取消推送失败留离线队列, count: ${chunk.length}, err: $e');
       }
       for (final id in chunk) {
         await db.setStarred('mf-$id', false, 0);
@@ -246,6 +300,7 @@ class MinifluxPuller {
     if (ops.isEmpty) return;
     var flushed = 0;
     while (flushed < ops.length) {
+      final stepStart = flushed;
       final op = ops[flushed];
       switch (op.kind) {
         case 'entry':
@@ -282,7 +337,7 @@ class MinifluxPuller {
           await client.markUserRead(await client.userId());
           flushed++;
       }
-      await db.setReadOps(ops.sublist(flushed));
+      await db.removeFirstReadOps(flushed - stepStart);
     }
     debugPrint('done, 离线已读操作补推完成, count: ${ops.length}');
   }

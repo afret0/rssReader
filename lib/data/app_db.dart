@@ -571,18 +571,57 @@ class AppDb extends _$AppDb {
     }
   }
 
-  Future<void> appendReadOps(List<ReadOp> ops) async {
-    if (ops.isEmpty) return;
-    final all = [...await pendingReadOps(), ...ops];
-    await writeSetting(
-      pendingReadsKey,
-      jsonEncode([for (final op in all) op.toJson()]),
-    );
+  Future<void> _readOpsLocked = Future.value();
+
+  Future<T> _withReadOpsLock<T>(Future<T> Function() body) {
+    final run = _readOpsLocked.then((_) => body());
+    _readOpsLocked = run.then((_) {}, onError: (_) {});
+    return run;
   }
 
-  Future<void> setReadOps(List<ReadOp> ops) => writeSetting(
+  Future<void> appendReadOps(List<ReadOp> ops) {
+    if (ops.isEmpty) return Future.value();
+    return _withReadOpsLock(() async {
+      final all = [...await pendingReadOps(), ...ops];
+      await writeSetting(
         pendingReadsKey,
-        jsonEncode([for (final op in ops) op.toJson()]),
+        jsonEncode([for (final op in all) op.toJson()]),
+      );
+    });
+  }
+
+  Future<void> removeFirstReadOps(int count) {
+    if (count <= 0) return Future.value();
+    return _withReadOpsLock(() async {
+      final all = await pendingReadOps();
+      await writeSetting(
+        pendingReadsKey,
+        jsonEncode([for (final op in all.skip(count)) op.toJson()]),
+      );
+    });
+  }
+
+  Future<void> removeReadOps(List<ReadOp> ops) {
+    if (ops.isEmpty) return Future.value();
+    return _withReadOpsLock(() async {
+      final all = await pendingReadOps();
+      for (final op in ops) {
+        final i = all.indexWhere((e) =>
+            e.kind == op.kind && e.id == op.id && e.status == op.status);
+        if (i >= 0) all.removeAt(i);
+      }
+      await writeSetting(
+        pendingReadsKey,
+        jsonEncode([for (final op in all) op.toJson()]),
+      );
+    });
+  }
+
+  Future<void> setReadOps(List<ReadOp> ops) => _withReadOpsLock(
+        () => writeSetting(
+          pendingReadsKey,
+          jsonEncode([for (final op in ops) op.toJson()]),
+        ),
       );
 
   Future<void> wipeMirror() async {

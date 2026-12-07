@@ -20,6 +20,8 @@ class FakeMinifluxServer {
   int? failStatus;
   String? failPathPrefix;
   Duration fetchContentDelay = Duration.zero;
+  Duration entriesGetDelay = Duration.zero;
+  Duration entriesPutDelay = Duration.zero;
   String? importedOpml;
   String exportBody = '<opml version="2.0"><body/></opml>';
 
@@ -148,6 +150,9 @@ class FakeMinifluxServer {
       return http.Response('', 204);
     }
     if (method == 'GET' && path == '/v1/entries') {
+      if (entriesGetDelay > Duration.zero) {
+        await Future<void>.delayed(entriesGetDelay);
+      }
       final q = req.url.queryParameters;
       final changedAfter = int.tryParse(q['changed_after'] ?? '');
       final feedFilter = int.tryParse(q['feed_id'] ?? '');
@@ -161,12 +166,18 @@ class FakeMinifluxServer {
           if (changed ~/ 1000 <= changedAfter) return false;
         }
         return true;
-      }).toList()
-        ..sort(
-          (a, b) => (a['changed_at'] as String).compareTo(
-            b['changed_at'] as String,
-          ),
-        );
+      }).toList();
+      final order = q['order'] ?? 'changed_at';
+      final desc = q['direction'] == 'desc';
+      rows.sort((a, b) {
+        final primary = order == 'id'
+            ? (a['id'] as num).compareTo(b['id'] as num)
+            : (a['changed_at'] as String).compareTo(b['changed_at'] as String);
+        final cmp = primary != 0
+            ? primary
+            : (a['id'] as num).compareTo(b['id'] as num);
+        return desc ? -cmp : cmp;
+      });
       final total = rows.length;
       final offset = int.tryParse(q['offset'] ?? '0') ?? 0;
       final limit = int.tryParse(q['limit'] ?? '100') ?? 100;
@@ -174,6 +185,9 @@ class FakeMinifluxServer {
       return _json({'total': total, 'entries': rows});
     }
     if (method == 'PUT' && path == '/v1/entries') {
+      if (entriesPutDelay > Duration.zero) {
+        await Future<void>.delayed(entriesPutDelay);
+      }
       final body = _body(req);
       for (final id in (body['entry_ids'] as List).cast<num>()) {
         final e = entries[id.toInt()];

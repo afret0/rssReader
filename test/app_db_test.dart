@@ -257,6 +257,37 @@ void main() {
     expect(salvaged.single.status, 'unstar');
   });
 
+  test('queue removal: prefix count, by-value one occurrence, misses ignored',
+      () async {
+    await db.appendReadOps([
+      const ReadOp.entry(11, 'read'),
+      const ReadOp.entry(12, 'read'),
+      const ReadOp.star(11, 'star'),
+      const ReadOp.entry(13, 'read'),
+      const ReadOp.entry(13, 'read'),
+    ]);
+    await db.removeFirstReadOps(2);
+    expect(
+      (await db.pendingReadOps()).map((o) => '${o.kind}:${o.id}').toList(),
+      ['star:11', 'entry:13', 'entry:13'],
+    );
+    await db.removeReadOps([const ReadOp.entry(13, 'read')]);
+    expect(
+      (await db.pendingReadOps()).map((o) => '${o.kind}:${o.id}').toList(),
+      ['star:11', 'entry:13'],
+    );
+    await db.removeReadOps([
+      const ReadOp.entry(99, 'read'),
+      const ReadOp.star(11, 'unstar'),
+    ]);
+    expect((await db.pendingReadOps()).length, 2);
+    await db.removeReadOps([
+      const ReadOp.star(11, 'star'),
+      const ReadOp.entry(13, 'read'),
+    ]);
+    expect(await db.pendingReadOps(), isEmpty);
+  });
+
   test('setStarred roundtrip, starredOnly pages and count stream', () async {
     await addFeed('f1');
     await addArticle('a1', publishedAt: 3);

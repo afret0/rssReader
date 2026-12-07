@@ -205,12 +205,14 @@ class MinifluxClient {
     int? changedAfterMs,
     int? feedId,
     bool starredOnly = false,
+    String order = 'changed_at',
+    String direction = 'asc',
   }) async {
     final resp = await _send('GET', '/v1/entries', query: {
       'limit': '$entryPageLimit',
       'offset': '$offset',
-      'order': 'changed_at',
-      'direction': 'asc',
+      'order': order,
+      'direction': direction,
       if (changedAfterMs != null)
         'changed_after': '${changedAfterMs ~/ 1000}',
       if (feedId != null) 'feed_id': '$feedId',
