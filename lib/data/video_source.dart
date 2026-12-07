@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'bili_manifest.dart';
+import 'bili_relay.dart';
 
 enum VideoProvider { weibo, bilibili, douyin }
 
@@ -382,9 +383,18 @@ class VideoResolver {
     final a = audios.first;
     final vBase = v['segment_base'] as Map?;
     final aBase = a['segment_base'] as Map?;
-    final vUrl = (v['base_url'] ?? v['baseUrl']) as String? ?? '';
-    final aUrl = (a['base_url'] ?? a['baseUrl']) as String? ?? '';
-    if (vBase == null || aBase == null || vUrl.isEmpty || aUrl.isEmpty) {
+    final vUrls = _biliCdnUrlL(v);
+    final aUrls = _biliCdnUrlL(a);
+    if (vBase == null || aBase == null || vUrls.isEmpty || aUrls.isEmpty) {
+      return null;
+    }
+    final String vUrl;
+    final String aUrl;
+    try {
+      await biliRelay.ensureStarted();
+      vUrl = biliRelay.register(vUrls);
+      aUrl = biliRelay.register(aUrls);
+    } catch (_) {
       return null;
     }
     final acceptQ = (playData?['accept_quality'] as List?) ?? const [];
@@ -417,6 +427,20 @@ class VideoResolver {
       manifestPath: path,
     );
   }
+}
+
+List<String> _biliCdnUrlL(Map r) {
+  final out = <String>[];
+  void add(Object? u) {
+    if (u is String && u.startsWith('https://') && !out.contains(u)) {
+      out.add(u);
+    }
+  }
+
+  add(r['base_url'] ?? r['baseUrl']);
+  final backup = r['backup_url'] ?? r['backupUrl'];
+  if (backup is List) backup.forEach(add);
+  return out;
 }
 
 String _biliMpdUrl(String url) => url.replaceAll('&', '&amp;amp;');

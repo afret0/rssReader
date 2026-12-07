@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/bili_relay.dart';
 import 'package:rss_reader/data/video_source.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/reader.dart';
@@ -163,6 +164,13 @@ const _biliHtml =
     '<br/><img src="https://example.com/cover.jpg"/><br/>干物妹派对，启动！';
 
 void main() {
+  setUpAll(() async {
+    await biliRelay.ensureStarted();
+  });
+  tearDownAll(() async {
+    await biliRelay.close();
+  });
+
   group('id extraction', () {
     test('weibo bid from post links', () {
       expect(
@@ -1534,8 +1542,21 @@ void main() {
       final mpd = File(path).readAsStringSync();
       expect(mpd, contains('avc1.640033'));
       expect(mpd, isNot(contains('hev1')));
-      expect(mpd, contains('v112avc.m4s?e=1&amp;amp;upsig=b'));
-      expect(mpd, contains('a192.m4s?e=1&amp;amp;upsig=e'));
+      expect(mpd, isNot(contains('cdn.example')));
+      final baseUrls = RegExp(
+        r'<BaseURL>(.*?)</BaseURL>',
+      ).allMatches(mpd).map((m) => m.group(1)!).toList();
+      expect(baseUrls, hasLength(2));
+      for (final u in baseUrls) {
+        expect(u, startsWith('http://127.0.0.1:'));
+      }
+      expect(biliRelay.debugRegistered(baseUrls[0]), [
+        'https://cdn.example/v112avc.m4s?e=1&upsig=b',
+        'https://cdn.example/v112avc-backup.m4s?e=1&upsig=b2',
+      ]);
+      expect(biliRelay.debugRegistered(baseUrls[1]), [
+        'https://cdn.example/a192.m4s?e=1&upsig=e',
+      ]);
       expect(mpd, contains('indexRange="1082-1629"'));
       expect(mpd, contains('Initialization range="0-1081"'));
       expect(mpd, contains('mediaPresentationDuration="PT212.393S"'));
@@ -1556,7 +1577,10 @@ void main() {
         if (f.existsSync()) f.deleteSync();
       });
       final mpd = File(path).readAsStringSync();
-      expect(mpd, contains('v80.m4s'));
+      final baseUrls = RegExp(
+        r'<BaseURL>(.*?)</BaseURL>',
+      ).allMatches(mpd).map((m) => m.group(1)!).toList();
+      expect(biliRelay.debugRegistered(baseUrls[0])!.first, contains('v80.m4s'));
       expect(mpd, contains('avc1.640032'));
       expect(mpd, isNot(contains('v112')));
     });
@@ -1601,6 +1625,50 @@ void main() {
       );
       expect(stream.url, 'https://cdn.example/fallback.mp4');
       expect(stream.manifestPath, isNull);
+    });
+  });
+
+  group('bili relay', () {
+    test('attaches browser headers, forwards range, fails over 403', () async {
+      final prevOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      final seen = <HttpRequest>[];
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstream.listen((req) async {
+        seen.add(req);
+        if (req.uri.path == '/bad') {
+          req.response.statusCode = 403;
+          await req.response.close();
+          return;
+        }
+        req.response.statusCode = 206;
+        req.response.headers.set('content-range', 'bytes 0-1/100');
+        req.response.add([1, 2]);
+        await req.response.close();
+      });
+      final relay = BiliRelay();
+      await relay.ensureStarted();
+      final url = relay.register([
+        'http://127.0.0.1:${upstream.port}/bad',
+        'http://127.0.0.1:${upstream.port}/good',
+      ]);
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('range', 'bytes=0-1');
+      final resp = await req.close();
+      expect(resp.statusCode, 206);
+      expect(resp.headers.value('content-range'), 'bytes 0-1/100');
+      final bytes = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+      expect(bytes, [1, 2]);
+      expect(seen.map((r) => r.uri.path), ['/bad', '/good']);
+      final good = seen[1];
+      expect(good.headers.value('user-agent'), contains('Mozilla/5.0'));
+      expect(good.headers.value('referer'), 'https://www.bilibili.com');
+      expect(good.headers.value('range'), 'bytes=0-1');
+      client.close(force: true);
+      await relay.close();
+      await upstream.close(force: true);
+      HttpOverrides.global = prevOverrides;
     });
   });
 
@@ -1674,6 +1742,9 @@ Map<String, dynamic> _biliDashPayload() => {
           'height': 1080,
           'frame_rate': '30',
           'base_url': 'https://cdn.example/v112avc.m4s?e=1&upsig=b',
+          'backup_url': [
+            'https://cdn.example/v112avc-backup.m4s?e=1&upsig=b2',
+          ],
           'segment_base': {
             'initialization': '0-1081',
             'index_range': '1082-1629',
