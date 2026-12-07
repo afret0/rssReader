@@ -391,6 +391,12 @@ void main() {
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
 
+    await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(120);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-3');
+
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
@@ -652,6 +658,58 @@ void main() {
     await tester.pump();
     expect(store.selectedArticleId, 'mf-1');
     expect(inner().position.pixels, 0);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop wheel flips after idle without frames', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await store.openArticle('mf-1');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find.descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          ),
+        )
+        .controller!;
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(ReaderPane)),
+          scrollDelta: Offset(0, dy),
+        ),
+      );
+      await tester.pump();
+    }
+
+    inner().jumpTo(inner().position.maxScrollExtent);
+    await tester.pump();
+
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
+
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-3');
+
+    await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(-120);
+    expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

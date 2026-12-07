@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:clock/clock.dart';
 
 import '../data/app_db.dart';
 import '../state/app_store.dart';
@@ -54,7 +54,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   static const double _flingVelocity = 800;
   static const double _commitFraction = 0.25;
   static const int _protectMs = 500;
-  static const int _wheelBurstGapMs = 300;
+  static const int _wheelBurstGapMs = 150;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -65,24 +65,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   ScrollPosition? _dragPosition;
   bool _dragOnPage = false;
   double _pageDragStart = 0;
-  Duration _protectUntil = Duration.zero;
-  Duration _frameTs = Duration.zero;
-  Duration? _lastWheelTs;
+  DateTime _protectUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime? _lastWheelTs;
   bool _wheelBurstEdgeDown = false;
   bool _wheelBurstEdgeUp = false;
 
-  Duration get _frameNow {
-    final binding = WidgetsBinding.instance;
-    if (binding.schedulerPhase != SchedulerPhase.idle) {
-      _frameTs = binding.currentFrameTimeStamp;
-    }
-    return _frameTs;
-  }
-
-  void _trackFrame(Duration ts) {
-    _frameTs = ts;
-    if (mounted) WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
-  }
   bool _extending = false;
   bool _noMore = false;
 
@@ -110,7 +97,6 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _page = PageController(initialPage: start);
     _noMore = !store.hasMore;
     store.addListener(_onStore);
-    WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
     if (_items.isNotEmpty &&
         store.selectedArticleId != _items[start].article.id) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -253,7 +239,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _maybeExtend(index);
   }
 
-  bool get _protected => _frameNow < _protectUntil;
+  bool get _protected => clock.now().isBefore(_protectUntil);
 
   void _snapTo(int target, {bool protect = false}) {
     final position = _page.position;
@@ -270,7 +256,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
           )
           .then((_) {
             if (mounted && protect) {
-              _protectUntil = _frameNow + const Duration(milliseconds: _protectMs);
+              _protectUntil = clock.now().add(
+                const Duration(milliseconds: _protectMs),
+              );
             }
           }),
     );
@@ -380,10 +368,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final dy = event.scrollDelta.dy;
     if (dy == 0) return;
     final inner = _innerPosition;
-    final now = _frameNow;
+    final now = clock.now();
     final newBurst =
         _lastWheelTs == null ||
-        now - _lastWheelTs! > const Duration(milliseconds: _wheelBurstGapMs);
+        now.difference(_lastWheelTs!) >
+            const Duration(milliseconds: _wheelBurstGapMs);
     _lastWheelTs = now;
     if (newBurst) {
       _wheelBurstEdgeDown =

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
@@ -40,20 +40,19 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   static const int _flipProtectMs = 500;
-  static const int _wheelBurstGapMs = 300;
+  static const int _wheelBurstGapMs = 150;
 
   final _globalFocus = FocusNode(debugLabel: 'home');
   final _queryController = TextEditingController();
   final _queryFocus = FocusNode(debugLabel: 'query');
   final _listScroll = ScrollController();
   ScrollController? _readerScroll;
-  Duration _flipProtectUntil = Duration.zero;
-  Duration _frameTs = Duration.zero;
+  DateTime _flipProtectUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _panEdgeDown = false;
   bool _panEdgeUp = false;
   double _panDy = 0;
   bool _panActive = false;
-  Duration? _lastWheelTs;
+  DateTime? _lastWheelTs;
   bool _wheelBurstEdgeDown = false;
   bool _wheelBurstEdgeUp = false;
 
@@ -69,23 +68,9 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _listScroll.addListener(_maybeLoadMore);
-    WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
   }
 
-  Duration get _frameNow {
-    final binding = WidgetsBinding.instance;
-    if (binding.schedulerPhase != SchedulerPhase.idle) {
-      _frameTs = binding.currentFrameTimeStamp;
-    }
-    return _frameTs;
-  }
-
-  void _trackFrame(Duration ts) {
-    _frameTs = ts;
-    if (mounted) WidgetsBinding.instance.addPostFrameCallback(_trackFrame);
-  }
-
-  bool get _flipProtected => _frameNow < _flipProtectUntil;
+  bool get _flipProtected => clock.now().isBefore(_flipProtectUntil);
 
   @override
   void dispose() {
@@ -203,11 +188,15 @@ class _HomeShellState extends State<HomeShell> {
     if (delta > 0) {
       if (store.items.isEmpty) return;
       if (idx == store.items.length - 1 && !store.hasMore) return;
-      _flipProtectUntil = _frameNow + const Duration(milliseconds: _flipProtectMs);
+      _flipProtectUntil = clock.now().add(
+        const Duration(milliseconds: _flipProtectMs),
+      );
       unawaited(_nextArticle());
     } else {
       if (idx <= 0) return;
-      _flipProtectUntil = _frameNow + const Duration(milliseconds: _flipProtectMs);
+      _flipProtectUntil = clock.now().add(
+        const Duration(milliseconds: _flipProtectMs),
+      );
       _prevArticle();
     }
   }
@@ -219,10 +208,11 @@ class _HomeShellState extends State<HomeShell> {
     final scroll = _readerScroll;
     if (scroll == null || !scroll.hasClients) return;
     final pos = scroll.position;
-    final now = _frameNow;
+    final now = clock.now();
     final newBurst =
         _lastWheelTs == null ||
-        now - _lastWheelTs! > const Duration(milliseconds: _wheelBurstGapMs);
+        now.difference(_lastWheelTs!) >
+            const Duration(milliseconds: _wheelBurstGapMs);
     _lastWheelTs = now;
     if (newBurst) {
       _wheelBurstEdgeDown = pos.pixels >= pos.maxScrollExtent - 1;
@@ -257,7 +247,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _onReaderPanEnd(PointerPanZoomEndEvent event) {
     _panActive = false;
-    _lastWheelTs = _frameNow;
+    _lastWheelTs = clock.now();
     _wheelBurstEdgeDown = false;
     _wheelBurstEdgeUp = false;
     final scroll = _readerScroll;
