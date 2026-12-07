@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
 import 'package:rss_reader/state/history_sync_state.dart';
@@ -495,5 +496,183 @@ void main() {
     expect(payload.records.single.syncedAt, 100);
     expect(payload.tombs.single.articleId, 'mf-3');
     expect(payload.tombs.single.deletedAt, 6);
+  });
+
+  Future<AppDb> credDb({String sessdata = '', int? at}) async {
+    final db = await newDb();
+    if (sessdata.isNotEmpty) {
+      await db.writeSetting(CredentialSync.biliSessdataKey, sessdata);
+    }
+    if (at != null) {
+      await db.writeSetting(CredentialSync.biliSessdataAtKey, '$at');
+    }
+    return db;
+  }
+
+  Map<String, dynamic> credRegister(FakeBucket bucket) =>
+      jsonDecode(bucket.objects['$syncRootDirName/${CredentialSync.objectName}']!)
+          as Map<String, dynamic>;
+
+  test('credential sync: local login uploads register', () async {
+    final db = await credDb(sessdata: 'SESS-L', at: now - 1000);
+    final bucket = FakeBucket();
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final bili = (credRegister(bucket)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], 'SESS-L');
+    expect(bili['t'], now - 1000);
+    expect(credRegister(bucket)['device'], 'dev-a');
+    await db.close();
+  });
+
+  test('credential sync: newer remote login applies locally', () async {
+    final db = await credDb(sessdata: 'SESS-L', at: now - 5000);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'SESS-R', 't': now}},
+      'device': 'dev-b',
+    });
+    final applied = <(String, int)>[];
+    await CredentialSync(db, onBiliSessdata: (s, t) async {
+      applied.add((s, t));
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.biliSessdataKey), 'SESS-R');
+    expect(
+      await db.readSetting(CredentialSync.biliSessdataAtKey),
+      '$now',
+    );
+    expect(applied, [('SESS-R', now)]);
+    await db.close();
+  });
+
+  test('credential sync: remote logout clears local login', () async {
+    final db = await credDb(sessdata: 'SESS-L', at: now - 1000);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': '', 't': now}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.biliSessdataKey), '');
+    await db.close();
+  });
+
+  test('credential sync: local logout uploads empty register', () async {
+    final db = await credDb(at: now);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'SESS-R', 't': now - 1000}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final bili = (credRegister(bucket)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], '');
+    expect(bili['t'], now);
+    await db.close();
+  });
+
+  test('credential sync: legacy login without timestamp stamps now', () async {
+    final db = await credDb(sessdata: 'SESS-L');
+    final bucket = FakeBucket();
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.biliSessdataAtKey), '$now');
+    final bili = (credRegister(bucket)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], 'SESS-L');
+    expect(bili['t'], now);
+    await db.close();
+  });
+
+  test('credential sync: same-ms tie breaks lexicographically', () async {
+    final db = await credDb(sessdata: 'aaa', at: now);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'bbb', 't': now}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.biliSessdataKey), 'bbb');
+
+    final db2 = await credDb(sessdata: 'bbb', at: now);
+    final bucket2 = FakeBucket();
+    bucket2.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'aaa', 't': now}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db2).sync(s3(bucket2), device: 'dev-a', nowMs: now);
+    final bili = (credRegister(bucket2)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], 'bbb');
+    await db.close();
+    await db2.close();
+  });
+
+  test('credential sync: malformed remote treated as absent', () async {
+    final db = await credDb(sessdata: 'SESS-L', at: now - 1000);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        'not-json';
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final bili = (credRegister(bucket)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], 'SESS-L');
+    await db.close();
+  });
+
+  test('credential sync: webdav transport root object roundtrip', () async {
+    final db = await credDb(sessdata: 'SESS-W', at: now - 1000);
+    final bucket = FakeBucket();
+    final client = WebDavHistorySyncClient(
+      baseUrl: 'http://127.0.0.1:1/dav',
+      username: 'u',
+      password: 'p',
+      client: bucket.webdavClient(),
+    );
+    await CredentialSync(db).sync(client, device: 'dev-a', nowMs: now);
+    final bili = (credRegister(bucket)['a'] as Map)['bili'] as Map;
+    expect(bili['s'], 'SESS-W');
+    expect(
+      await client.getRootObject(CredentialSync.objectName),
+      bucket.objects['$syncRootDirName/${CredentialSync.objectName}'],
+    );
+    await db.close();
+  });
+
+  test('credential sync rides the history sync cycle', () async {
+    final db = await credDb(sessdata: 'SESS-L', at: now - 1000);
+    final bucket = FakeBucket();
+    final state = HistorySyncState(db);
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    final applied = <(String, int)>[];
+    state.onBiliSessdata = (s, t) async => applied.add((s, t));
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(state.lastError, '');
+    expect(credRegister(bucket)['device'], 'dev-a');
+    expect(applied, isEmpty);
+
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'SESS-R', 't': now + 1}},
+      'device': 'dev-b',
+    });
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(applied, [('SESS-R', now + 1)]);
+    expect(await db.readSetting(CredentialSync.biliSessdataKey), 'SESS-R');
+    state.dispose();
+    await db.close();
   });
 }

@@ -63,6 +63,7 @@ class AppStore extends ChangeNotifier {
   static const pagerEnabledKey = 'pager.enabled';
   static const videoWidthsKey = 'video.widths';
   static const biliSessdataKey = 'bili.sessdata';
+  static const biliSessdataAtKey = 'bili.sessdataAt';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const scopeKindKey = 'scope.kind';
@@ -129,6 +130,7 @@ class AppStore extends ChangeNotifier {
     : puller = puller ?? MinifluxPuller(db),
       httpClient = httpClient ?? http.Client() {
     historySync = HistorySyncState(db);
+    historySync.onBiliSessdata = applySyncedBiliSessdata;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -1195,6 +1197,17 @@ class AppStore extends ChangeNotifier {
   Future<void> setBiliSessdata(String sessdata) async {
     biliSessdata = sessdata;
     await db.writeSetting(biliSessdataKey, sessdata);
+    await db.writeSetting(
+      biliSessdataAtKey,
+      '${DateTime.now().millisecondsSinceEpoch}',
+    );
+    _safeNotify();
+  }
+
+  Future<void> applySyncedBiliSessdata(String sessdata, int updatedAt) async {
+    biliSessdata = sessdata;
+    await db.writeSetting(biliSessdataKey, sessdata);
+    await db.writeSetting(biliSessdataAtKey, '$updatedAt');
     _safeNotify();
   }
 

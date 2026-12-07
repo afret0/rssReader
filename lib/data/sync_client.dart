@@ -59,6 +59,8 @@ abstract class HistorySyncClient {
   Future<String?> getSegment(String device, String name);
   Future<void> putSegment(String device, String name, String body);
   Future<void> deleteSegment(String device, String name);
+  Future<String?> getRootObject(String name);
+  Future<void> putRootObject(String name, String body);
   Future<void> verify();
   void close();
 }
@@ -154,6 +156,29 @@ class S3HistorySyncClient implements HistorySyncClient {
 
   String _objectUrl(String device, String name) =>
       '$_basePath/$syncRootDirName/$device/$name';
+
+  String _rootObjectUrl(String name) => '$_basePath/$syncRootDirName/$name';
+
+  @override
+  Future<String?> getRootObject(String name) async {
+    final resp = await _signed('GET', _rootObjectUrl(name), '', const []);
+    if (resp.statusCode == 200) return utf8.decode(resp.bodyBytes);
+    if (resp.statusCode == 404) return null;
+    throw _httpError(resp);
+  }
+
+  @override
+  Future<void> putRootObject(String name, String body) async {
+    final resp = await _signed(
+      'PUT',
+      _rootObjectUrl(name),
+      '',
+      utf8.encode(body),
+      contentType: 'application/json; charset=utf-8',
+    );
+    if (resp.statusCode == 200 || resp.statusCode == 201) return;
+    throw _httpError(resp);
+  }
 
   @override
   Future<List<String>> devices() async {
@@ -399,6 +424,42 @@ class WebDavHistorySyncClient implements HistorySyncClient {
   String _fileUrl(String device, String name) =>
       '${_deviceUrl(device)}/$name';
 
+  String _rootObjectUrl(String name) => '$_rootUrl/$name';
+
+  @override
+  Future<String?> getRootObject(String name) async {
+    final resp = await _send('GET', _rootObjectUrl(name));
+    if (resp.statusCode == 200) return utf8.decode(resp.bodyBytes);
+    if (resp.statusCode == 404) return null;
+    throw _httpError(resp);
+  }
+
+  @override
+  Future<void> putRootObject(String name, String body) async {
+    final bytes = utf8.encode(body);
+    var resp = await _send(
+      'PUT',
+      _rootObjectUrl(name),
+      body: bytes,
+      contentType: 'application/json; charset=utf-8',
+    );
+    if (resp.statusCode == 404 || resp.statusCode == 409) {
+      await _mkcolChain(_rootUrl);
+      resp = await _send(
+        'PUT',
+        _rootObjectUrl(name),
+        body: bytes,
+        contentType: 'application/json; charset=utf-8',
+      );
+    }
+    if (resp.statusCode == 200 ||
+        resp.statusCode == 201 ||
+        resp.statusCode == 204) {
+      return;
+    }
+    throw _httpError(resp);
+  }
+
   Map<String, String> get _headers => {
     'Authorization':
         'Basic ${base64Encode(utf8.encode('$username:$password'))}',
@@ -464,7 +525,7 @@ class WebDavHistorySyncClient implements HistorySyncClient {
       contentType: 'application/json; charset=utf-8',
     );
     if (resp.statusCode == 404 || resp.statusCode == 409) {
-      await _mkcolChain(device);
+      await _mkcolChain(_deviceUrl(device));
       resp = await _send(
         'PUT',
         _fileUrl(device, 'head.json'),
@@ -515,7 +576,7 @@ class WebDavHistorySyncClient implements HistorySyncClient {
       contentType: 'application/json; charset=utf-8',
     );
     if (resp.statusCode == 404 || resp.statusCode == 409) {
-      await _mkcolChain(device);
+      await _mkcolChain(_deviceUrl(device));
       resp = await _send(
         'PUT',
         _fileUrl(device, name),
@@ -531,8 +592,8 @@ class WebDavHistorySyncClient implements HistorySyncClient {
     throw _httpError(resp);
   }
 
-  Future<void> _mkcolChain(String device) async {
-    final uri = Uri.parse(_deviceUrl(device));
+  Future<void> _mkcolChain(String url) async {
+    final uri = Uri.parse(url);
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     var path = '';
     for (final segment in segments) {

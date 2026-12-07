@@ -2,11 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../data/app_db.dart';
+import '../data/credential_sync.dart';
 import '../data/sync_client.dart';
 import '../data/sync_engine.dart';
 
 class HistorySyncState extends ChangeNotifier {
   final AppDb db;
+  Future<void> Function(String sessdata, int updatedAt)? onBiliSessdata;
 
   static const providerKey = 'sync.provider';
   static const s3EndpointKey = 'sync.s3.endpoint';
@@ -176,6 +178,10 @@ class HistorySyncState extends ChangeNotifier {
       final engine = HistorySyncEngine(db);
       await _reuploadIfNewStorage(engine);
       final result = await engine.sync(client);
+      await CredentialSync(db, onBiliSessdata: onBiliSessdata).sync(
+        client,
+        device: await engine.ensureDevice(),
+      );
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';
       await db.writeSetting(lastOkAtKey, '$lastOkAt');

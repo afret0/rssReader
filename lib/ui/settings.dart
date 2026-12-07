@@ -648,7 +648,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
       ),
       Text(
-        '登录仅用于解锁更高画质；凭据存本机，不上云。',
+        '登录仅用于解锁更高画质；登录态随浏览记录云同步共享到其它设备，'
+        '未启用同步则仅本机。',
         style: TextStyle(fontSize: 12, color: t.inkMuted),
       ),
     ]);
