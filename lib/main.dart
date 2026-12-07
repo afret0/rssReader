@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
@@ -6,6 +8,7 @@ import 'state/bg_state.dart';
 import 'synthetic_paste.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
+import 'update/update_checker.dart';
 import 'update/update_flow.dart';
 import 'update/update_prefs.dart';
 import 'window_setup.dart';
@@ -38,12 +41,16 @@ class RssApp extends StatefulWidget {
   final UpdatePrefs prefs;
   final BgState? bg;
   final bool checkUpdates;
+  final Future<UpdateRelease?> Function()? updateFetcher;
+  final Duration updateCheckInterval;
   const RssApp({
     super.key,
     required this.store,
     required this.prefs,
     this.bg,
     this.checkUpdates = true,
+    this.updateFetcher,
+    this.updateCheckInterval = const Duration(minutes: 30),
   });
 
   @override
@@ -53,17 +60,27 @@ class RssApp extends StatefulWidget {
 class _RssAppState extends State<RssApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  Timer? _updateTimer;
+
+  void _checkUpdate() {
+    final context = _navigatorKey.currentContext;
+    if (context != null) {
+      checkUpdateSilently(widget.prefs, context, fetcher: widget.updateFetcher);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!widget.checkUpdates) return;
-      final context = _navigatorKey.currentContext;
-      if (context != null) {
-        checkUpdateSilently(widget.prefs, context);
-      }
-    });
+    if (!widget.checkUpdates) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+    _updateTimer = Timer.periodic(widget.updateCheckInterval, (_) => _checkUpdate());
+  }
+
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    super.dispose();
   }
 
   @override

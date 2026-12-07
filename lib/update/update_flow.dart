@@ -10,10 +10,11 @@ import 'update_download.dart';
 import 'update_installer.dart';
 import 'update_prefs.dart';
 
-Future<void> checkUpdateSilently(UpdatePrefs prefs, BuildContext context) async {
+Future<void> checkUpdateSilently(UpdatePrefs prefs, BuildContext context,
+    {Future<UpdateRelease?> Function()? fetcher}) async {
   if (kIsWeb) return;
   final current = await loadAppVersion();
-  final release = await fetchLatestRelease();
+  final release = await (fetcher ?? fetchLatestRelease)();
   if (release == null || !context.mounted) return;
   final skipped = await prefs.read(updateSkippedVersionKey);
   if (!shouldUpdate(current, release.version, skipped)) {
@@ -22,8 +23,14 @@ Future<void> checkUpdateSilently(UpdatePrefs prefs, BuildContext context) async 
     return;
   }
   if (!context.mounted) return;
-  developer.log('hit, 启动检查发现新版本, latest: ${release.version}');
+  final already = SilentUpdateDownload.instance.matches(release);
+  developer.log(
+      'hit, 启动检查发现新版本, latest: ${release.version}, already: $already');
   SilentUpdateDownload.instance.ensureStarted(release);
+  if (already) {
+    developer.log('skip, 该版本已提醒过且在途, 不重复弹提醒, version: ${release.version}');
+    return;
+  }
   final colors = Theme.of(context).colorScheme;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
     duration: const Duration(seconds: 12),
