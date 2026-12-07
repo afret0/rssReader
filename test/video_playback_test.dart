@@ -373,6 +373,59 @@ void main() {
         videos.single.video!.pageUrl,
         'https://www.bilibili.com/video/BV1vJkez1Eec',
       );
+      expect(
+        videos.single.video!.posterUrl,
+        'https://example.com/cover.jpg',
+      );
+      expect(blocks.where((b) => b.kind == BlockKind.image), isEmpty);
+      holder.dispose();
+    });
+
+    test('bilibili dynamic cover merges into video card', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '你们什么关系我自有判断<br/>-<br/>'
+        '<img src="https://example.com/cover.jpg"/><br/>'
+        '视频地址：<a href="https://www.bilibili.com/video/BV1qopb6TE5y">链接</a>',
+        holder,
+      );
+      expect(blocks.map((b) => b.kind), [
+        BlockKind.paragraph,
+        BlockKind.paragraph,
+        BlockKind.video,
+      ]);
+      expect(blocks[0].plainText, '你们什么关系我自有判断');
+      expect(blocks[1].plainText, '-');
+      expect(blocks[2].video!.posterUrl, 'https://example.com/cover.jpg');
+      expect(blocks[2].video!.id, 'BV1qopb6TE5y');
+      holder.dispose();
+    });
+
+    test('bilibili label dropped even without cover', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '视频地址：<a href="https://www.bilibili.com/video/BV1qopb6TE5y">链接</a>',
+        holder,
+      );
+      expect(blocks, hasLength(1));
+      expect(blocks.single.kind, BlockKind.video);
+      expect(blocks.single.video!.posterUrl, isEmpty);
+      holder.dispose();
+    });
+
+    test('non-adjacent image stays separate from bilibili card', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<img src="https://example.com/photo.jpg"/><p>中间文字</p>'
+        '<a href="https://www.bilibili.com/video/BV1qopb6TE5y">链接</a>',
+        holder,
+      );
+      expect(blocks.map((b) => b.kind), [
+        BlockKind.image,
+        BlockKind.paragraph,
+        BlockKind.video,
+      ]);
+      expect(blocks[2].video!.posterUrl, isEmpty);
       holder.dispose();
     });
 
@@ -495,7 +548,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('bilibili bar card plays inline', (tester) async {
+    testWidgets('bilibili merged poster card plays inline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
@@ -527,7 +580,9 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.text('播放视频 · b站视频'));
+      expect(find.text('播放视频 · b站视频'), findsNothing);
+      expect(find.text('干物妹派对，启动！'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
       await tester.pump();
       await tester.pump();
       await tester.pump();

@@ -474,6 +474,59 @@ List<RssBlock> parseHtmlBlocks(
   for (final node in fragment.nodes) {
     walkBlock(node);
   }
+  var i = 0;
+  while (i < blocks.length) {
+    final block = blocks[i];
+    final video = block.video;
+    if (block.kind != BlockKind.video ||
+        video == null ||
+        video.provider != VideoProvider.bilibili ||
+        video.posterUrl.isNotEmpty) {
+      i++;
+      continue;
+    }
+    var posterIndex = -1;
+    var labelIndex = -1;
+    final prev = i > 0 ? blocks[i - 1] : null;
+    if (prev != null &&
+        prev.kind == BlockKind.paragraph &&
+        prev.plainText == '视频地址：') {
+      labelIndex = i - 1;
+      final beforeLabel = i > 1 ? blocks[i - 2] : null;
+      if (beforeLabel != null && beforeLabel.kind == BlockKind.image) {
+        posterIndex = i - 2;
+      }
+    } else if (prev != null && prev.kind == BlockKind.image) {
+      posterIndex = i - 1;
+    } else if (i + 1 < blocks.length &&
+        blocks[i + 1].kind == BlockKind.image) {
+      posterIndex = i + 1;
+    }
+    if (posterIndex < 0 && labelIndex < 0) {
+      i++;
+      continue;
+    }
+    if (posterIndex >= 0) {
+      blocks[i] = RssBlock(
+        kind: BlockKind.video,
+        ordinal: block.ordinal,
+        video: video.copyWith(posterUrl: blocks[posterIndex].imageUrl),
+      );
+    }
+    if (posterIndex > i) {
+      blocks.removeAt(posterIndex);
+    } else {
+      if (labelIndex >= 0) {
+        blocks.removeAt(labelIndex);
+        i--;
+      }
+      if (posterIndex >= 0) {
+        blocks.removeAt(posterIndex);
+        i--;
+      }
+    }
+    i++;
+  }
   return blocks;
 }
 

@@ -18,6 +18,13 @@ class RssVideoRef {
 
   bool get playable => id.isNotEmpty;
   String get label => provider == VideoProvider.weibo ? '微博视频' : 'b站视频';
+
+  RssVideoRef copyWith({String? posterUrl}) => RssVideoRef(
+    provider: provider,
+    id: id,
+    pageUrl: pageUrl,
+    posterUrl: posterUrl ?? this.posterUrl,
+  );
 }
 
 class VideoStream {
