@@ -14,6 +14,20 @@ class UpdateMirror {
     final url = '$baseUrl/$version/${asset.name}';
     final c = client ?? http.Client();
     try {
+      final sumRes = await c
+          .get(Uri.parse('$url.sha256'))
+          .timeout(const Duration(seconds: 8));
+      if (sumRes.statusCode == 200 &&
+          RegExp(r'^[0-9a-f]{64}$').hasMatch(sumRes.body.trim())) {
+        final head =
+            await c.head(Uri.parse(url)).timeout(const Duration(seconds: 8));
+        final len = int.tryParse(head.headers['content-length'] ?? '');
+        if (head.statusCode == 200 && len != null && len > 0) {
+          developer.log(
+              'hit, 镜像更新包可用(sha256 副文件自证), version: $version, name: ${asset.name}, bytes: $len');
+          return url;
+        }
+      }
       final res =
           await c.head(Uri.parse(url)).timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) {

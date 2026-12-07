@@ -112,23 +112,43 @@ void main() {
     const asset = UpdateAsset(
         name: 'rssReader_9.9.9.dmg', url: 'https://github/x.dmg', size: 100);
 
-    test('HEAD 200 且大小一致返回镜像地址, 404 与大小不符回落', () async {
+    test('sha256 副文件自证不依赖 release; 无副文件回落大小比对; 404 回落', () async {
+      var sidecarStatus = 200;
+      var sidecarBody = 'a' * 64;
+      var fileStatus = 200;
       var len = '100';
-      var status = 200;
       server.listen((req) async {
+        if (req.method == 'GET' && req.uri.path.endsWith('.sha256')) {
+          req.response.statusCode = sidecarStatus;
+          if (sidecarStatus == 200) req.response.write(sidecarBody);
+          await req.response.close();
+          return;
+        }
         expect(req.method, 'HEAD');
         expect(req.uri.path, '/9.9.9/rssReader_9.9.9.dmg');
-        req.response.statusCode = status;
-        if (status == 200) req.response.headers.set('content-length', len);
+        req.response.statusCode = fileStatus;
+        if (fileStatus == 200) req.response.headers.set('content-length', len);
         await req.response.close();
       });
       UpdateMirror.baseUrl = 'http://127.0.0.1:${server.port}';
       addTearDown(() => UpdateMirror.baseUrl = updateMirrorBase);
-      expect(await UpdateMirror.resolve('9.9.9', asset),
-          'http://127.0.0.1:${server.port}/9.9.9/rssReader_9.9.9.dmg');
+      final url = 'http://127.0.0.1:${server.port}/9.9.9/rssReader_9.9.9.dmg';
+
+      len = '999';
+      expect(await UpdateMirror.resolve('9.9.9', asset), url);
+
+      sidecarStatus = 404;
+      len = '100';
+      expect(await UpdateMirror.resolve('9.9.9', asset), url);
       len = '99';
       expect(await UpdateMirror.resolve('9.9.9', asset), isNull);
-      status = 404;
+
+      sidecarStatus = 200;
+      sidecarBody = 'not-a-sha';
+      len = '100';
+      expect(await UpdateMirror.resolve('9.9.9', asset), url);
+
+      fileStatus = 404;
       expect(await UpdateMirror.resolve('9.9.9', asset), isNull);
     });
 
