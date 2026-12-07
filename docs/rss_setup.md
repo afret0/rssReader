@@ -172,7 +172,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
   - `/opt/rss/douyin_cookie.env`（umask 077，`DOUYIN_COOKIE=<整串 cookie>`），compose rsshub `env_file` 引入（bili_cookie.env 先例）。Cookie 来源：集成浏览器扫码登录抖音后 CDP `Network.getAllCookies` 导出 douyin.com 域全部 cookie——`browserContext.cookies` 在集成浏览器报 `Storage.getCookies` 不支持、请求头拦截拿不到 Cookie、`document.cookie` 缺 HttpOnly 的 sessionid，只有 CDP 这条路通。
   - `/opt/rss/patches/douyin-user-BbT3GmvI.mjs`：容器 `dist/douyin-user-<hash>.mjs` 的补丁版，compose 单文件只读挂载覆盖。补丁三处替换：handler 开头 `let ck=e.douyin?.cookie;`（e=config，须在 tryGet 回调的 page 解构遮蔽之前）；`getPlaywrightPage` 选项加 `onBeforeLoad` 用 `pg.context().addCookies` 把 cookie 串拆成 name/value 注入 `.douyin.com`；缓存键 `douyin:user:${m}` 追加 `:${ck?1:0}` 区分登录态。**RSSHub 镜像升级后 chunk hash 变、挂载失效，要从新容器 docker cp 重打同样三处**。
   - Cookie 寿命 60 天（sid_guard 到期 2027-02-05）；过期表现为 feed 红徽标，重扫码更新 env 后 `docker compose up -d rsshub`。
-- 加新抖音博主：先测 `curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>'` 200 且有 `<item>`，再在订阅管理页加 `http://127.0.0.1:1200/douyin/user/<sec_uid>`（分组「抖音」，category 10）。服务器无 python3，脚本走 `docker run --rm -i -v /opt/rss:/opt/rss python:3-alpine python -`（img_warm.cron 先例）。
+- 加新抖音博主：先测 `curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>/embed=1'` 200 且有 `<item>`，再在订阅管理页加 `http://127.0.0.1:1200/douyin/user/<sec_uid>/embed=1`（分组「抖音」，category 10）。**必须带 `embed=1`**：默认 cover 模式只输出封面+「视频直链」链接（无描述视频作品会被 Miniflux 抽成空标题），embed 模式输出 `<video poster>` 供 App 就地播放（1.0.57 抖音 provider：作品页链接判 provider，播放直连 feed 携带的 `aweme/v1/play` 直链——长期有效、无需 Referer/cookie，2026-12-07 实测 302→CDN 206；实时取流不可行：匿名分享页无视频数据、PC detail 接口要 a_bogus 签名）。服务器无 python3，脚本走 `docker run --rm -i -v /opt/rss:/opt/rss python:3-alpine python -`（img_warm.cron 先例）。
 
 ### b站纪录片频道上新（2026-12-07，222 号源，脚本生成 feed）
 

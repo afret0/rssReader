@@ -197,6 +197,29 @@ void main() {
     });
   });
 
+    test('douyin aweme id from video and share links', () {
+      expect(
+        douyinAwemeIdFromLink('https://www.douyin.com/video/7716432921237962601'),
+        '7716432921237962601',
+      );
+      expect(
+        douyinAwemeIdFromLink(
+          'https://www.iesdouyin.com/share/video/7716432921237962601/',
+        ),
+        '7716432921237962601',
+      );
+      expect(
+        douyinAwemeIdFromLink(
+          'https://www.douyin.com/user/MS4wLjABAAAAYfuddmk2IzZFIlf8vLgHv8RCqQOSYX9GvRhNpQu0NLQ',
+        ),
+        isNull,
+      );
+      expect(
+        douyinAwemeIdFromLink('https://weibo.com/1835110811/Ru4TwcDrj'),
+        isNull,
+      );
+    });
+
   group('resolver', () {
     test('weibo picks highest quality and sends mobile api headers', () async {
       late http.Request seen;
@@ -328,6 +351,40 @@ void main() {
             provider: VideoProvider.bilibili,
             id: 'BV1x',
             pageUrl: '',
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
+    });
+
+    test('douyin plays stored direct url without extra requests', () async {
+      var calls = 0;
+      final resolver = VideoResolver(MockClient((req) async {
+        calls++;
+        return http.Response('', 500);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '7716432921237962601',
+          pageUrl: 'https://www.douyin.com/video/7716432921237962601',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?video_id=v0200f',
+        ),
+      );
+      expect(calls, 0);
+      expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?video_id=v0200f');
+      expect(stream.qualities, isEmpty);
+      expect(stream.headers['User-Agent'], isNotNull);
+    });
+
+    test('douyin without stored url throws', () async {
+      final resolver = VideoResolver(MockClient((req) async => http.Response('', 200)));
+      expect(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.douyin,
+            id: '1',
+            pageUrl: 'https://www.douyin.com/video/1',
           ),
         ),
         throwsA(isA<VideoResolveException>()),
@@ -520,6 +577,40 @@ void main() {
       }
       holder.dispose();
     });
+
+    test('douyin video tag becomes card with direct url and poster', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<video controls preload="metadata" poster="https://p3.example/cover.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v0200f&amp;sign=x"></source>'
+        '</video>',
+        holder,
+        articleLink: 'https://www.douyin.com/video/7716432921237962601',
+      );
+      expect(blocks, hasLength(1));
+      final ref = blocks.single.video!;
+      expect(blocks.single.kind, BlockKind.video);
+      expect(ref.provider, VideoProvider.douyin);
+      expect(ref.id, '7716432921237962601');
+      expect(ref.posterUrl, 'https://p3.example/cover.jpeg');
+      expect(
+        ref.streamUrl,
+        'https://www.douyin.com/aweme/v1/play/?video_id=v0200f&sign=x',
+      );
+      expect(ref.label, '抖音视频');
+      holder.dispose();
+    });
+
+    test('weibo article link keeps weibo provider for video tags', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        _weiboHtml,
+        holder,
+        articleLink: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      expect(blocks.single.video!.provider, VideoProvider.weibo);
+      holder.dispose();
+    });
   });
 
   group('widget', () {
@@ -600,6 +691,44 @@ void main() {
       expect(find.byType(VideoViewerPage), findsNothing);
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(fakePlatform.playedIds.last, 1);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('douyin card plays stored direct url inline', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 500)),
+        '<video controls preload="metadata" poster="https://p3.example/cover.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v0200f"></source>'
+        '</video>',
+        'https://www.douyin.com/video/7716432921237962601',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(
+        fakePlatform.createdSources,
+        contains('https://www.douyin.com/aweme/v1/play/?video_id=v0200f'),
+      );
+      expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

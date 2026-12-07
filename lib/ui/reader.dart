@@ -223,6 +223,33 @@ List<RssBlock> parseHtmlBlocks(
     );
   }
 
+  void addDouyinCard(dom.Element node) {
+    final source = node.querySelector('source[src]');
+    final href =
+        source?.attributes['src'] ?? node.attributes['src'] ?? '';
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.video,
+        ordinal: blocks.length,
+        video: RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: douyinAwemeIdFromLink(articleLink) ?? '',
+          pageUrl: articleLink,
+          posterUrl: _absUrl(node.attributes['poster'] ?? '', base),
+          streamUrl: _absUrl(href, base),
+        ),
+      ),
+    );
+  }
+
+  void addVideoCard(dom.Element node) {
+    if (douyinAwemeIdFromLink(articleLink) != null) {
+      addDouyinCard(node);
+    } else {
+      addWeiboCard(node);
+    }
+  }
+
   void addBilibiliCard(({String bvid, String aid}) ids) {
     blocks.add(
       RssBlock(
@@ -379,7 +406,7 @@ List<RssBlock> parseHtmlBlocks(
     if (node is! dom.Element) return;
     final tag = node.localName ?? '';
     if (tag == 'video') {
-      addWeiboCard(node);
+      addVideoCard(node);
       return;
     }
     if (tag == 'iframe') {
@@ -436,7 +463,7 @@ List<RssBlock> parseHtmlBlocks(
               );
             }
           } else if (child.localName == 'video') {
-            addWeiboCard(child);
+            addVideoCard(child);
           } else if (child.localName == 'iframe') {
             final ids = bilibiliVideoIdFromUrl(child.attributes['src'] ?? '');
             if (ids != null) addBilibiliCard(ids);

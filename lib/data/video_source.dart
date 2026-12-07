@@ -2,28 +2,35 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-enum VideoProvider { weibo, bilibili }
+enum VideoProvider { weibo, bilibili, douyin }
 
 class RssVideoRef {
   final VideoProvider provider;
   final String id;
   final String pageUrl;
   final String posterUrl;
+  final String streamUrl;
   const RssVideoRef({
     required this.provider,
     required this.id,
     required this.pageUrl,
     this.posterUrl = '',
+    this.streamUrl = '',
   });
 
   bool get playable => id.isNotEmpty;
-  String get label => provider == VideoProvider.weibo ? '微博视频' : 'b站视频';
+  String get label => switch (provider) {
+    VideoProvider.weibo => '微博视频',
+    VideoProvider.bilibili => 'b站视频',
+    VideoProvider.douyin => '抖音视频',
+  };
 
   RssVideoRef copyWith({String? posterUrl}) => RssVideoRef(
     provider: provider,
     id: id,
     pageUrl: pageUrl,
     posterUrl: posterUrl ?? this.posterUrl,
+    streamUrl: streamUrl,
   );
 }
 
@@ -80,6 +87,29 @@ String? weiboBidFromLink(String link) {
   return null;
 }
 
+String? douyinAwemeIdFromLink(String link) {
+  final uri = Uri.tryParse(link);
+  if (uri == null) return null;
+  final host = uri.host;
+  if (host != 'www.douyin.com' &&
+      host != 'douyin.com' &&
+      host != 'www.iesdouyin.com' &&
+      host != 'iesdouyin.com') {
+    return null;
+  }
+  final seg = uri.pathSegments;
+  if (seg.length >= 2 && seg[0] == 'video' && RegExp(r'^\d+$').hasMatch(seg[1])) {
+    return seg[1];
+  }
+  if (seg.length >= 3 &&
+      seg[0] == 'share' &&
+      seg[1] == 'video' &&
+      RegExp(r'^\d+$').hasMatch(seg[2])) {
+    return seg[2];
+  }
+  return null;
+}
+
 bool isWeiboVideoPageUrl(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null) return false;
@@ -131,7 +161,18 @@ class VideoResolver {
   }) => switch (ref.provider) {
     VideoProvider.weibo => _resolveWeibo(ref.id, quality),
     VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
+    VideoProvider.douyin => _resolveDouyin(ref),
   };
+
+  Future<VideoStream> _resolveDouyin(RssVideoRef ref) async {
+    if (ref.streamUrl.isEmpty) {
+      throw VideoResolveException('douyin no stream url');
+    }
+    return VideoStream(
+      url: ref.streamUrl,
+      headers: const {'User-Agent': _desktopUa},
+    );
+  }
 
   Future<Map<String, dynamic>> _getJson(
     Uri uri,
