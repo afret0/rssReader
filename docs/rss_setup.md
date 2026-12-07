@@ -238,15 +238,54 @@ docker exec rss-postgres-1 psql -U miniflux -tAc \
   "select id,title,left(parsing_error_msg,80) from feeds where parsing_error_msg<>''"  # 失败源
 ```
 
-备份（在服务器上打包后 scp 回 mac）：
+## 配置备份与迁移恢复（按需，2026-12-07 拍板）
+
+口径：**文章/已读/收藏数据可丢，配置+订阅必须可迁移可恢复**。不做定时任务、不自动上云：用户对 agent 说「要备份」，agent 执行：
 
 ```bash
-d=/tmp/rss_backup_$(date +%F_%H%M); mkdir -p $d
-docker exec rss-postgres-1 pg_dump -U miniflux -d miniflux | gzip > $d/miniflux.sql.gz
-cp /opt/rss/compose.yaml /opt/rss/.env /opt/rss/bili_cookie.env /opt/rss/feeds_rewritten.opml.xml /etc/frp/frpc.toml $d/
-cd /tmp && tar czf $(basename $d).tar.gz $(basename $d)
+ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234 '/opt/rss/backup_config.sh'
+scp -P 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234:/tmp/rss_config_<输出里的时间戳>.tar.gz ~/Downloads/
 ```
 
-恢复：解包，配置回 `/opt/rss`（`frpc.toml` 回 `/etc/frp/`）→ `docker compose up -d` → `gunzip -c miniflux.sql.gz | docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。
+`~/Downloads/rss_config_*.tar.gz` 由用户自己上传夸克网盘保管。包内含凭据（.env、bili/douyin Cookie、frp token），**不进 git、不发任何第三方服务**。同日多次带 `_HHMM` 时间戳不覆盖。
 
-备份含 `/etc/frp/frpc.toml`（frp 端口映射，迁移必需）；同日多次备份文件名带 `_HHMM` 时间戳，不覆盖旧包。首次全量备份在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`（含凭据，勿外传）。
+包内容（约 45KB）：
+
+| 内容 | 说明 |
+| --- | --- |
+| `/opt/rss` 整目录（排除 `*.log`/`*.state`/`__pycache__`） | compose.yaml 与历史 .bak、.env、bili_cookie.env、douyin_cookie.env、imgcache.conf（图片缓存**配置**；30GB 缓存数据可再生不备）、img_warm / bili_doc_new 脚本与 .cron、patches/、feeds/ 自制源 XML、OPML、备份/恢复脚本自身 |
+| `/etc/frp/frpc.toml` + `frpc.service` + `/usr/local/bin/frpc-route.sh` | 穿透映射、自启 unit、绕 Clash fake-ip 的 ECS 直连路由脚本 |
+| docker/apt 代理配置、`/etc/wsl.conf`、`win_wslconfig` | 出网走 Clash 与 WSL mirrored 网络；win_wslconfig = Windows 侧 `C:\Users\<用户>\.wslconfig` |
+| `crontab.txt` | root crontab 快照（img_warm / bili_doc_new 定时任务） |
+| `miniflux_config.sql.gz` | users/categories/feeds 三表数据（含每源 crawler/scraper_rules 与用户设置）+ 序列 setval，头部带 `TRUNCATE public.feeds, public.categories, public.users CASCADE`；**不含文章/已读/收藏** |
+
+### 换新机器恢复 runbook
+
+前提：新机器 Windows + WSL2 Debian12（纯 Linux 跳过 Windows 步骤）；**ECS frps 不动**，frp 公网地址不变 → App 端零改动。
+
+1. Windows 装 Clash 开 HTTP 代理 1087（规则分流）；包内 `win_wslconfig` 放成 `C:\Users\<用户>\.wslconfig`，`wsl --shutdown` 后重进 WSL（mirrored 网络生效）。
+2. WSL 内装 docker、cron、openssh-server；frpc 二进制放 `/usr/local/bin/frpc`（github fatedier/frp release linux_amd64）。
+3. 解包归位（root）：
+
+```bash
+mkdir -p /root/rss_restore && tar xzf rss_config_<ts>.tar.gz -C /root/rss_restore && cd /root/rss_restore
+cp -a opt/rss /opt/
+mkdir -p /etc/frp && cp etc/frp/frpc.toml /etc/frp/
+cp etc/systemd/system/frpc.service /etc/systemd/system/
+cp usr/local/bin/frpc-route.sh /usr/local/bin/ && chmod 755 /usr/local/bin/frpc-route.sh
+mkdir -p /etc/systemd/system/docker.service.d && cp etc/systemd/system/docker.service.d/proxy.conf /etc/systemd/system/docker.service.d/
+cp etc/apt/apt.conf.d/95proxy-direct /etc/apt/apt.conf.d/
+cp etc/wsl.conf /etc/
+systemctl daemon-reload && systemctl restart docker && systemctl enable --now cron ssh frpc
+```
+
+4. `/opt/rss/restore_config.sh /root/rss_restore`：compose up → 等 Miniflux migration 建表（120s 轮询）→ 导入三表 → 重启 miniflux → 恢复 crontab → 打印 users/categories/feeds 行数核对。**SQL 带 TRUNCATE CASCADE：在原机器上跑会清空文章与已读**，只用于新机迁移或灾难恢复。
+5. 镜像：经 Clash 拉大镜像卡死时按「出网与 Docker 的坑」在 mac `docker save | ssh docker load`（chromium-bundled RSSHub 必用此法）；其余 miniflux/nginx/postgres/redis/python:3-alpine 同理。
+6. 恢复后订阅/分组/每源 crawler/用户设置全回来；文章靠服务器每小时轮询重新积累（旧文章/已读/收藏不在备份内，口径接受丢失）；设备本地 90 天缓存不受影响。
+
+### 坑与演练（2026-12-07 实测）
+
+- `pg_dump --data-only -t ...` **已自带**所属序列的 setval，且 dump 内部 `set_config('search_path','')`——别在 dump 后追加未限定表名的 setval/查询，会报 relation does not exist（首次演练踩中后修复）。
+- Miniflux 启动连不上 PG 直接退出无重试；生产 compose 靠 postgres healthcheck 门控，裸起容器演练要先 pg 就绪再 start mf。
+- 恢复演练别在生产库跑：`docker compose -p rssdrill` 隔离 bridge 网络起一次性 postgres+miniflux 重放 SQL，对比生产行数。2026-12-07 通过：users/categories/feeds = 1/9/149 与生产一致、新分类序列 id 正确、crawler 设置保留。
+- 旧全量备份（2026-12-06，含文章整库 pg_dump）在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`，仅留档；其手动命令见本文件 git 历史。
