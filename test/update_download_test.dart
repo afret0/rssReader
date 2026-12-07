@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/update/update_checker.dart';
 import 'package:rss_reader/update/update_download.dart';
 import 'package:rss_reader/update/update_installer_io.dart';
+import 'package:rss_reader/update/update_mirror.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -83,6 +84,7 @@ void main() {
     final silent = SilentUpdateDownload(
       installSupported: true,
       existingCheck: (name, size) async => null,
+      mirrorResolve: (version, asset) async => null,
       downloader: (url, name,
           {required void Function(int, int) onProgress,
           required bool Function() isCancelled}) async {
@@ -104,5 +106,96 @@ void main() {
     silent.restart();
     expect(await silent.waitReady(), '${tempDir.path}/ok.dmg');
     expect(silent.ready, isTrue);
+  });
+
+  group('WebDAV 镜像', () {
+    const asset = UpdateAsset(
+        name: 'rssReader_9.9.9.dmg', url: 'https://github/x.dmg', size: 100);
+
+    test('HEAD 200 且大小一致返回镜像地址, 404 与大小不符回落', () async {
+      var len = '100';
+      var status = 200;
+      server.listen((req) async {
+        expect(req.method, 'HEAD');
+        expect(req.uri.path, '/9.9.9/rssReader_9.9.9.dmg');
+        req.response.statusCode = status;
+        if (status == 200) req.response.headers.set('content-length', len);
+        await req.response.close();
+      });
+      UpdateMirror.baseUrl = 'http://127.0.0.1:${server.port}';
+      addTearDown(() => UpdateMirror.baseUrl = updateMirrorBase);
+      expect(await UpdateMirror.resolve('9.9.9', asset),
+          'http://127.0.0.1:${server.port}/9.9.9/rssReader_9.9.9.dmg');
+      len = '99';
+      expect(await UpdateMirror.resolve('9.9.9', asset), isNull);
+      status = 404;
+      expect(await UpdateMirror.resolve('9.9.9', asset), isNull);
+    });
+
+    test('镜像命中时静默下载走镜像地址', () async {
+      final urls = <String>[];
+      final silent = SilentUpdateDownload(
+        installSupported: true,
+        existingCheck: (name, size) async => null,
+        mirrorResolve: (version, a) async => 'http://mirror/$version/${a.name}',
+        downloader: (url, name,
+            {required void Function(int, int) onProgress,
+            required bool Function() isCancelled}) async {
+          urls.add(url);
+          onProgress(100, 100);
+          return '${tempDir.path}/$name';
+        },
+      );
+      silent.ensureStarted(const UpdateRelease(
+          version: '9.9.9', pageUrl: 'https://x', assets: [asset]));
+      await silent.waitReady();
+      expect(urls, ['http://mirror/9.9.9/rssReader_9.9.9.dmg']);
+    });
+
+    test('镜像下载失败自动回落 GitHub 直连', () async {
+      final urls = <String>[];
+      final silent = SilentUpdateDownload(
+        installSupported: true,
+        existingCheck: (name, size) async => null,
+        mirrorResolve: (version, a) async => 'http://mirror/$version/${a.name}',
+        downloader: (url, name,
+            {required void Function(int, int) onProgress,
+            required bool Function() isCancelled}) async {
+          urls.add(url);
+          if (url.startsWith('http://mirror/')) {
+            onProgress(40, 100);
+            throw const HttpException('镜像断流');
+          }
+          onProgress(100, 100);
+          return '${tempDir.path}/$name';
+        },
+      );
+      silent.ensureStarted(const UpdateRelease(
+          version: '9.9.9', pageUrl: 'https://x', assets: [asset]));
+      expect(await silent.waitReady(),
+          '${tempDir.path}/rssReader_9.9.9.dmg');
+      expect(urls, ['http://mirror/9.9.9/rssReader_9.9.9.dmg', asset.url]);
+      expect(silent.error, isNull);
+    });
+
+    test('GitHub 直连也失败时错误 surfaced, 不无限重试', () async {
+      var calls = 0;
+      final silent = SilentUpdateDownload(
+        installSupported: true,
+        existingCheck: (name, size) async => null,
+        mirrorResolve: (version, a) async => 'http://mirror/$version/${a.name}',
+        downloader: (url, name,
+            {required void Function(int, int) onProgress,
+            required bool Function() isCancelled}) async {
+          calls++;
+          throw const HttpException('都断了');
+        },
+      );
+      silent.ensureStarted(const UpdateRelease(
+          version: '9.9.9', pageUrl: 'https://x', assets: [asset]));
+      await expectLater(silent.waitReady(), throwsA(isA<HttpException>()));
+      expect(calls, 2);
+      expect(silent.error, isA<HttpException>());
+    });
   });
 }

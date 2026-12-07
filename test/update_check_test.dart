@@ -15,6 +15,7 @@ void main() {
     SilentUpdateDownload.instance = SilentUpdateDownload(
       installSupported: true,
       existingCheck: (name, size) async => null,
+      mirrorResolve: (version, asset) async => null,
       downloader: (url, name,
               {required void Function(int, int) onProgress,
               required bool Function() isCancelled}) async =>

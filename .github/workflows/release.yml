@@ -87,6 +87,20 @@ jobs:
           path: rssReader_${{ env.VER }}.dmg
           retention-days: 1
           if-no-files-found: error
+      - name: Upload to WebDAV mirror
+        continue-on-error: true
+        env:
+          WD_URL: ${{ secrets.RSSREADER_WEBDAV_URL }}
+          WD_USER: ${{ secrets.RSSREADER_WEBDAV_USER }}
+          WD_PASS: ${{ secrets.RSSREADER_WEBDAV_PASS }}
+        run: |
+          if [ -z "$WD_URL" ] || [ -z "$WD_USER" ] || [ -z "$WD_PASS" ]; then
+            echo "webdav secrets not configured, skip mirror upload"
+            exit 0
+          fi
+          f="rssReader_${VER}.dmg"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
+          curl -fsS -m 900 --retry 2 --retry-all-errors -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
 
   android:
     needs: detect
@@ -146,6 +160,21 @@ jobs:
           path: rssReader_${{ env.VER }}.apk
           retention-days: 1
           if-no-files-found: error
+      - name: Upload to WebDAV mirror
+        if: steps.signing.outputs.configured == 'true'
+        continue-on-error: true
+        env:
+          WD_URL: ${{ secrets.RSSREADER_WEBDAV_URL }}
+          WD_USER: ${{ secrets.RSSREADER_WEBDAV_USER }}
+          WD_PASS: ${{ secrets.RSSREADER_WEBDAV_PASS }}
+        run: |
+          if [ -z "$WD_URL" ] || [ -z "$WD_USER" ] || [ -z "$WD_PASS" ]; then
+            echo "webdav secrets not configured, skip mirror upload"
+            exit 0
+          fi
+          f="rssReader_${VER}.apk"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
+          curl -fsS -m 900 --retry 2 --retry-all-errors -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
 
   web:
     needs: detect
@@ -170,6 +199,20 @@ jobs:
           path: rssReader_${{ env.VER }}_web.zip
           retention-days: 1
           if-no-files-found: error
+      - name: Upload to WebDAV mirror
+        continue-on-error: true
+        env:
+          WD_URL: ${{ secrets.RSSREADER_WEBDAV_URL }}
+          WD_USER: ${{ secrets.RSSREADER_WEBDAV_USER }}
+          WD_PASS: ${{ secrets.RSSREADER_WEBDAV_PASS }}
+        run: |
+          if [ -z "$WD_URL" ] || [ -z "$WD_USER" ] || [ -z "$WD_PASS" ]; then
+            echo "webdav secrets not configured, skip mirror upload"
+            exit 0
+          fi
+          f="rssReader_${VER}_web.zip"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
+          curl -fsS -m 900 --retry 2 --retry-all-errors -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
 
   windows:
     needs: detect
@@ -201,6 +244,21 @@ jobs:
           path: rssReader_${{ env.VER }}_windows.zip
           retention-days: 1
           if-no-files-found: error
+      - name: Upload to WebDAV mirror
+        shell: bash
+        continue-on-error: true
+        env:
+          WD_URL: ${{ secrets.RSSREADER_WEBDAV_URL }}
+          WD_USER: ${{ secrets.RSSREADER_WEBDAV_USER }}
+          WD_PASS: ${{ secrets.RSSREADER_WEBDAV_PASS }}
+        run: |
+          if [ -z "$WD_URL" ] || [ -z "$WD_USER" ] || [ -z "$WD_PASS" ]; then
+            echo "webdav secrets not configured, skip mirror upload"
+            exit 0
+          fi
+          f="rssReader_${VER}_windows.zip"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
+          curl -fsS -m 900 --retry 2 --retry-all-errors -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
 
   release:
     needs: [detect, verify, macos, android, web, windows]

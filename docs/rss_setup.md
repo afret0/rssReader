@@ -292,3 +292,23 @@ systemctl daemon-reload && systemctl restart docker && systemctl enable --now cr
 - Miniflux 启动连不上 PG 直接退出无重试；生产 compose 靠 postgres healthcheck 门控，裸起容器演练要先 pg 就绪再 start mf。
 - 恢复演练别在生产库跑：`docker compose -p rssdrill` 隔离 bridge 网络起一次性 postgres+miniflux 重放 SQL，对比生产行数。2026-12-07 通过：users/categories/feeds = 1/9/149 与生产一致、新分类序列 id 正确、crawler 设置保留。
 - 旧全量备份（2026-12-06，含文章整库 pg_dump）在 mac `~/Downloads/rss_backup_2026-12-06.tar.gz`，仅留档；其手动命令见本文件 git 历史。
+## 更新包 WebDAV 镜像（2026-12-07 拍板）
+
+日常 Clash 是小水管（快节点贵不常用），GitHub release CDN 下载 apk/dmg 实测 ~65KB/s、35MB 要 ~9 分钟。方案：**安装包包走 WebDAV 镜像，GitHub 只当版本真相源**（api.github.com 查 latest 只有几 KB，不慢）。
+
+拓扑（两条写入路径互为兜底，下载全匿名）：
+
+```mermaid
+flowchart LR
+    CI[GitHub Actions 四端构建] -->|构建完直传<br/>uploader 账号| W[ECS dufs<br/>webdav.kekeyuyin.com/updates/]
+    GH[GitHub Release] -->|家里服务器 cron */10<br/>走 Clash 慢慢拉+断点续传| S[家里服务器<br/>update_mirror.py]
+    S -->|补传缺失资产| W
+    W -->|匿名 GET 国内直连| APP[App 更新下载]
+    W -->|匿名 GET| DL[收尾 apk 到 ~/Downloads]
+```
+
+- **ECS dufs 规则**（webdav 容器，host 网络 `-b 172.19.0.1 -p 5000`，Caddy 反代不动）：主账号 `/:rw` 不变 + `uploader:<密码>@/updates:rw`（专用上传小账号）+ `@/updates:ro`（匿名只读）。**匿名 PUT 已实测 401、uploader 越界写 403**——上传必须鉴权，匿名可写=任何人能替换设备会自动安装的包（供应链投毒），禁止。凭据位置：ECS `/opt/webdav_uploader.pass`、家里服务器 `/opt/rss/webdav_uploader.env`（均 umask 077）、GitHub secrets `rssReader_webdav_url/user/pass`（仅 CI 可读）；**不入 git**。dufs 加规则要重建容器（`docker inspect` 先取原 `-a` 主账号规则再 run，host 网络/挂载照抄），中断约 5 秒。
+- **目录契约**：`/updates/<纯版本号>/<产物名>`，如 `/updates/1.0.68/rssReader_1.0.68.apk`；无 manifest，**文件存在且 content-length 与 GitHub asset.size 一致 = 可用**（App HEAD 探测，CI 上传是先文件后无指针，天然无竞态）。保留最新 **3** 个版本目录（家里服务器 prune，DELETE 整目录）。
+- **CI 直传**（release.yml 四端 job 的 `Upload to WebDAV mirror` 步）：MKCOL（405=已存在忽略）+ `curl -T`，`continue-on-error` 不阻塞 GitHub 发布；secrets 未配置自动跳过。
+- **家里服务器兜底**（`/opt/rss/update_mirror.py` + cron */10，flock + docker python:3-alpine + `--network host`，img_warm 先例）：拉 `releases?per_page=1`（GitHub 走 Clash `127.0.0.1:1087`，WebDAV 国内**不走代理**）→ 逐资产 HEAD 镜像，缺失才下载（`/opt/rss/update_mirror_cache/` 断点续传，每轮最多 6 次尝试，下不完下轮接着下——「爱慢就慢」）→ PUT → HEAD 复核 → 删缓存 → prune 旧版本。日志 `/opt/rss/update_mirror.log`。手动跑一轮：`flock -n /tmp/update_mirror.lock docker run --rm --network host -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/update_mirror.py`。
+- **App 侧**（1.0.69）：更新检查仍 api.github.com；下载先 HEAD 镜像（匿名），大小一致走镜像，否则/中途失败回落 GitHub 直连（lib/update/update_mirror.dart + SilentUpdateDownload）。收尾 apk 同序：先 `curl -fL` 镜像，404 再 `gh run download`。

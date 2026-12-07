@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'update_checker.dart';
 import 'update_installer.dart';
+import 'update_mirror.dart';
 
 typedef UpdateDownloader = Future<String> Function(String url, String fileName,
     {required void Function(int received, int total) onProgress,
@@ -12,20 +13,26 @@ typedef UpdateDownloader = Future<String> Function(String url, String fileName,
 typedef ExistingDownloadCheck = Future<String?> Function(
     String fileName, int expectedSize);
 
+typedef MirrorResolve = Future<String?> Function(
+    String version, UpdateAsset asset);
+
 class SilentUpdateDownload extends ChangeNotifier {
   SilentUpdateDownload({
     UpdateDownloader? downloader,
     ExistingDownloadCheck? existingCheck,
     bool? installSupported,
+    MirrorResolve? mirrorResolve,
   })  : _downloader = downloader ?? downloadUpdate,
         _existingCheck = existingCheck ?? existingDownloadPath,
-        _installSupported = installSupported ?? canInstallInApp;
+        _installSupported = installSupported ?? canInstallInApp,
+        _mirrorResolve = mirrorResolve ?? UpdateMirror.resolve;
 
   static SilentUpdateDownload instance = SilentUpdateDownload();
 
   final UpdateDownloader _downloader;
   final ExistingDownloadCheck _existingCheck;
   final bool _installSupported;
+  final MirrorResolve _mirrorResolve;
 
   String? version;
   UpdateAsset? asset;
@@ -73,13 +80,30 @@ class SilentUpdateDownload extends ChangeNotifier {
           developer.log('hit, 复用已下载更新包, path: $existing');
           return;
         }
-        final path = await _downloader(a.url, a.name,
+        final mirrorUrl = await _mirrorResolve(version!, a);
+        if (_generation != gen) return;
+        Future<String> downloadFrom(String url) => _downloader(url, a.name,
             onProgress: (r, t) {
-          if (_generation != gen) return;
-          received = r;
-          if (t > 0) total = t;
-          notifyListeners();
-        }, isCancelled: () => _cancelled || _generation != gen);
+              if (_generation != gen) return;
+              received = r;
+              if (t > 0) total = t;
+              notifyListeners();
+            },
+            isCancelled: () => _cancelled || _generation != gen);
+        String? downloaded;
+        if (mirrorUrl == null) {
+          downloaded = await downloadFrom(a.url);
+        } else {
+          try {
+            downloaded = await downloadFrom(mirrorUrl);
+          } catch (err) {
+            if (_generation != gen || _cancelled) rethrow;
+            developer.log(
+                'hit, 镜像下载失败回落 GitHub 直连, version: $version, err: $err');
+            downloaded = await downloadFrom(a.url);
+          }
+        }
+        final path = downloaded!;
         if (_generation != gen) return;
         readyPath = path;
         developer.log('done, 更新包静默下载完成, version: $version');
