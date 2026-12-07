@@ -11,7 +11,6 @@ import 'ui/theme.dart';
 import 'update/update_checker.dart';
 import 'update/update_flow.dart';
 import 'update/update_prefs.dart';
-import 'video_kernel.dart';
 import 'window_setup.dart';
 
 class DbUpdatePrefs implements UpdatePrefs {
@@ -27,7 +26,6 @@ class DbUpdatePrefs implements UpdatePrefs {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  installVideoKernel();
   SyntheticPaste.install();
   final db = AppDb.open();
   final store = AppStore(db);

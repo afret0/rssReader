@@ -2,8 +2,6 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import 'bili_manifest.dart';
-
 enum VideoProvider { weibo, bilibili, douyin }
 
 class RssVideoRef {
@@ -50,13 +48,11 @@ class VideoStream {
   final Map<String, String> headers;
   final List<VideoQuality> qualities;
   final int quality;
-  final String? manifestPath;
   const VideoStream({
     required this.url,
     this.headers = const {},
     this.qualities = const [],
     this.quality = 0,
-    this.manifestPath,
   });
 }
 
@@ -296,16 +292,6 @@ class VideoResolver {
     final aid = viewData?['aid']?.toString() ?? (isBvid ? '' : id);
     if (cid == null) throw VideoResolveException('bilibili no cid');
     final playQuery = bvid.isNotEmpty ? 'bvid=$bvid' : 'aid=$aid';
-    if ((biliCookie ?? '').isNotEmpty) {
-      final dash = await _resolveBilibiliDash(
-        playQuery,
-        cid,
-        quality,
-        headers,
-        bvid.isNotEmpty ? bvid : 'av$aid',
-      );
-      if (dash != null) return dash;
-    }
     final play = await _getJson(
       Uri.parse(
         'https://api.bilibili.com/x/player/playurl'
@@ -339,125 +325,4 @@ class VideoResolver {
       quality: (playData?['quality'] as int?) ?? (quality ?? 64),
     );
   }
-
-  Future<VideoStream?> _resolveBilibiliDash(
-    String playQuery,
-    int cid,
-    int? quality,
-    Map<String, String> headers,
-    String nameKey,
-  ) async {
-    final play = await _getJson(
-      Uri.parse(
-        'https://api.bilibili.com/x/player/playurl'
-        '?$playQuery&cid=$cid&qn=${quality ?? 120}&fnval=16&fourk=1',
-      ),
-      headers,
-    );
-    if (play['code'] != 0) return null;
-    final playData = play['data'] as Map?;
-    final dash = playData?['dash'] as Map?;
-    if (dash == null) return null;
-    final byId = <int, Map>{};
-    for (final v in (dash['video'] as List? ?? const [])) {
-      if (v is! Map) continue;
-      final q = v['id'];
-      if (q is! int) continue;
-      final cur = byId[q];
-      if (cur == null || (v['codecid'] == 7 && cur['codecid'] != 7)) {
-        byId[q] = v;
-      }
-    }
-    final audios = (dash['audio'] as List? ?? const [])
-        .whereType<Map>()
-        .where((a) => a['id'] is int)
-        .toList();
-    if (byId.isEmpty || audios.isEmpty) return null;
-    final tiers = byId.keys.toList()..sort((a, b) => b.compareTo(a));
-    final pick = quality != null && byId.containsKey(quality)
-        ? quality
-        : tiers.first;
-    final v = byId[pick]!;
-    audios.sort((a, b) => (b['id'] as int).compareTo(a['id'] as int));
-    final a = audios.first;
-    final vBase = v['segment_base'] as Map?;
-    final aBase = a['segment_base'] as Map?;
-    final vUrl = (v['base_url'] ?? v['baseUrl']) as String? ?? '';
-    final aUrl = (a['base_url'] ?? a['baseUrl']) as String? ?? '';
-    if (vBase == null || aBase == null || vUrl.isEmpty || aUrl.isEmpty) {
-      return null;
-    }
-    final acceptQ = (playData?['accept_quality'] as List?) ?? const [];
-    final acceptD = (playData?['accept_description'] as List?) ?? const [];
-    final descById = <int, String>{};
-    for (var i = 0; i < acceptQ.length; i++) {
-      if (acceptQ[i] is int && i < acceptD.length && acceptD[i] is String) {
-        descById[acceptQ[i] as int] = acceptD[i] as String;
-      }
-    }
-    final durationMs = (playData?['timelength'] as int?) ?? 0;
-    final mpd = _biliMpd(
-      durationMs: durationMs,
-      video: v,
-      audio: a,
-      videoUrl: vUrl,
-      audioUrl: aUrl,
-    );
-    final path = writeBiliManifest(
-      'rss_bili_${nameKey}_${cid}_${pick}_'
-      '${DateTime.now().millisecondsSinceEpoch}.mp4',
-      mpd,
-    );
-    return VideoStream(
-      url: Uri.file(path).toString(),
-      qualities: [
-        for (final q in tiers) VideoQuality(id: q, label: descById[q] ?? '$q'),
-      ],
-      quality: pick,
-      manifestPath: path,
-    );
-  }
-}
-
-String _biliMpdUrl(String url) => url.replaceAll('&', '&amp;amp;');
-
-String _biliMpdRep(Map r, String url, String extra) {
-  final sb = r['segment_base'] as Map;
-  final id = r['id'];
-  final bandwidth = (r['bandwidth'] as int?) ?? 0;
-  final codecs = (r['codecs'] as String?) ?? '';
-  return '<Representation id="$id" bandwidth="$bandwidth" '
-      'codecs="$codecs"$extra>'
-      '<BaseURL>${_biliMpdUrl(url)}</BaseURL>'
-      '<SegmentBase indexRange="${sb['index_range']}">'
-      '<Initialization range="${sb['initialization']}"/></SegmentBase>'
-      '</Representation>';
-}
-
-String _biliMpd({
-  required int durationMs,
-  required Map video,
-  required Map audio,
-  required String videoUrl,
-  required String audioUrl,
-}) {
-  final seconds = (durationMs / 1000).toStringAsFixed(3);
-  final width = video['width'];
-  final height = video['height'];
-  final frameRate = video['frame_rate'] ?? video['frameRate'];
-  final vExtra = StringBuffer();
-  if (width is int) vExtra.write(' width="$width"');
-  if (height is int) vExtra.write(' height="$height"');
-  if (frameRate != null) vExtra.write(' frameRate="$frameRate"');
-  return '<?xml version="1.0" encoding="UTF-8"?>'
-      '<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" '
-      'mediaPresentationDuration="PT${seconds}S" minBufferTime="PT1.5S" '
-      'profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period>'
-      '<AdaptationSet mimeType="video/mp4" contentType="video" '
-      'subsegmentAlignment="true">'
-      '${_biliMpdRep(video, videoUrl, vExtra.toString())}'
-      '</AdaptationSet>'
-      '<AdaptationSet mimeType="audio/mp4" contentType="audio" lang="und">'
-      '${_biliMpdRep(audio, audioUrl, '')}'
-      '</AdaptationSet></Period></MPD>';
 }

@@ -8,7 +8,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
-import '../data/bili_manifest.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'asset_resize.dart';
@@ -47,7 +46,8 @@ class VideoSession extends ChangeNotifier {
   Future<void> switchQuality(int q) async {
     final c = controller;
     final at = c?.value.position ?? Duration.zero;
-    final ended = c != null && c.value.isInitialized && at >= c.value.duration;
+    final ended =
+        c != null && c.value.isInitialized && at >= c.value.duration;
     switching = true;
     notifyListeners();
     await _load(q, at, autoplay: _playingIntent && !ended);
@@ -55,24 +55,16 @@ class VideoSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _load(
-    int? quality,
-    Duration startAt, {
-    required bool autoplay,
-  }) async {
+  Future<void> _load(int? quality, Duration startAt, {required bool autoplay}) async {
     final gen = ++_gen;
     VideoPlayerController? next;
-    VideoStream? stream;
     try {
-      stream = await _resolver.resolve(
+      final stream = await _resolver.resolve(
         ref,
         quality: quality,
         biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
       );
-      if (gen != _gen) {
-        deleteBiliManifest(stream.manifestPath);
-        return;
-      }
+      if (gen != _gen) return;
       next = VideoPlayerController.networkUrl(
         Uri.parse(stream.url),
         httpHeaders: stream.headers,
@@ -80,7 +72,6 @@ class VideoSession extends ChangeNotifier {
       await next.initialize();
       if (gen != _gen) {
         await next.dispose();
-        deleteBiliManifest(stream.manifestPath);
         return;
       }
       if (startAt > Duration.zero) {
@@ -89,27 +80,22 @@ class VideoSession extends ChangeNotifier {
         );
         if (gen != _gen) {
           await next.dispose();
-          deleteBiliManifest(stream.manifestPath);
           return;
         }
       }
       final old = controller;
-      final oldManifest = this.stream?.manifestPath;
       controller = next;
       this.stream = stream;
       starting = false;
       if (old != null) {
-        if (identical(_activeInlineController, old))
-          _activeInlineController = null;
+        if (identical(_activeInlineController, old)) _activeInlineController = null;
         unawaited(old.dispose());
       }
-      deleteBiliManifest(oldManifest);
       claimPlayback();
       notifyListeners();
       if (autoplay) await next.play();
     } catch (e) {
       await next?.dispose();
-      deleteBiliManifest(stream?.manifestPath);
       if (gen != _gen) return;
       developer.log(
         'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
@@ -161,7 +147,6 @@ class VideoSession extends ChangeNotifier {
       _activeInlineController = null;
     }
     unawaited(c?.dispose());
-    deleteBiliManifest(stream?.manifestPath);
     controller = null;
     super.dispose();
   }
@@ -185,7 +170,6 @@ class VideoBlock extends StatefulWidget {
 class _VideoBlockState extends State<VideoBlock>
     with SingleTickerProviderStateMixin {
   late final VideoSession _session = VideoSession(widget.store, widget.ref);
-  Size? _posterNatural;
   bool _controlsVisible = true;
   bool _lent = false;
   Ticker? _visibilityTicker;
@@ -202,12 +186,6 @@ class _VideoBlockState extends State<VideoBlock>
   void initState() {
     super.initState();
     _session.addListener(_onSession);
-  }
-
-  @override
-  void didUpdateWidget(VideoBlock oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.ref.posterUrl != widget.ref.posterUrl) _posterNatural = null;
   }
 
   @override
@@ -262,8 +240,9 @@ class _VideoBlockState extends State<VideoBlock>
     } catch (_) {
       if (!mounted) return;
       setState(() {});
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('视频加载失败')),
+      );
     }
   }
 
@@ -335,8 +314,7 @@ class _VideoBlockState extends State<VideoBlock>
     setState(() => _lent = true);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            VideoViewerPage(store: store, ref: ref, session: _session),
+        builder: (_) => VideoViewerPage(store: store, ref: ref, session: _session),
       ),
     );
     if (!mounted) return;
@@ -363,15 +341,17 @@ class _VideoBlockState extends State<VideoBlock>
   Future<void> _showQualityMenu(Offset pos) async {
     final stream = _session.stream;
     if (stream == null || stream.qualities.isEmpty) return;
-    final q = await showRowMenu<String>(context, pos, [
-      for (final quality in stream.qualities)
-        rowMenuItem(
-          quality.id.toString(),
-          quality.id == stream.quality
-              ? '${quality.label} · 当前'
-              : quality.label,
-        ),
-    ]);
+    final q = await showRowMenu<String>(
+      context,
+      pos,
+      [
+        for (final quality in stream.qualities)
+          rowMenuItem(
+            quality.id.toString(),
+            quality.id == stream.quality ? '${quality.label} · 当前' : quality.label,
+          ),
+      ],
+    );
     if (!mounted || q == null) return;
     final id = int.parse(q);
     if (id == stream.quality) return;
@@ -381,27 +361,22 @@ class _VideoBlockState extends State<VideoBlock>
   @override
   Widget build(BuildContext context) {
     final videoKey = '${ref.provider.name}:${ref.id}';
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final c = _controller;
-        final poster = _posterNatural;
-        final aspect = (c != null && c.value.isInitialized)
-            ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
-            : (poster == null || poster.height <= 0
-                  ? null
-                  : poster.width / poster.height);
-        final hi = aspect == null
-            ? constraints.maxWidth
-            : math.min(constraints.maxWidth, widget.capHeight * aspect);
-        return ResizableAssetBox(
-          assetId: videoKey,
-          maxWidth: hi,
-          storedWidth: store.videoWidths[videoKey],
-          onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
-          builder: (context, width) => _card(width),
-        );
-      },
-    );
+    return LayoutBuilder(builder: (context, constraints) {
+      final c = _controller;
+      final aspect = (c != null && c.value.isInitialized)
+          ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
+          : null;
+      final hi = aspect == null
+          ? constraints.maxWidth
+          : math.min(constraints.maxWidth, widget.capHeight * aspect);
+      return ResizableAssetBox(
+        assetId: videoKey,
+        maxWidth: hi,
+        storedWidth: store.videoWidths[videoKey],
+        onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
+        builder: (context, width) => _card(width),
+      );
+    });
   }
 
   Widget _card(double? width) {
@@ -470,37 +445,20 @@ class _VideoBlockState extends State<VideoBlock>
           )
         : LayoutBuilder(
             builder: (context, constraints) {
-              final avail = stored ?? constraints.maxWidth;
-              final natural = _posterNatural;
-              final aspect = natural == null || natural.height <= 0
-                  ? null
-                  : natural.width / natural.height;
-              final width = aspect == null
-                  ? avail
-                  : math.min(avail, widget.capHeight * aspect);
-              final height = aspect == null ? 120.0 : width / aspect;
-              return Center(
-                child: ClipRRect(
-                  borderRadius: RssRadius.field,
-                  child: SizedBox(
-                    width: width,
-                    height: height,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        RssFallbackImage(
+              final width = stored ?? constraints.maxWidth;
+              return ClipRRect(
+                borderRadius: RssRadius.field,
+                child: SizedBox(
+                  width: width,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: widget.capHeight),
+                        child: RssFallbackImage(
                           url: poster,
                           width: width,
-                          height: height,
                           fit: BoxFit.cover,
-                          onNatural: (s) {
-                            if (!mounted) return;
-                            if (_posterNatural == null ||
-                                _posterNatural!.width != s.width ||
-                                _posterNatural!.height != s.height) {
-                              setState(() => _posterNatural = s);
-                            }
-                          },
                           loadingBuilder: (context, child, progress) {
                             if (progress == null) return child;
                             return Container(
@@ -527,29 +485,29 @@ class _VideoBlockState extends State<VideoBlock>
                             ),
                           ),
                         ),
-                        if (_session.starting)
-                          Container(
-                            width: 56,
-                            height: 56,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.55),
-                              shape: BoxShape.circle,
-                            ),
-                            padding: const EdgeInsets.all(16),
-                            child: const CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white70,
-                            ),
-                          )
-                        else
-                          const _PlayGlyph(size: 56),
-                        Positioned(
-                          top: RssSpacing.sm,
-                          right: RssSpacing.sm,
-                          child: _VideoBadge(label: ref.label),
-                        ),
-                      ],
-                    ),
+                      ),
+                      if (_session.starting)
+                        Container(
+                          width: 56,
+                          height: 56,
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            shape: BoxShape.circle,
+                          ),
+                          padding: const EdgeInsets.all(16),
+                          child: const CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white70,
+                          ),
+                        )
+                      else
+                        const _PlayGlyph(size: 56),
+                      Positioned(
+                        top: RssSpacing.sm,
+                        right: RssSpacing.sm,
+                        child: _VideoBadge(label: ref.label),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -658,16 +616,14 @@ class _VideoBlockState extends State<VideoBlock>
                                 const SizedBox(width: RssSpacing.sm),
                                 Expanded(child: RssVideoProgress(c)),
                                 const SizedBox(width: RssSpacing.xs),
-                                if (stream != null &&
-                                    stream.qualities.isNotEmpty)
+                                if (stream != null && stream.qualities.isNotEmpty)
                                   Builder(
                                     builder: (anchor) => _ctrlButton(
                                       icon: Icons.hd_outlined,
                                       label: '画质',
                                       onTap: () {
-                                        final box =
-                                            anchor.findRenderObject()
-                                                as RenderBox;
+                                        final box = anchor.findRenderObject()
+                                            as RenderBox;
                                         unawaited(
                                           _showQualityMenu(
                                             box.localToGlobal(
@@ -816,8 +772,9 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('视频加载失败')),
+      );
       Navigator.of(context).maybePop();
     }
   }
@@ -902,15 +859,17 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     if (stream == null || stream.qualities.isEmpty) return;
     final box = anchor.findRenderObject() as RenderBox;
     final pos = box.localToGlobal(Offset(0, box.size.height));
-    final q = await showRowMenu<String>(context, pos, [
-      for (final quality in stream.qualities)
-        rowMenuItem(
-          quality.id.toString(),
-          quality.id == stream.quality
-              ? '${quality.label} · 当前'
-              : quality.label,
-        ),
-    ]);
+    final q = await showRowMenu<String>(
+      context,
+      pos,
+      [
+        for (final quality in stream.qualities)
+          rowMenuItem(
+            quality.id.toString(),
+            quality.id == stream.quality ? '${quality.label} · 当前' : quality.label,
+          ),
+      ],
+    );
     if (!mounted || q == null) return;
     final id = int.parse(q);
     if (id == stream.quality) return;
@@ -1008,7 +967,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   right: RssSpacing.sm,
                   child: Row(
                     children: [
-                      _barButton(icon: Icons.close, label: '关闭', onTap: _close),
+                      _barButton(
+                        icon: Icons.close,
+                        label: '关闭',
+                        onTap: _close,
+                      ),
                       const Spacer(),
                       Flexible(
                         child: Text(
