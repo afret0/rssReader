@@ -45,18 +45,45 @@ class RssFallbackImage extends StatefulWidget {
 }
 
 class _RssFallbackImageState extends State<RssFallbackImage> {
-  late String _activeUrl = widget.url;
-  late List<String> _fallbackL = imageUrlFallbackL(widget.url);
+  late String _activeUrl;
+  late List<String> _fallbackL;
   int _attempt = 0;
   bool _fallbackDoneLogged = false;
   bool _gaveUpLogged = false;
 
   @override
+  void initState() {
+    super.initState();
+    _activeUrl = resolveImageUrl(widget.url);
+    _fallbackL = imageUrlFallbackL(_activeUrl);
+    imageProxyEnabledNotifier.addListener(_onProxyModeChanged);
+  }
+
+  @override
+  void dispose() {
+    imageProxyEnabledNotifier.removeListener(_onProxyModeChanged);
+    super.dispose();
+  }
+
+  void _onProxyModeChanged() {
+    final resolved = resolveImageUrl(widget.url);
+    if (resolved == _activeUrl) return;
+    setState(() {
+      _activeUrl = resolved;
+      _fallbackL = imageUrlFallbackL(resolved);
+      _attempt = 0;
+      _fallbackDoneLogged = false;
+      _gaveUpLogged = false;
+    });
+    _notifyUrl();
+  }
+
+  @override
   void didUpdateWidget(RssFallbackImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
-      _activeUrl = widget.url;
-      _fallbackL = imageUrlFallbackL(widget.url);
+      _activeUrl = resolveImageUrl(widget.url);
+      _fallbackL = imageUrlFallbackL(_activeUrl);
       _attempt = 0;
       _fallbackDoneLogged = false;
       _gaveUpLogged = false;

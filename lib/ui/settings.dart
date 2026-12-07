@@ -304,6 +304,19 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: store.setPagerEnabled,
           contentPadding: EdgeInsets.zero,
         ),
+        SwitchListTile(
+          title: Text(
+            '图片走服务器缓存',
+            style: TextStyle(fontSize: 13, color: t.ink),
+          ),
+          subtitle: Text(
+            '关闭后直接从源站图床加载，不经家里服务器',
+            style: TextStyle(fontSize: 12, color: t.inkMuted),
+          ),
+          value: store.imageProxyEnabled,
+          onChanged: store.setImageProxyEnabled,
+          contentPadding: EdgeInsets.zero,
+        ),
       ]),
       _card(context, '数据', [
         _row(

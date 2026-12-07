@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../data/app_db.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
+import '../ui/image_fallback.dart';
 
 enum ScopeKind { all, unread, feed, group }
 
@@ -55,6 +56,7 @@ class AppStore extends ChangeNotifier {
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
+  static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -79,6 +81,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerX = 1;
   double verticalPagerY = 1;
   bool pagerEnabled = true;
+  bool imageProxyEnabled = true;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
   String minifluxPassword = '';
@@ -189,6 +192,9 @@ class AppStore extends ChangeNotifier {
     verticalPagerX = verticalPager.$1;
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
+    imageProxyEnabled =
+        (await db.readSetting(imageProxyEnabledKey)) != 'false';
+    imageProxyEnabledNotifier.value = imageProxyEnabled;
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
     minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
     minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
@@ -903,6 +909,13 @@ class AppStore extends ChangeNotifier {
   Future<void> setPagerEnabled(bool enabled) async {
     pagerEnabled = enabled;
     await db.writeSetting(pagerEnabledKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setImageProxyEnabled(bool enabled) async {
+    imageProxyEnabled = enabled;
+    imageProxyEnabledNotifier.value = enabled;
+    await db.writeSetting(imageProxyEnabledKey, '$enabled');
     _safeNotify();
   }
 

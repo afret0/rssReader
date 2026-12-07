@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -52,7 +54,73 @@ Future<void> _pumpUntilUrl(WidgetTester tester, String url) async {
   fail('image never advanced to $url, stuck at ${_imageUrl(tester)}');
 }
 
+String _proxyUrl(String origin) {
+  final digest = base64Url.encode(utf8.encode('0123456789abcdef0123456789abcdef'));
+  final encoded = base64Url.encode(utf8.encode(origin));
+  return 'http://192.168.31.122:8080/proxy/$digest/$encoded';
+}
+
 void main() {
+  test('proxy url decodes to origin', () {
+    const origin = 'https://wx1.sinaimg.cn/mw600/a.jpg';
+    expect(minifluxProxyOriginUrl(_proxyUrl(origin)), origin);
+    expect(
+      minifluxProxyOriginUrl(
+        'http://121.40.66.234:18080/proxy/abc/${base64Url.encode(utf8.encode('https://i0.hdslb.com/a.jpg'))}',
+      ),
+      'https://i0.hdslb.com/a.jpg',
+    );
+  });
+
+  test('non proxy or malformed proxy urls decode to null', () {
+    expect(minifluxProxyOriginUrl('https://img.toto.im/mw600/a.jpg'), isNull);
+    expect(minifluxProxyOriginUrl('http://h/proxy/abc'), isNull);
+    expect(minifluxProxyOriginUrl('http://h/proxy/abc/def/ghi'), isNull);
+    expect(minifluxProxyOriginUrl('http://h/img/abc/def'), isNull);
+    expect(minifluxProxyOriginUrl('http://h/proxy/abc/%%%'), isNull);
+    expect(
+      minifluxProxyOriginUrl(
+        'http://h/proxy/abc/${base64Url.encode(utf8.encode('ftp://x/a.jpg'))}',
+      ),
+      isNull,
+    );
+    expect(
+      minifluxProxyOriginUrl(
+        'http://h/proxy/abc/${base64Url.encode(utf8.encode('not a url'))}',
+      ),
+      isNull,
+    );
+  });
+
+  test('proxied mirror image falls back to origin then mirror variants', () {
+    const origin = 'https://img.toto.im/orj360/a.jpg';
+    expect(imageUrlFallbackL(_proxyUrl(origin)), [
+      origin,
+      'https://img.toto.im/mw600/a.jpg',
+      'https://img.toto.im/large/a.jpg',
+      'https://wx1.sinaimg.cn/orj360/a.jpg',
+      'https://wx2.sinaimg.cn/orj360/a.jpg',
+      'https://wx3.sinaimg.cn/orj360/a.jpg',
+      'https://wx4.sinaimg.cn/orj360/a.jpg',
+    ]);
+  });
+
+  test('proxied non mirror image falls back to origin only', () {
+    const origin = 'https://i0.hdslb.com/mw600/a.jpg';
+    expect(imageUrlFallbackL(_proxyUrl(origin)), [origin]);
+  });
+
+  test('direct mode resolves proxy url to origin, proxy mode keeps it', () {
+    const origin = 'https://i0.hdslb.com/mw600/a.jpg';
+    final proxied = _proxyUrl(origin);
+    expect(resolveImageUrl(proxied), proxied);
+    imageProxyEnabledNotifier.value = false;
+    expect(resolveImageUrl(proxied), origin);
+    expect(resolveImageUrl(origin), origin);
+    imageProxyEnabledNotifier.value = true;
+    expect(resolveImageUrl(proxied), proxied);
+  });
+
   test('orj360 on toto.im falls back to mw600 then large then sinaimg', () {
     final l = imageUrlFallbackL(
       'https://img.toto.im/orj360/006KQAmTly1ijrf9ndqkuj30xc199tgt.jpg',
@@ -132,6 +200,51 @@ void main() {
     }
     expect(_imageUrl(tester), 'https://wx4.sinaimg.cn/orj360/retry.jpg');
     expect(find.text('图片加载失败'), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('proxied image retries origin then mirror chain', (tester) async {
+    final store = await _store();
+    final proxied = _proxyUrl('https://img.toto.im/orj360/retry.jpg');
+    await _seedImage(store, proxied);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    await _pumpUntilUrl(tester, 'https://img.toto.im/orj360/retry.jpg');
+    await _pumpUntilUrl(tester, 'https://img.toto.im/mw600/retry.jpg');
+    await _pumpUntilUrl(tester, 'https://img.toto.im/large/retry.jpg');
+    await _pumpUntilUrl(tester, 'https://wx1.sinaimg.cn/orj360/retry.jpg');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('toggling direct mode switches live image url', (tester) async {
+    final store = await _store();
+    const origin = 'https://i0.hdslb.com/mw600/plain.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    imageProxyEnabledNotifier.value = false;
+    await tester.pump();
+    expect(_imageUrl(tester), origin);
+    imageProxyEnabledNotifier.value = true;
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();

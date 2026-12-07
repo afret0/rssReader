@@ -48,14 +48,18 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 | 文件 | 内容 |
 | --- | --- |
-| `compose.yaml` | 四个服务，全 host 网络，restart unless-stopped |
-| `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码） |
+| `compose.yaml` | 五个服务，全 host 网络，restart unless-stopped |
+| `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码）、`MEDIA_PROXY_PRIVATE_KEY` |
 | `bili_cookie.env`（600） | `BILIBILI_COOKIE_<DedeUserID>`，b站登录 Cookie |
 | `feeds_rewritten.opml.xml` | 首次迁移用的 217 源 OPML（含已删的 10 个死源，可找回 URL） |
+| `imgcache.conf` | nginx 前置缓存配置（`/proxy/` 磁盘缓存，其余透传） |
+| `img_warm.py` / `img_warm.cron` | 新文章图片预热脚本与 crontab（每 10 分钟） |
+| `img_warm.state` / `img_warm.log` | 预热游标（unix 秒）与运行日志 |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
-| miniflux | `miniflux/miniflux:latest` | 127.0.0.1:8080 | 聚合采集 + 自带阅读 UI/API |
+| imgcache | `nginx:alpine` | 127.0.0.1:8080 | 前置反代 + 图片磁盘缓存（volume `imgcache`） |
+| miniflux | `miniflux/miniflux:latest` | 127.0.0.1:8082 | 聚合采集 + 自带阅读 UI/API |
 | rsshub | `diygod/rsshub:chromium-bundled` | 127.0.0.1:1200 | 把 b站/微博等网页转成 RSS |
 | postgres | `postgres:16-alpine` | 127.0.0.1:5432 | Miniflux 数据（volume `pgdata`） |
 | redis | `redis:7-alpine` | 127.0.0.1:6379 | RSSHub 缓存（不持久化） |
@@ -68,6 +72,19 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 - **`MEDIA_PROXY_PRIVATE_KEY` 必须显式配固定值**（2026-12-07 修，「旧文图片老是加载失败」根因）：不配时 Miniflux **每次进程启动随机生成 16 字节签名密钥**（internal/config/parser.go），proxy URL 的 HMAC 用它签——服务器一重启，App 本地缓存的全部旧 proxy URL 签名校验失败回 **403 Access Forbidden**（原图直连 200，图床没问题）；增量同步 changed_at 不变不重拉，旧文永不自愈。修法：`.env` 加固定随机 hex（`openssl rand -hex 32`，凭据只存服务器）+ compose 传 `MEDIA_PROXY_PRIVATE_KEY: ${MEDIA_PROXY_PRIVATE_KEY}`，重启后跑上面同款抬 changed_at 的 SQL 让全部设备重拉（694 篇踩中）。诊断特征：API 现拉同一篇对比 img src，base64 原址相同而 digest 不同 = 密钥换了；修好后重启进程 digest 不变。
 - Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
+- **`MEDIA_PROXY_MODE=all`（2026-12-07 起）**：所有图片（http+https）在 API 读取时改写成 proxy URL，配合 nginx 磁盘缓存实现「云端抓一次、多端秒开」。改 mode 或密钥后旧文不会自动重拉，需抬 changed_at（本次执行 `UPDATE entries SET changed_at=now() WHERE created_at > now() - interval '90 days' AND content ~ '<img'`，2573 篇，与 App 本地 90 天保留窗对齐）。
+
+## 图片代理与磁盘缓存（2026-12-07）
+
+链路：**App → frp 18080 / 局域网 8080 → nginx imgcache（8080）→ Miniflux（8082）→ Clash → 源站**。对外地址/端口全不变，frpc 不用改；nginx 只缓存 `/proxy/` 路径，API 与网页透传。
+
+- nginx（`imgcache.conf`）：`proxy_cache_valid 200 90d`、`inactive=90d`、`max_size=10g`（占满淘汰最久未用），`proxy_ignore_headers Cache-Control Expires`（否则 Miniflux 的 72h 头会把缓存压到 72h）；`proxy_cache_lock` 合并并发同图请求；`proxy_cache_use_stale` 源站抖动时供旧图；清掉客户端 `If-None-Match`（Miniflux 见到它直接回 304 不抓图，会毒化缓存）。响应带 `X-Cache-Status` 头可看 HIT/MISS/EXPIRED。
+- 预热：cron 每 10 分钟 `docker run --rm --network host -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/img_warm.py`（flock 防重叠），按 changed_at 增量扫新文章、GET 其 proxy URL 落缓存；单轮上限 3000 图，超出下轮继续；日志 `img_warm.log`。
+- **坑① UA 透传**：Miniflux 代理把客户端请求的 User-Agent 原样转发给源站，Cloudflare 图床（煎蛋镜像 img.toto.im / img.wangmoyu.com）**拒绝空 UA / python-urllib 等非浏览器 UA 回 403**（浏览器 UA 与 Miniflux 自身 UA 放行，已实测）。预热脚本必须带浏览器 UA；App 的 Dart HttpClient 不带 UA → Miniflux 用自身 UA → 放行；web 端浏览器 UA 同样放行。
+- **坑② crontab 文件必须尾换行**，否则 `crontab` 报 `missing newline before EOF` 拒装。
+- **坑③ API 的 `changed_at` 是 ISO 字符串**（不是 unix 秒，`changed_after` 入参才是秒），预热脚本解析用 `datetime.fromisoformat`。
+- 客户端（1.0.43）：设置 → 阅读 → 「图片走服务器缓存」开关（settings 键 `image.proxyEnabled`，默认开；关 = 解码 proxy URL 直连源站图床）。代理失败自动兜底直连原图 + 煎蛋换尺寸变体（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart) 解 `/proxy/<digest>/<base64原址>`），离线看缓存文章时图也能从源站加载。
+- 缓存 volume `imgcache` 可再生，备份可跳过；`docker exec rss-imgcache-1 du -sh /var/cache/nginx/img` 看占用。
 
 ## 出网与 Docker 的坑
 
