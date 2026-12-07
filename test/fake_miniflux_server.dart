@@ -60,6 +60,7 @@ class FakeMinifluxServer {
     String content = '<p>正文</p>',
     String author = '',
     String status = 'unread',
+    bool starred = false,
     int publishedAtMs = 0,
     int changedAtMs = 0,
     int createdAtMs = 0,
@@ -74,6 +75,7 @@ class FakeMinifluxServer {
       'author': author,
       'content': content,
       'status': status,
+      'starred': starred,
       'published_at': iso(publishedAtMs > 0 ? publishedAtMs : now),
       'changed_at': iso(changedAtMs > 0 ? changedAtMs : now),
       'created_at': iso(createdAtMs > 0 ? createdAtMs : now),
@@ -149,8 +151,10 @@ class FakeMinifluxServer {
       final q = req.url.queryParameters;
       final changedAfter = int.tryParse(q['changed_after'] ?? '');
       final feedFilter = int.tryParse(q['feed_id'] ?? '');
+      final starredFilter = q['starred'] == 'true';
       var rows = entries.values.where((e) {
         if (feedFilter != null && e['feed_id'] != feedFilter) return false;
+        if (starredFilter && e['starred'] != true) return false;
         if (changedAfter != null) {
           final changed = DateTime.parse(e['changed_at'] as String)
               .millisecondsSinceEpoch;
@@ -174,7 +178,8 @@ class FakeMinifluxServer {
       for (final id in (body['entry_ids'] as List).cast<num>()) {
         final e = entries[id.toInt()];
         if (e != null) {
-          e['status'] = body['status'];
+          if (body['status'] != null) e['status'] = body['status'];
+          if (body['starred'] != null) e['starred'] = body['starred'];
           e['changed_at'] = iso(DateTime.now().millisecondsSinceEpoch);
         }
       }

@@ -146,7 +146,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         continue;
       }
       final fresh = byId[item.article.id];
-      if (fresh != null && fresh.article.isRead != item.article.isRead) {
+      if (fresh != null &&
+          (fresh.article.isRead != item.article.isRead ||
+              fresh.article.starred != item.article.starred)) {
         kept.add(fresh);
         changed = true;
       } else {

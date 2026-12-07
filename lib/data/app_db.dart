@@ -38,6 +38,8 @@ class Articles extends Table {
   IntColumn get fetchedAt => integer()();
   IntColumn get changedAt => integer().withDefault(const Constant(0))();
   BoolColumn get isRead => boolean().withDefault(const Constant(false))();
+  BoolColumn get starred => boolean().withDefault(const Constant(false))();
+  IntColumn get starredAt => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -59,6 +61,9 @@ class ArticleWithFeed {
 
 const int articlePageLength = 200;
 const int retentionDays = 90;
+const int starRetentionDefaultDays = 7;
+const int starRetentionMinDays = 1;
+const int starRetentionMaxDays = 90;
 
 @DriftDatabase(tables: [Feeds, Articles, Settings])
 class AppDb extends _$AppDb {
@@ -79,7 +84,7 @@ class AppDb extends _$AppDb {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -94,6 +99,10 @@ class AppDb extends _$AppDb {
             await m.createTable(articles);
             await customStatement('DROP TABLE IF EXISTS article_reads');
             await customStatement('DROP TABLE IF EXISTS feed_tombstones');
+          }
+          if (from == 3) {
+            await m.addColumn(articles, articles.starred);
+            await m.addColumn(articles, articles.starredAt);
           }
         },
       );
@@ -143,13 +152,23 @@ class AppDb extends _$AppDb {
         .map((entries) => Map.fromEntries(entries));
   }
 
+  Stream<int> watchStarredCount() {
+    final count = articles.id.count();
+    final q = selectOnly(articles)
+      ..addColumns([count])
+      ..where(articles.starred.equals(true));
+    return q.map((row) => row.read(count)!).watchSingle();
+  }
+
   SimpleSelectStatement<$ArticlesTable, Article> _pageQuery({
     bool unreadOnly = false,
+    bool starredOnly = false,
     String? queryLower,
     int? before,
   }) {
     final q = select(articles);
     if (unreadOnly) q.where((t) => t.isRead.equals(false));
+    if (starredOnly) q.where((t) => t.starred.equals(true));
     if (queryLower != null && queryLower.isNotEmpty) {
       q.where((t) => _instrContains(t.plainLower, queryLower));
     }
@@ -174,6 +193,7 @@ class AppDb extends _$AppDb {
     String? feedId,
     String? groupName,
     bool unreadOnly = false,
+    bool starredOnly = false,
     String? queryLower,
     int? before,
   }) async {
@@ -187,6 +207,7 @@ class AppDb extends _$AppDb {
         joined.where(feeds.groupName.equals(groupName!));
       }
       if (unreadOnly) joined.where(articles.isRead.equals(false));
+      if (starredOnly) joined.where(articles.starred.equals(true));
       if (queryLower != null && queryLower.isNotEmpty) {
         joined.where(_instrContains(articles.plainLower, queryLower));
       }
@@ -204,6 +225,7 @@ class AppDb extends _$AppDb {
     }
     final q = _pageQuery(
       unreadOnly: unreadOnly,
+      starredOnly: starredOnly,
       queryLower: queryLower,
       before: before,
     );
@@ -225,14 +247,34 @@ class AppDb extends _$AppDb {
         .write(ArticlesCompanion(isRead: Value(value)));
   }
 
+  Future<void> setStarred(String id, bool value, int starredAtMs) async {
+    await (update(articles)..where((t) => t.id.equals(id))).write(
+      ArticlesCompanion(
+        starred: Value(value),
+        starredAt: Value(value ? starredAtMs : 0),
+      ),
+    );
+  }
+
+  Future<List<Article>> expiredStarred(int cutoffMs) {
+    return (select(articles)
+          ..where((t) =>
+              t.starred.equals(true) &
+              t.starredAt.isBiggerThanValue(0) &
+              t.starredAt.isSmallerThanValue(cutoffMs)))
+        .get();
+  }
+
   Future<List<String>> markAllRead({
     String? feedId,
     String? groupName,
+    bool starredOnly = false,
     String? queryLower,
   }) async {
     final scopeIds = await _scopeArticleIds(
       feedId: feedId,
       groupName: groupName,
+      starredOnly: starredOnly,
       queryLower: queryLower,
     );
     final q = update(articles)..where((t) => t.isRead.equals(false));
@@ -248,16 +290,19 @@ class AppDb extends _$AppDb {
   Future<List<String>?> _scopeArticleIds({
     String? feedId,
     String? groupName,
+    bool starredOnly = false,
     String? queryLower,
   }) async {
     if (feedId == null &&
         groupName == null &&
+        !starredOnly &&
         (queryLower == null || queryLower.isEmpty)) {
       return null;
     }
     final rows = await articlesPage(
       feedId: feedId,
       groupName: groupName,
+      starredOnly: starredOnly,
       queryLower: queryLower,
     );
     final ids = <String>[];
@@ -270,6 +315,7 @@ class AppDb extends _$AppDb {
       page = await articlesPage(
         feedId: feedId,
         groupName: groupName,
+        starredOnly: starredOnly,
         queryLower: queryLower,
         before: cursor,
       );
@@ -300,7 +346,9 @@ class AppDb extends _$AppDb {
   Future<int> cleanupExpired(int nowMs) {
     final cutoff = nowMs - retentionDays * 24 * 3600 * 1000;
     return (delete(articles)
-          ..where((t) => t.fetchedAt.isSmallerThanValue(cutoff)))
+          ..where((t) =>
+              t.fetchedAt.isSmallerThanValue(cutoff) &
+              t.starred.equals(false)))
         .go();
   }
 
@@ -358,6 +406,7 @@ class AppDb extends _$AppDb {
     await (delete(articles)).go();
     await (delete(feeds)).go();
     await writeSetting('miniflux.cursorMs', '');
+    await writeSetting('miniflux.starBackfilled', '');
     await writeSetting(pendingReadsKey, '');
   }
 }
@@ -367,6 +416,7 @@ class ReadOp {
   final int id;
   final String status;
   const ReadOp.entry(this.id, this.status) : kind = 'entry';
+  const ReadOp.star(this.id, this.status) : kind = 'star';
   const ReadOp.feed(this.id)
     : kind = 'feed',
       status = '';
@@ -381,7 +431,7 @@ class ReadOp {
   Map<String, dynamic> toJson() => {
     't': kind,
     if (kind != 'user') 'id': id,
-    if (kind == 'entry') 's': status,
+    if (kind == 'entry' || kind == 'star') 's': status,
   };
 
   static ReadOp? tryParse(Map<String, dynamic> json) {
@@ -391,6 +441,11 @@ class ReadOp {
         final s = json['s'];
         if (id is int && (s == 'read' || s == 'unread')) {
           return ReadOp.entry(id, s as String);
+        }
+      case 'star':
+        final s = json['s'];
+        if (id is int && (s == 'star' || s == 'unstar')) {
+          return ReadOp.star(id, s as String);
         }
       case 'feed':
         if (id is int) return ReadOp.feed(id);

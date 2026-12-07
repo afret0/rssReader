@@ -215,18 +215,135 @@ void main() {
     expect(salvaged.single.id, 2);
   });
 
+  test('star op queue roundtrip keeps order, rejects invalid status',
+      () async {
+    await db.appendReadOps([
+      const ReadOp.star(11, 'star'),
+      const ReadOp.entry(12, 'read'),
+      const ReadOp.star(11, 'unstar'),
+    ]);
+    final ops = await db.pendingReadOps();
+    expect(ops.map((o) => '${o.kind}:${o.status}').toList(),
+        ['star:star', 'entry:read', 'star:unstar']);
+    await db.writeSetting(
+      AppDb.pendingReadsKey,
+      jsonEncode([
+        {'t': 'star', 'id': 1, 's': 'read'},
+        {'t': 'star', 'id': 2, 's': 'unstar'},
+      ]),
+    );
+    final salvaged = await db.pendingReadOps();
+    expect(salvaged.single.id, 2);
+    expect(salvaged.single.status, 'unstar');
+  });
+
+  test('setStarred roundtrip, starredOnly pages and count stream', () async {
+    await addFeed('f1');
+    await addArticle('a1', publishedAt: 3);
+    await addArticle('a2', publishedAt: 2);
+    await addArticle('a3', publishedAt: 1);
+    await db.setStarred('a2', true, 5000);
+    expect(await db.watchStarredCount().first, 1);
+    final page = await db.articlesPage(starredOnly: true);
+    expect(page.single.article.id, 'a2');
+    expect(page.single.article.starredAt, 5000);
+    await db.setStarred('a2', false, 9000);
+    final row = (await db.articleById('a2'))!;
+    expect(row.starred, false);
+    expect(row.starredAt, 0);
+    expect(await db.watchStarredCount().first, 0);
+    expect(await db.articlesPage(starredOnly: true), isEmpty);
+  });
+
+  test('expiredStarred strict cutoff, cleanup exempts starred', () async {
+    await addFeed('f1');
+    const now = 10000000000000;
+    const dayMs = 24 * 3600 * 1000;
+    final cutoff = now - 7 * dayMs;
+    await addArticle('old', fetchedAt: 1);
+    await db.setStarred('old', true, cutoff - 1);
+    await addArticle('edge', fetchedAt: 1);
+    await db.setStarred('edge', true, cutoff);
+    await addArticle('unstamped', fetchedAt: 1);
+    await db.setStarred('unstamped', true, 0);
+    final expired = await db.expiredStarred(cutoff);
+    expect(expired.map((a) => a.id), ['old']);
+    final cacheCutoff = now - retentionDays * dayMs;
+    await addArticle('ancient-star', fetchedAt: cacheCutoff - 1);
+    await db.setStarred('ancient-star', true, now);
+    await addArticle('ancient-plain', fetchedAt: cacheCutoff - 1);
+    final deleted = await db.cleanupExpired(now);
+    expect(deleted, 1);
+    expect((await db.articleById('ancient-star')), isNotNull);
+    expect((await db.articleById('ancient-plain')), isNull);
+  });
+
+  test('markAllRead starredOnly touches starred rows only', () async {
+    await addFeed('f1');
+    await addArticle('a1');
+    await addArticle('a2');
+    await db.setStarred('a2', true, 1);
+    final changed = await db.markAllRead(starredOnly: true);
+    expect(changed, ['a2']);
+    expect((await db.articleById('a1'))!.isRead, false);
+    expect((await db.articleById('a2'))!.isRead, true);
+  });
+
   test('wipeMirror clears feeds, articles, cursor and pending ops', () async {
     await addFeed('f1');
     await addArticle('a1');
     await db.writeSetting('miniflux.cursorMs', '123');
     await db.appendReadOps([const ReadOp.user()]);
     await db.writeSetting('bgTheme', 'keep-me');
+    await db.writeSetting('miniflux.starBackfilled', 'true');
     await db.wipeMirror();
     expect(await db.allFeeds(), isEmpty);
     expect(await db.articlesPage(), isEmpty);
     expect(await db.readSetting('miniflux.cursorMs'), '');
+    expect(await db.readSetting('miniflux.starBackfilled'), '');
     expect(await db.pendingReadOps(), isEmpty);
     expect(await db.readSetting('bgTheme'), 'keep-me');
+  });
+
+  test('v3 to v4 migration adds star columns, keeps mirror rows', () async {
+    final old = AppDb(NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE feeds (id TEXT NOT NULL PRIMARY KEY, '
+          'server_id INTEGER NOT NULL DEFAULT 0, '
+          'url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT \'\', '
+          'group_name TEXT NOT NULL DEFAULT \'\', '
+          'category_id INTEGER NOT NULL DEFAULT 0, '
+          'last_fetch_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, '
+          'error_count INTEGER NOT NULL DEFAULT 0, '
+          'create_at INTEGER NOT NULL)');
+      raw.execute('CREATE UNIQUE INDEX feeds_server_id ON feeds (server_id)');
+      raw.execute('CREATE TABLE articles (id TEXT NOT NULL PRIMARY KEY, '
+          'feed_id TEXT NOT NULL REFERENCES feeds (id), '
+          'title TEXT NOT NULL, '
+          'link TEXT NOT NULL DEFAULT \'\', author TEXT NOT NULL DEFAULT \'\', '
+          'content_html TEXT NOT NULL DEFAULT \'\', '
+          'plain TEXT NOT NULL DEFAULT \'\', '
+          'plain_lower TEXT NOT NULL DEFAULT \'\', '
+          'published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL, '
+          'changed_at INTEGER NOT NULL DEFAULT 0, '
+          'is_read INTEGER NOT NULL DEFAULT 0)');
+      raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
+          'value TEXT NOT NULL)');
+      raw.execute('PRAGMA user_version = 3');
+      raw.execute("INSERT INTO feeds (id, server_id, url, create_at) "
+          "VALUES ('mf-1', 1, 'https://e.com/x', 111)");
+      raw.execute("INSERT INTO articles (id, feed_id, title, "
+          "published_at, fetched_at, is_read) "
+          "VALUES ('mf-11', 'mf-1', 't', 1, 222, 1)");
+    }));
+    final rows = await old.articlesPage();
+    expect(rows.single.article.id, 'mf-11');
+    expect(rows.single.article.isRead, true);
+    expect(rows.single.article.starred, false);
+    expect(rows.single.article.starredAt, 0);
+    await old.setStarred('mf-11', true, 42);
+    expect(await old.watchStarredCount().first, 1);
+    expect(await old.allFeeds(), hasLength(1));
+    await old.close();
   });
 
   test('v1 to v3 migration wipes article mirror, keeps settings', () async {

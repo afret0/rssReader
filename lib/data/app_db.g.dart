@@ -741,6 +741,33 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _starredMeta = const VerificationMeta(
+    'starred',
+  );
+  @override
+  late final GeneratedColumn<bool> starred = GeneratedColumn<bool>(
+    'starred',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("starred" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _starredAtMeta = const VerificationMeta(
+    'starredAt',
+  );
+  @override
+  late final GeneratedColumn<int> starredAt = GeneratedColumn<int>(
+    'starred_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -755,6 +782,8 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
     fetchedAt,
     changedAt,
     isRead,
+    starred,
+    starredAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -853,6 +882,18 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
         isRead.isAcceptableOrUnknown(data['is_read']!, _isReadMeta),
       );
     }
+    if (data.containsKey('starred')) {
+      context.handle(
+        _starredMeta,
+        starred.isAcceptableOrUnknown(data['starred']!, _starredMeta),
+      );
+    }
+    if (data.containsKey('starred_at')) {
+      context.handle(
+        _starredAtMeta,
+        starredAt.isAcceptableOrUnknown(data['starred_at']!, _starredAtMeta),
+      );
+    }
     return context;
   }
 
@@ -910,6 +951,14 @@ class $ArticlesTable extends Articles with TableInfo<$ArticlesTable, Article> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_read'],
       )!,
+      starred: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}starred'],
+      )!,
+      starredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}starred_at'],
+      )!,
     );
   }
 
@@ -932,6 +981,8 @@ class Article extends DataClass implements Insertable<Article> {
   final int fetchedAt;
   final int changedAt;
   final bool isRead;
+  final bool starred;
+  final int starredAt;
   const Article({
     required this.id,
     required this.feedId,
@@ -945,6 +996,8 @@ class Article extends DataClass implements Insertable<Article> {
     required this.fetchedAt,
     required this.changedAt,
     required this.isRead,
+    required this.starred,
+    required this.starredAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -961,6 +1014,8 @@ class Article extends DataClass implements Insertable<Article> {
     map['fetched_at'] = Variable<int>(fetchedAt);
     map['changed_at'] = Variable<int>(changedAt);
     map['is_read'] = Variable<bool>(isRead);
+    map['starred'] = Variable<bool>(starred);
+    map['starred_at'] = Variable<int>(starredAt);
     return map;
   }
 
@@ -978,6 +1033,8 @@ class Article extends DataClass implements Insertable<Article> {
       fetchedAt: Value(fetchedAt),
       changedAt: Value(changedAt),
       isRead: Value(isRead),
+      starred: Value(starred),
+      starredAt: Value(starredAt),
     );
   }
 
@@ -999,6 +1056,8 @@ class Article extends DataClass implements Insertable<Article> {
       fetchedAt: serializer.fromJson<int>(json['fetchedAt']),
       changedAt: serializer.fromJson<int>(json['changedAt']),
       isRead: serializer.fromJson<bool>(json['isRead']),
+      starred: serializer.fromJson<bool>(json['starred']),
+      starredAt: serializer.fromJson<int>(json['starredAt']),
     );
   }
   @override
@@ -1017,6 +1076,8 @@ class Article extends DataClass implements Insertable<Article> {
       'fetchedAt': serializer.toJson<int>(fetchedAt),
       'changedAt': serializer.toJson<int>(changedAt),
       'isRead': serializer.toJson<bool>(isRead),
+      'starred': serializer.toJson<bool>(starred),
+      'starredAt': serializer.toJson<int>(starredAt),
     };
   }
 
@@ -1033,6 +1094,8 @@ class Article extends DataClass implements Insertable<Article> {
     int? fetchedAt,
     int? changedAt,
     bool? isRead,
+    bool? starred,
+    int? starredAt,
   }) => Article(
     id: id ?? this.id,
     feedId: feedId ?? this.feedId,
@@ -1046,6 +1109,8 @@ class Article extends DataClass implements Insertable<Article> {
     fetchedAt: fetchedAt ?? this.fetchedAt,
     changedAt: changedAt ?? this.changedAt,
     isRead: isRead ?? this.isRead,
+    starred: starred ?? this.starred,
+    starredAt: starredAt ?? this.starredAt,
   );
   Article copyWithCompanion(ArticlesCompanion data) {
     return Article(
@@ -1067,6 +1132,8 @@ class Article extends DataClass implements Insertable<Article> {
       fetchedAt: data.fetchedAt.present ? data.fetchedAt.value : this.fetchedAt,
       changedAt: data.changedAt.present ? data.changedAt.value : this.changedAt,
       isRead: data.isRead.present ? data.isRead.value : this.isRead,
+      starred: data.starred.present ? data.starred.value : this.starred,
+      starredAt: data.starredAt.present ? data.starredAt.value : this.starredAt,
     );
   }
 
@@ -1084,7 +1151,9 @@ class Article extends DataClass implements Insertable<Article> {
           ..write('publishedAt: $publishedAt, ')
           ..write('fetchedAt: $fetchedAt, ')
           ..write('changedAt: $changedAt, ')
-          ..write('isRead: $isRead')
+          ..write('isRead: $isRead, ')
+          ..write('starred: $starred, ')
+          ..write('starredAt: $starredAt')
           ..write(')'))
         .toString();
   }
@@ -1103,6 +1172,8 @@ class Article extends DataClass implements Insertable<Article> {
     fetchedAt,
     changedAt,
     isRead,
+    starred,
+    starredAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -1119,7 +1190,9 @@ class Article extends DataClass implements Insertable<Article> {
           other.publishedAt == this.publishedAt &&
           other.fetchedAt == this.fetchedAt &&
           other.changedAt == this.changedAt &&
-          other.isRead == this.isRead);
+          other.isRead == this.isRead &&
+          other.starred == this.starred &&
+          other.starredAt == this.starredAt);
 }
 
 class ArticlesCompanion extends UpdateCompanion<Article> {
@@ -1135,6 +1208,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
   final Value<int> fetchedAt;
   final Value<int> changedAt;
   final Value<bool> isRead;
+  final Value<bool> starred;
+  final Value<int> starredAt;
   final Value<int> rowid;
   const ArticlesCompanion({
     this.id = const Value.absent(),
@@ -1149,6 +1224,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     this.fetchedAt = const Value.absent(),
     this.changedAt = const Value.absent(),
     this.isRead = const Value.absent(),
+    this.starred = const Value.absent(),
+    this.starredAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ArticlesCompanion.insert({
@@ -1164,6 +1241,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     required int fetchedAt,
     this.changedAt = const Value.absent(),
     this.isRead = const Value.absent(),
+    this.starred = const Value.absent(),
+    this.starredAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : id = Value(id),
        feedId = Value(feedId),
@@ -1183,6 +1262,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     Expression<int>? fetchedAt,
     Expression<int>? changedAt,
     Expression<bool>? isRead,
+    Expression<bool>? starred,
+    Expression<int>? starredAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1198,6 +1279,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
       if (fetchedAt != null) 'fetched_at': fetchedAt,
       if (changedAt != null) 'changed_at': changedAt,
       if (isRead != null) 'is_read': isRead,
+      if (starred != null) 'starred': starred,
+      if (starredAt != null) 'starred_at': starredAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1215,6 +1298,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     Value<int>? fetchedAt,
     Value<int>? changedAt,
     Value<bool>? isRead,
+    Value<bool>? starred,
+    Value<int>? starredAt,
     Value<int>? rowid,
   }) {
     return ArticlesCompanion(
@@ -1230,6 +1315,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
       fetchedAt: fetchedAt ?? this.fetchedAt,
       changedAt: changedAt ?? this.changedAt,
       isRead: isRead ?? this.isRead,
+      starred: starred ?? this.starred,
+      starredAt: starredAt ?? this.starredAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1273,6 +1360,12 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
     if (isRead.present) {
       map['is_read'] = Variable<bool>(isRead.value);
     }
+    if (starred.present) {
+      map['starred'] = Variable<bool>(starred.value);
+    }
+    if (starredAt.present) {
+      map['starred_at'] = Variable<int>(starredAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1294,6 +1387,8 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
           ..write('fetchedAt: $fetchedAt, ')
           ..write('changedAt: $changedAt, ')
           ..write('isRead: $isRead, ')
+          ..write('starred: $starred, ')
+          ..write('starredAt: $starredAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1945,6 +2040,8 @@ typedef $$ArticlesTableCreateCompanionBuilder = ArticlesCompanion Function({
   required int fetchedAt,
   Value<int> changedAt,
   Value<bool> isRead,
+  Value<bool> starred,
+  Value<int> starredAt,
   Value<int> rowid,
 });
 typedef $$ArticlesTableUpdateCompanionBuilder = ArticlesCompanion Function({
@@ -1960,6 +2057,8 @@ typedef $$ArticlesTableUpdateCompanionBuilder = ArticlesCompanion Function({
   Value<int> fetchedAt,
   Value<int> changedAt,
   Value<bool> isRead,
+  Value<bool> starred,
+  Value<int> starredAt,
   Value<int> rowid,
 });
 
@@ -2045,6 +2144,16 @@ class $$ArticlesTableFilterComposer extends Composer<_$AppDb, $ArticlesTable> {
 
   ColumnFilters<bool> get isRead => $composableBuilder(
     column: $table.isRead,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get starred => $composableBuilder(
+    column: $table.starred,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get starredAt => $composableBuilder(
+    column: $table.starredAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -2136,6 +2245,16 @@ class $$ArticlesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get starred => $composableBuilder(
+    column: $table.starred,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get starredAt => $composableBuilder(
+    column: $table.starredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$FeedsTableOrderingComposer get feedId {
     final $$FeedsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2208,6 +2327,12 @@ class $$ArticlesTableAnnotationComposer
   GeneratedColumn<bool> get isRead =>
       $composableBuilder(column: $table.isRead, builder: (column) => column);
 
+  GeneratedColumn<bool> get starred =>
+      $composableBuilder(column: $table.starred, builder: (column) => column);
+
+  GeneratedColumn<int> get starredAt =>
+      $composableBuilder(column: $table.starredAt, builder: (column) => column);
+
   $$FeedsTableAnnotationComposer get feedId {
     final $$FeedsTableAnnotationComposer composer = $composerBuilder(
       composer: this,
@@ -2272,6 +2397,8 @@ class $$ArticlesTableTableManager
                 Value<int> fetchedAt = const Value.absent(),
                 Value<int> changedAt = const Value.absent(),
                 Value<bool> isRead = const Value.absent(),
+                Value<bool> starred = const Value.absent(),
+                Value<int> starredAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ArticlesCompanion(
                 id: id,
@@ -2286,6 +2413,8 @@ class $$ArticlesTableTableManager
                 fetchedAt: fetchedAt,
                 changedAt: changedAt,
                 isRead: isRead,
+                starred: starred,
+                starredAt: starredAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -2302,6 +2431,8 @@ class $$ArticlesTableTableManager
                 required int fetchedAt,
                 Value<int> changedAt = const Value.absent(),
                 Value<bool> isRead = const Value.absent(),
+                Value<bool> starred = const Value.absent(),
+                Value<int> starredAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ArticlesCompanion.insert(
                 id: id,
@@ -2316,6 +2447,8 @@ class $$ArticlesTableTableManager
                 fetchedAt: fetchedAt,
                 changedAt: changedAt,
                 isRead: isRead,
+                starred: starred,
+                starredAt: starredAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

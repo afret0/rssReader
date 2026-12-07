@@ -220,4 +220,179 @@ void main() {
     expect(putIndex, lessThan(getIndex));
     expect((await db.articleById('mf-$eid'))!.isRead, true);
   });
+
+  test('star sync: first seen stamps starredAt, unstar arrives incrementally',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final e1 = server.addEntry(
+      feedId: fid,
+      starred: true,
+      changedAtMs: now - 100000,
+    );
+    final e2 = server.addEntry(feedId: fid, changedAtMs: now - 90000);
+
+    await puller.pull(client);
+    final first = (await db.articleById('mf-$e1'))!;
+    expect(first.starred, true);
+    expect(first.starredAt, greaterThan(0));
+    expect((await db.articleById('mf-$e2'))!.starred, false);
+
+    server.requests.clear();
+    server.entries[e1]!['starred'] = false;
+    server.entries[e1]!['changed_at'] = iso(now);
+    await puller.pull(client);
+
+    final gets = server.requests
+        .where((r) => r.method == 'GET' && r.url.path == '/v1/entries')
+        .toList();
+    expect(gets, hasLength(1));
+    expect(gets.single.url.queryParameters['changed_after'], isNotNull);
+    expect(gets.single.url.queryParameters.containsKey('starred'), false);
+    final after = (await db.articleById('mf-$e1'))!;
+    expect(after.starred, false);
+    expect(after.starredAt, 0);
+
+    server.entries[e1]!['starred'] = true;
+    server.entries[e1]!['changed_at'] = iso(now + 1000);
+    await puller.pull(client);
+    final restarred = (await db.articleById('mf-$e1'))!;
+    expect(restarred.starred, true);
+    expect(restarred.starredAt, greaterThan(0));
+  });
+
+  test('star baseline backfills pre-cursor stars exactly once', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(
+      feedId: fid,
+      starred: true,
+      changedAtMs: now - 2000000,
+    );
+    await db.writeSetting(
+      MinifluxPuller.cursorKey,
+      '${now - 1000000}',
+    );
+
+    await puller.pull(client);
+
+    final gets = server.requests
+        .where((r) => r.method == 'GET' && r.url.path == '/v1/entries')
+        .toList();
+    expect(gets.where((r) => r.url.queryParameters['starred'] == 'true'),
+        hasLength(1));
+    expect(gets.first.url.queryParameters['changed_after'], isNotNull);
+    final row = (await db.articleById('mf-$eid'))!;
+    expect(row.starred, true);
+    expect(row.starredAt, greaterThan(0));
+    expect(await db.readSetting(MinifluxPuller.starBackfillKey), 'true');
+
+    server.requests.clear();
+    await puller.pull(client);
+    final secondGets = server.requests
+        .where((r) => r.method == 'GET' && r.url.path == '/v1/entries')
+        .toList();
+    expect(
+      secondGets.every((r) => !r.url.queryParameters.containsKey('starred')),
+      true,
+    );
+  });
+
+  test('expiry unstars on server after retention, strict cutoff', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const dayMs = 24 * 3600 * 1000;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final old = server.addEntry(
+      feedId: fid,
+      starred: true,
+      changedAtMs: now - 100000,
+    );
+    final edge = server.addEntry(
+      feedId: fid,
+      starred: true,
+      changedAtMs: now - 90000,
+    );
+    await puller.pull(client);
+    await db.setStarred('mf-$old', true, now - 7 * dayMs - 1000);
+    await db.setStarred('mf-$edge', true, now - 7 * dayMs + 60000);
+
+    server.requests.clear();
+    await puller.pull(client);
+
+    final unstarPuts = server.requests
+        .where((r) => r.method == 'PUT' && r.url.path == '/v1/entries')
+        .map((r) => jsonDecode(r.body) as Map<String, dynamic>)
+        .where((b) => b['starred'] == false)
+        .toList();
+    expect(unstarPuts, hasLength(1));
+    expect(unstarPuts.single['entry_ids'], [old]);
+    expect(server.entries[old]!['starred'], false);
+    expect((await db.articleById('mf-$old'))!.starred, false);
+    expect((await db.articleById('mf-$old'))!.title, '文');
+    expect((await db.articleById('mf-$edge'))!.starred, true);
+    expect(server.entries[edge]!['starred'], true);
+  });
+
+  test('expiry respects retention setting clamp', () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    const dayMs = 24 * 3600 * 1000;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(feedId: fid, starred: true);
+    await puller.pull(client);
+    await db.writeSetting(MinifluxPuller.starRetentionDaysKey, '1');
+    await db.setStarred('mf-$eid', true, now - 2 * dayMs);
+
+    await puller.pull(client);
+
+    expect(server.entries[eid]!['starred'], false);
+    expect((await db.articleById('mf-$eid'))!.starred, false);
+  });
+
+  test('expiry failure queues unstar ops and still removes locally',
+      () async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(feedId: fid, starred: true);
+    await puller.pull(client);
+    await db.setStarred('mf-$eid', true, now - 30 * 24 * 3600 * 1000);
+    server.failStatus = 500;
+    server.failPathPrefix = '/v1/entries';
+
+    final removed = await puller.expireStarred(client);
+
+    expect(removed, 1);
+    expect((await db.articleById('mf-$eid'))!.starred, false);
+    final ops = await db.pendingReadOps();
+    expect(ops.single.kind, 'star');
+    expect(ops.single.id, eid);
+    expect(ops.single.status, 'unstar');
+
+    server.failStatus = null;
+    server.failPathPrefix = null;
+    await puller.flushReadOps(client);
+    expect(server.entries[eid]!['starred'], false);
+    expect(await db.pendingReadOps(), isEmpty);
+  });
+
+  test('flush merges adjacent star ops only, keeps ordering', () async {
+    await db.appendReadOps([
+      const ReadOp.star(1, 'star'),
+      const ReadOp.star(2, 'star'),
+      const ReadOp.star(1, 'unstar'),
+      const ReadOp.star(3, 'star'),
+    ]);
+
+    await puller.flushReadOps(client);
+
+    final puts = server.requests
+        .where((r) => r.method == 'PUT' && r.url.path == '/v1/entries')
+        .map((r) => jsonDecode(r.body) as Map<String, dynamic>)
+        .toList();
+    expect(puts, [
+      {'entry_ids': [1, 2], 'starred': true},
+      {'entry_ids': [1], 'starred': false},
+      {'entry_ids': [3], 'starred': true},
+    ]);
+    expect(await db.pendingReadOps(), isEmpty);
+  });
 }

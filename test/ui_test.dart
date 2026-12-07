@@ -926,4 +926,107 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  testWidgets('starred row below unread scopes list; toolbar star toggles', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-11',
+        feedId: 'f1',
+        title: 'StarredTitle',
+        publishedAt: 2,
+        fetchedAt: 1,
+        starred: const Value(true),
+        starredAt: const Value(123),
+      ),
+      ArticlesCompanion.insert(
+        id: 'mf-12',
+        feedId: 'f1',
+        title: 'PlainTitle',
+        publishedAt: 1,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    final unreadRow = find.text('未读');
+    final starredRow = find.text('收藏');
+    expect(starredRow, findsOneWidget);
+    expect(
+      tester.getCenter(starredRow).dy,
+      greaterThan(tester.getCenter(unreadRow).dy),
+    );
+    await tester.pump();
+    expect(store.starredCount, 1);
+    expect(find.text('1'), findsOneWidget);
+
+    await tester.tap(starredRow);
+    await tester.pump();
+    expect(store.scope.kind, ScopeKind.starred);
+    expect(find.text('StarredTitle', findRichText: true), findsOneWidget);
+    expect(find.text('PlainTitle', findRichText: true), findsNothing);
+
+    await tester.tap(find.text('StarredTitle', findRichText: true));
+    await tester.pump();
+    final reader = find.byType(ReaderPane);
+    final starFilled = find.descendant(
+      of: reader,
+      matching: find.byIcon(Icons.star),
+    );
+    expect(starFilled, findsOneWidget);
+    final readToggle = find.descendant(
+      of: reader,
+      matching: find.byIcon(Icons.mark_email_unread_outlined),
+    );
+    final openOriginal = find.descendant(
+      of: reader,
+      matching: find.byIcon(Icons.open_in_new),
+    );
+    expect(
+      tester.getCenter(starFilled).dx,
+      greaterThan(tester.getCenter(readToggle).dx),
+    );
+    expect(
+      tester.getCenter(starFilled).dx,
+      lessThan(tester.getCenter(openOriginal).dx),
+    );
+
+    await tester.tap(starFilled);
+    await tester.pump();
+    await tester.pump();
+    expect((await store.db.articleById('mf-11'))!.starred, false);
+    expect(store.items, isEmpty);
+    expect(
+      find.descendant(
+        of: reader,
+        matching: find.byIcon(Icons.star_outline),
+      ),
+      findsOneWidget,
+    );
+    final starOps = (await store.db.pendingReadOps())
+        .where((o) => o.kind == 'star')
+        .toList();
+    expect(starOps.single.id, 11);
+    expect(starOps.single.status, 'unstar');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }

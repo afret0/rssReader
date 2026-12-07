@@ -13,7 +13,7 @@ import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../ui/image_fallback.dart';
 
-enum ScopeKind { all, unread, feed, group }
+enum ScopeKind { all, unread, starred, feed, group }
 
 enum LinkOpenMode { app, browser, inApp }
 
@@ -24,6 +24,7 @@ class ViewScope {
   const ViewScope(this.kind, {this.feedId, this.groupName});
   static const all = ViewScope(ScopeKind.all);
   static const unread = ViewScope(ScopeKind.unread);
+  static const starred = ViewScope(ScopeKind.starred);
 
   @override
   bool operator ==(Object other) =>
@@ -58,6 +59,7 @@ class AppStore extends ChangeNotifier {
   static const pagerEnabledKey = 'pager.enabled';
   static const videoWidthsKey = 'video.widths';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
+  static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -84,12 +86,14 @@ class AppStore extends ChangeNotifier {
   bool pagerEnabled = true;
   Map<String, double> videoWidths = {};
   bool imageProxyEnabled = true;
+  int starRetentionDays = starRetentionDefaultDays;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
   String minifluxPassword = '';
 
   List<Feed> feeds = [];
   Map<String, int> unreadByFeed = {};
+  int starredCount = 0;
   ViewScope scope = ViewScope.all;
   String query = '';
   List<ArticleWithFeed> items = [];
@@ -108,6 +112,7 @@ class AppStore extends ChangeNotifier {
   int _pageSeq = 0;
   StreamSubscription? _feedsSub;
   StreamSubscription? _unreadSub;
+  StreamSubscription? _starredSub;
   bool _disposed = false;
   Future<void> _serverLane = Future.value();
 
@@ -128,6 +133,8 @@ class AppStore extends ChangeNotifier {
       case ScopeKind.all:
       case ScopeKind.unread:
         return totalUnread;
+      case ScopeKind.starred:
+        return starredCount;
       case ScopeKind.feed:
         return unreadByFeed[s.feedId] ?? 0;
       case ScopeKind.group:
@@ -145,6 +152,8 @@ class AppStore extends ChangeNotifier {
         return '全部文章';
       case ScopeKind.unread:
         return '未读';
+      case ScopeKind.starred:
+        return '收藏';
       case ScopeKind.feed:
         final f = feeds.where((f) => f.id == scope.feedId).firstOrNull;
         return f == null ? '订阅' : feedDisplayTitle(f);
@@ -198,6 +207,10 @@ class AppStore extends ChangeNotifier {
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
     imageProxyEnabledNotifier.value = imageProxyEnabled;
+    starRetentionDays =
+        (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
+                starRetentionDefaultDays)
+            .clamp(starRetentionMinDays, starRetentionMaxDays);
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
     minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
     minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
@@ -210,6 +223,13 @@ class AppStore extends ChangeNotifier {
     _unreadSub = db.watchUnreadByFeed().listen((map) {
       unreadByFeed = map;
       _safeNotify();
+    });
+    _starredSub = db.watchStarredCount().listen((n) {
+      starredCount = n;
+      _safeNotify();
+      if (scope.kind == ScopeKind.starred) {
+        unawaited(reloadArticles().then((_) => _safeNotify()));
+      }
     });
     await reloadArticles();
     notifyListeners();
@@ -330,6 +350,8 @@ class AppStore extends ChangeNotifier {
     switch (kind) {
       case 'unread':
         scope = ViewScope.unread;
+      case 'starred':
+        scope = ViewScope.starred;
       case 'feed':
         if (feedId != null && await db.feedById(feedId) != null) {
           scope = ViewScope(ScopeKind.feed, feedId: feedId);
@@ -413,6 +435,7 @@ class AppStore extends ChangeNotifier {
       feedId: scope.kind == ScopeKind.feed ? scope.feedId : null,
       groupName: scope.kind == ScopeKind.group ? scope.groupName : null,
       unreadOnly: scope.kind == ScopeKind.unread,
+      starredOnly: scope.kind == ScopeKind.starred,
       queryLower: query.isEmpty ? null : query,
       before: before,
     );
@@ -460,6 +483,50 @@ class AppStore extends ChangeNotifier {
         debugPrint('skip, 已读推送失败转离线队列, entryId: $entryId, err: $e');
       }
     }));
+  }
+
+  Future<void> toggleStar(String id) async {
+    final item = items.where((e) => e.article.id == id).firstOrNull;
+    final row = item?.article ?? await db.articleById(id);
+    if (row == null) return;
+    final target = !row.starred;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await db.setStarred(id, target, nowMs);
+    final entryId = int.parse(id.substring(3));
+    unawaited(_serialized(() async {
+      try {
+        await minifluxClient().setEntriesStarred([entryId], target);
+      } catch (e) {
+        await db.appendReadOps([
+          ReadOp.star(entryId, target ? 'star' : 'unstar'),
+        ]);
+        debugPrint('skip, 收藏推送失败转离线队列, entryId: $entryId, err: $e');
+      }
+    }));
+    _patchItemStarred(id, target, target ? nowMs : 0);
+    if (selectedArticleId == id && selected != null) {
+      selected = ArticleWithFeed(
+        selected!.article.copyWith(starred: target),
+        selected!.feed,
+      );
+    }
+    if (scope.kind == ScopeKind.starred && !target) {
+      await reloadArticles();
+    }
+    _safeNotify();
+    debugPrint('done, 收藏切换, entryId: $entryId, starred: $target');
+  }
+
+  void _patchItemStarred(String id, bool value, int starredAt) {
+    items = [
+      for (final e in items)
+        e.article.id == id
+            ? ArticleWithFeed(
+                e.article.copyWith(starred: value, starredAt: starredAt),
+                e.feed,
+              )
+            : e,
+    ];
   }
 
   void _patchItemRead(String id, bool value) {
@@ -545,10 +612,12 @@ class AppStore extends ChangeNotifier {
   Future<int> markAllReadInScope() async {
     final feedId = scope.kind == ScopeKind.feed ? scope.feedId : null;
     final groupName = scope.kind == ScopeKind.group ? scope.groupName : null;
+    final starredOnly = scope.kind == ScopeKind.starred;
     final queryLower = query.isEmpty ? null : query;
     final changedIds = await db.markAllRead(
       feedId: feedId,
       groupName: groupName,
+      starredOnly: starredOnly,
       queryLower: queryLower,
     );
     if (changedIds.isNotEmpty) {
@@ -563,7 +632,7 @@ class AppStore extends ChangeNotifier {
         ];
         try {
           final client = minifluxClient();
-          if (queryLower != null) {
+          if (queryLower != null || starredOnly) {
             for (var i = 0; i < entryOps.length; i += 100) {
               final chunk = entryOps.skip(i).take(100).toList();
               await client.setEntriesStatus(
@@ -579,7 +648,7 @@ class AppStore extends ChangeNotifier {
             await client.markUserRead(await client.userId());
           }
         } catch (e) {
-          final ops = queryLower != null
+          final ops = queryLower != null || starredOnly
               ? entryOps
               : feed != null
               ? [ReadOp.feed(feed.serverId)]
@@ -943,6 +1012,15 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> setStarRetentionDays(int days) async {
+    final clamped = days.clamp(starRetentionMinDays, starRetentionMaxDays);
+    if (clamped == starRetentionDays) return;
+    starRetentionDays = clamped;
+    await db.writeSetting(starRetentionDaysKey, '$clamped');
+    _safeNotify();
+    debugPrint('done, 收藏保存时长更新, days: $clamped');
+  }
+
   Future<void> persistReaderPagerPos() async {
     await db.writeSetting(readerPagerKey, '$readerPagerX,$readerPagerY');
   }
@@ -963,6 +1041,7 @@ class AppStore extends ChangeNotifier {
     _searchDebounce?.cancel();
     _feedsSub?.cancel();
     _unreadSub?.cancel();
+    _starredSub?.cancel();
     httpClient.close();
     super.dispose();
   }

@@ -635,6 +635,7 @@ class ReaderPane extends StatefulWidget {
 
 typedef _PaneSnapshot = ({
   bool read,
+  bool starred,
   String query,
   String feedTitle,
   String title,
@@ -673,7 +674,10 @@ class _ReaderPaneState extends State<ReaderPane> {
     final fresh = store.items
         .where((e) => e.article.id == fixed.article.id)
         .firstOrNull;
-    return fresh ?? fixed;
+    if (fresh != null) return fresh;
+    final sel = store.selected;
+    if (sel != null && sel.article.id == fixed.article.id) return sel;
+    return fixed;
   }
 
   @override
@@ -754,6 +758,7 @@ class _ReaderPaneState extends State<ReaderPane> {
 
   _PaneSnapshot _snapshotOf(ArticleWithFeed item) => (
     read: item.article.isRead,
+    starred: item.article.starred,
     query: store.query,
     feedTitle: store.feedDisplayTitle(item.feed),
     title: item.article.title,
@@ -1095,6 +1100,12 @@ class _ReaderPaneState extends State<ReaderPane> {
                       : Icons.mark_email_read_outlined,
                   label: article.isRead ? '标为未读' : '标为已读',
                   onPressed: () => store.toggleRead(article.id),
+                ),
+                RssIconButton(
+                  icon: article.starred ? Icons.star : Icons.star_outline,
+                  label: article.starred ? '取消收藏' : '收藏',
+                  selected: article.starred,
+                  onPressed: () => store.toggleStar(article.id),
                 ),
                 RssIconButton(
                   icon: Icons.open_in_new,

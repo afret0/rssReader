@@ -78,6 +78,7 @@ class MinifluxEntry {
   final String author;
   final String content;
   final bool isRead;
+  final bool starred;
   final int publishedAtMs;
   final int changedAtMs;
   final int createdAtMs;
@@ -90,6 +91,7 @@ class MinifluxEntry {
     required this.author,
     required this.content,
     required this.isRead,
+    required this.starred,
     required this.publishedAtMs,
     required this.changedAtMs,
     required this.createdAtMs,
@@ -106,6 +108,7 @@ class MinifluxEntry {
       author: json['author'] as String? ?? '',
       content: json['content'] as String? ?? '',
       isRead: json['status'] == 'read',
+      starred: json['starred'] == true,
       publishedAtMs: published > 0 ? published : created,
       changedAtMs: _parseTimeMs(json['changed_at']),
       createdAtMs: created,
@@ -201,6 +204,7 @@ class MinifluxClient {
     int offset = 0,
     int? changedAfterMs,
     int? feedId,
+    bool starredOnly = false,
   }) async {
     final resp = await _send('GET', '/v1/entries', query: {
       'limit': '$entryPageLimit',
@@ -210,6 +214,7 @@ class MinifluxClient {
       if (changedAfterMs != null)
         'changed_after': '${changedAfterMs ~/ 1000}',
       if (feedId != null) 'feed_id': '$feedId',
+      if (starredOnly) 'starred': 'true',
     });
     _ensure(resp, const {200});
     final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
@@ -323,6 +328,16 @@ class MinifluxClient {
       'PUT',
       '/v1/entries',
       body: {'entry_ids': ids, 'status': status},
+    );
+    _ensure(resp, const {204});
+  }
+
+  Future<void> setEntriesStarred(List<int> ids, bool starred) async {
+    if (ids.isEmpty) return;
+    final resp = await _send(
+      'PUT',
+      '/v1/entries',
+      body: {'entry_ids': ids, 'starred': starred},
     );
     _ensure(resp, const {204});
   }

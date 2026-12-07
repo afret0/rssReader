@@ -856,4 +856,38 @@ void main() {
     store2.dispose();
     await db.close();
   });
+
+  testWidgets('vertical toolbar star toggles current page state', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+
+    expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.star_outline));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect((await store.db.articleById('mf-1'))!.starred, true);
+    expect(store.items.first.article.starred, true);
+
+    await tester.tap(find.byIcon(Icons.star));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    expect((await store.db.articleById('mf-1'))!.starred, false);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }

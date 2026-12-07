@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/app_db.dart';
 import '../data/bg_theme.dart';
 import '../state/app_store.dart';
 import '../state/bg_state.dart';
@@ -33,6 +34,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late double _scale;
   late double _articleSize;
+  late double _starDays;
   final _focus = FocusNode();
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
@@ -47,6 +49,7 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _scale = store.fontScale;
     _articleSize = store.articleFontSize;
+    _starDays = store.starRetentionDays.toDouble();
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
@@ -317,6 +320,21 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: store.setImageProxyEnabled,
           contentPadding: EdgeInsets.zero,
         ),
+        _slider(
+          context,
+          '收藏保留',
+          _starDays,
+          starRetentionMinDays.toDouble(),
+          starRetentionMaxDays.toDouble(),
+          starRetentionMaxDays - starRetentionMinDays,
+          '${_starDays.round()} 天',
+          (v) => setState(() => _starDays = v),
+          (v) => store.setStarRetentionDays(v.round()),
+        ),
+        Text(
+          '收藏超过该天数自动取消收藏（写服务器，对所有设备生效），文章本身不删除；清理在每次拉取完成后执行。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
       ]),
       _card(context, '数据', [
         _row(
@@ -340,7 +358,7 @@ class _SettingsPageState extends State<SettingsPage> {
           context,
           '保留策略',
           Text(
-            '本地缓存保留 90 天（按入库时间），服务器不受影响',
+            '本地缓存保留 90 天（按入库时间，收藏中的除外），服务器不受影响',
             style: TextStyle(fontSize: 13, color: t.inkMuted),
           ),
         ),

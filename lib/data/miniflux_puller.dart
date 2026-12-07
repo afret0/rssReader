@@ -20,25 +20,33 @@ class PullSummary {
   });
 }
 
-ArticlesCompanion articleCompanionOf(MinifluxEntry e, String localFeedId) =>
-    ArticlesCompanion.insert(
-      id: 'mf-${e.id}',
-      feedId: localFeedId,
-      title: e.title,
-      link: Value(e.url),
-      author: Value(e.author),
-      contentHtml: Value(e.content),
-      plain: Value(htmlToPlain(e.content)),
-      plainLower: Value(makePlainLower(e.title, e.content)),
-      publishedAt: e.publishedAtMs,
-      fetchedAt: e.createdAtMs > 0 ? e.createdAtMs : e.publishedAtMs,
-      changedAt: Value(e.changedAtMs),
-      isRead: Value(e.isRead),
-    );
+ArticlesCompanion articleCompanionOf(
+  MinifluxEntry e,
+  String localFeedId, {
+  bool starred = false,
+  int starredAt = 0,
+}) => ArticlesCompanion.insert(
+  id: 'mf-${e.id}',
+  feedId: localFeedId,
+  title: e.title,
+  link: Value(e.url),
+  author: Value(e.author),
+  contentHtml: Value(e.content),
+  plain: Value(htmlToPlain(e.content)),
+  plainLower: Value(makePlainLower(e.title, e.content)),
+  publishedAt: e.publishedAtMs,
+  fetchedAt: e.createdAtMs > 0 ? e.createdAtMs : e.publishedAtMs,
+  changedAt: Value(e.changedAtMs),
+  isRead: Value(e.isRead),
+  starred: Value(starred),
+  starredAt: Value(starredAt),
+);
 
 class MinifluxPuller {
   final AppDb db;
   static const cursorKey = 'miniflux.cursorMs';
+  static const starBackfillKey = 'miniflux.starBackfilled';
+  static const starRetentionDaysKey = 'star.retentionDays';
   static const boundSkewMs = 60 * 1000;
   static const maxEntryPages = 500;
   static const maxScopePages = 100;
@@ -48,6 +56,7 @@ class MinifluxPuller {
 
   Future<PullSummary> pull(MinifluxClient client, {int? feedId}) async {
     await flushReadOps(client);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final before = await db.allFeeds();
     final serverFeeds = await client.listFeeds();
     final liveServerIds = serverFeeds.map((f) => f.id).toSet();
@@ -107,9 +116,19 @@ class MinifluxPuller {
           continue;
         }
         final id = 'mf-${e.id}';
-        final existed = await db.articleById(id) != null;
-        await db.upsertArticle(articleCompanionOf(e, localFeedId));
-        if (existed) {
+        final existing = await db.articleById(id);
+        final starredAt = e.starred
+            ? (existing != null && existing.starred && existing.starredAt > 0
+                ? existing.starredAt
+                : nowMs)
+            : 0;
+        await db.upsertArticle(articleCompanionOf(
+          e,
+          localFeedId,
+          starred: e.starred,
+          starredAt: starredAt,
+        ));
+        if (existing != null) {
           updated++;
         } else {
           fresh++;
@@ -130,7 +149,9 @@ class MinifluxPuller {
       final watermark =
           maxChanged > boundSkewMs ? maxChanged - boundSkewMs : maxChanged;
       await db.writeSetting(cursorKey, '$watermark');
+      await syncStarBaseline(client, feedRows);
     }
+    await expireStarred(client);
     final cleaned =
         await db.cleanupExpired(DateTime.now().millisecondsSinceEpoch);
     final failed = serverFeeds.where((f) => f.parsingErrorCount > 0).length;
@@ -143,6 +164,81 @@ class MinifluxPuller {
       failedFeeds: failed,
       cleanedArticles: cleaned,
     );
+  }
+
+  Future<void> syncStarBaseline(
+    MinifluxClient client,
+    Map<int, String> feedRows,
+  ) async {
+    if ((await db.readSetting(starBackfillKey)) == 'true') return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    var offset = 0;
+    var pages = 0;
+    var count = 0;
+    while (true) {
+      final page = await client.entriesPage(offset: offset, starredOnly: true);
+      for (final e in page.entries) {
+        final localFeedId = feedRows[e.feedId];
+        if (localFeedId == null) {
+          debugPrint('skip, 收藏回填时源不在镜像内, feedId: ${e.feedId}, entryId: ${e.id}');
+          continue;
+        }
+        final existing = await db.articleById('mf-${e.id}');
+        final starredAt =
+            existing != null && existing.starred && existing.starredAt > 0
+            ? existing.starredAt
+            : nowMs;
+        await db.upsertArticle(articleCompanionOf(
+          e,
+          localFeedId,
+          starred: true,
+          starredAt: starredAt,
+        ));
+        count++;
+      }
+      offset += page.entries.length;
+      if (page.entries.length < MinifluxClient.entryPageLimit ||
+          offset >= page.total) {
+        break;
+      }
+      pages++;
+      if (pages >= maxEntryPages) {
+        throw MinifluxException(
+            'too many starred pages (> $maxEntryPages), backfill aborted');
+      }
+    }
+    await db.writeSetting(starBackfillKey, 'true');
+    debugPrint('done, 收藏基线回填, count: $count');
+  }
+
+  Future<int> expireStarred(MinifluxClient client) async {
+    final days = (int.tryParse(
+              await db.readSetting(starRetentionDaysKey) ?? '',
+            ) ??
+            starRetentionDefaultDays)
+        .clamp(starRetentionMinDays, starRetentionMaxDays);
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cutoff = nowMs - days * 24 * 3600 * 1000;
+    final expired = await db.expiredStarred(cutoff);
+    if (expired.isEmpty) return 0;
+    final ids = [for (final a in expired) int.parse(a.id.substring(3))];
+    for (var i = 0; i < ids.length; i += statusBatchLimit) {
+      final chunk = ids.skip(i).take(statusBatchLimit).toList();
+      try {
+        await client.setEntriesStarred(chunk, false);
+      } catch (e) {
+        await db.appendReadOps([
+          for (final id in chunk) ReadOp.star(id, 'unstar'),
+        ]);
+        debugPrint(
+            'skip, 收藏过期取消推送失败转离线队列, count: ${chunk.length}, err: $e');
+      }
+      for (final id in chunk) {
+        await db.setStarred('mf-$id', false, 0);
+      }
+    }
+    debugPrint('done, 收藏过期清理, days: $days, expired: ${expired.length}');
+    return expired.length;
   }
 
   Future<void> flushReadOps(MinifluxClient client) async {
@@ -163,6 +259,18 @@ class MinifluxPuller {
             j++;
           }
           await client.setEntriesStatus(ids, op.status);
+          flushed = j;
+        case 'star':
+          final ids = <int>[];
+          var j = flushed;
+          while (j < ops.length &&
+              ops[j].kind == 'star' &&
+              ops[j].status == op.status &&
+              ids.length < statusBatchLimit) {
+            ids.add(ops[j].id);
+            j++;
+          }
+          await client.setEntriesStarred(ids, op.status == 'star');
           flushed = j;
         case 'feed':
           await client.markFeedRead(op.id);
