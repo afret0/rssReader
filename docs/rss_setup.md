@@ -159,6 +159,12 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
 | `https://www.theverge.com/rss/index.xml` | The Verge |
 
+### 抖音博主：路由存在但被源站风控挡（2026-12-07 实测）
+
+- 路由 `/douyin/user/<sec_uid>`：sec_uid = 博主主页 URL `douyin.com/user/` 后面那串 `MS4wLjABAAAA…`（去掉 `?from_tab_name`/`?vid` 等 query）。需要 Playwright，chromium-bundled 镜像已满足。
+- 实测连续 3 次 503：`Douyin API returned invalid JSON (HTTP 200). Anonymous access may be blocked by the source site.`——页面能加载、签名 XHR 发得出去，但抖音对**匿名**作品列表 API 回非 JSON（空 body），是源站风控不是部署问题：出口已核实为家里宽带 IP（与 ECS frps 看到的 frpc 源 IP 一致），与代理节点无关；RSSHub 为最新 build 也复现。上游 DIYgod/RSSHub#12029 大量同报错、间歇性可用，路由不支持 Cookie 登录态。官方 rsshub.app 也别指望：feed reader UA 直接 403 + Cloudflare 质询。
+- 现在加源只会得到红徽标失败源；`POLLING_PARSING_ERROR_LIMIT=0` 会每小时续试，风控放宽即自愈。是否可用先测：`curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>'` 200 且有 `<item>` 再加。
+
 ### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
 
 `https://www.bandwagonhost.net/feed`（Bandwagonhost中文网，210 号源）的 `<description>` 只给正文开头 + `[…]` + 「最先出现在…」footer，无 `content:encoded`——WordPress 摘要 feed，客户端只能看到摘要。根治 = 给该源开 Miniflux 抓取原文（crawler，服务器 readability 抓原页，此后新文自动全文、所有设备生效）：
