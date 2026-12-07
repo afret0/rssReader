@@ -1,0 +1,499 @@
+import 'dart:convert';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/sync_client.dart';
+import 'package:rss_reader/data/sync_engine.dart';
+import 'package:rss_reader/state/history_sync_state.dart';
+
+class FakeBucket {
+  final objects = <String, String>{};
+  final log = <String>[];
+
+  http.Client s3Client() => MockClient((req) async {
+    final key = Uri.decodeComponent(req.url.path.replaceFirst('/b/', ''));
+    log.add('${req.method} $key?${req.url.query}');
+    if (req.method == 'GET' && req.url.queryParameters['list-type'] == '2') {
+      final prefix = req.url.queryParameters['prefix'] ?? '';
+      final delimiter = req.url.queryParameters['delimiter'] ?? '';
+      final buffer = StringBuffer('<ListBucketResult>');
+      if (delimiter == '/') {
+        final dirs = <String>{};
+        for (final k in objects.keys) {
+          if (!k.startsWith(prefix)) continue;
+          final rest = k.substring(prefix.length);
+          final cut = rest.indexOf('/');
+          if (cut >= 0) dirs.add('$prefix${rest.substring(0, cut + 1)}');
+        }
+        for (final d in dirs) {
+          buffer.write('<CommonPrefixes><Prefix>$d</Prefix></CommonPrefixes>');
+        }
+      } else {
+        for (final k in objects.keys) {
+          if (k.startsWith(prefix)) {
+            buffer.write('<Contents><Key>$k</Key></Contents>');
+          }
+        }
+      }
+      buffer.write('<IsTruncated>false</IsTruncated></ListBucketResult>');
+      return http.Response(buffer.toString(), 200);
+    }
+    if (req.method == 'GET') {
+      final body = objects[key];
+      return body == null
+          ? http.Response('<Error><Message>no</Message></Error>', 404)
+          : http.Response(body, 200);
+    }
+    if (req.method == 'PUT') {
+      objects[key] = req.body;
+      return http.Response('', 200);
+    }
+    if (req.method == 'DELETE') {
+      objects.remove(key);
+      return http.Response('', 204);
+    }
+    return http.Response('', 400);
+  });
+
+  http.Client webdavClient() => MockClient((req) async {
+    final path = req.url.path;
+    log.add('${req.method} $path');
+    const root = '/dav/$syncRootDirName';
+    String hrefOf(String key) => '/dav/$key';
+    if (req.method == 'PROPFIND') {
+      if (!path.startsWith('/dav')) return http.Response('', 404);
+      if (path == '/dav' && req.headers['Depth'] == '0') {
+        return http.Response('<D:response><D:href>/dav</D:href>'
+            '<D:propstat><D:prop><D:resourcetype><D:collection/>'
+            '</D:resourcetype></D:prop></D:propstat></D:response>', 207);
+      }
+      if (!path.startsWith(root)) return http.Response('', 404);
+      final prefix = path == root
+          ? '$syncRootDirName/'
+          : '${path.replaceFirst('/dav/', '')}/';
+      final buffer = StringBuffer('<D:multistatus xmlns:D="DAV:">');
+      buffer.write('<D:response><D:href>$path</D:href>'
+          '<D:propstat><D:prop><D:resourcetype><D:collection/>'
+          '</D:resourcetype></D:prop></D:propstat></D:response>');
+      final seen = <String>{};
+      for (final k in objects.keys) {
+        if (!k.startsWith(prefix)) continue;
+        final rest = k.substring(prefix.length);
+        final cut = rest.indexOf('/');
+        if (cut >= 0) {
+          final dir = '$prefix${rest.substring(0, cut)}';
+          if (seen.add(dir)) {
+            buffer.write('<D:response><D:href>${hrefOf(dir)}</D:href>'
+                '<D:propstat><D:prop><D:resourcetype><D:collection/>'
+                '</D:resourcetype></D:prop></D:propstat></D:response>');
+          }
+        } else {
+          buffer.write('<D:response><D:href>${hrefOf(k)}</D:href>'
+              '<D:propstat><D:prop><D:resourcetype/>'
+              '</D:prop></D:propstat></D:response>');
+        }
+      }
+      buffer.write('</D:multistatus>');
+      return http.Response(buffer.toString(), 207);
+    }
+    if (req.method == 'GET') {
+      final key = path.replaceFirst('/dav/', '');
+      final body = objects[key];
+      return body == null ? http.Response('', 404) : http.Response(body, 200);
+    }
+    if (req.method == 'PUT') {
+      objects[path.replaceFirst('/dav/', '')] = req.body;
+      return http.Response('', 201);
+    }
+    if (req.method == 'DELETE') {
+      objects.remove(path.replaceFirst('/dav/', ''));
+      return http.Response('', 204);
+    }
+    if (req.method == 'MKCOL') return http.Response('', 201);
+    return http.Response('', 400);
+  });
+
+  Map<String, String> deviceSegments(String device) => {
+    for (final e in objects.entries)
+      if (e.key.startsWith('$syncRootDirName/$device/') &&
+          e.key != '$syncRootDirName/$device/head.json')
+        e.key: e.value,
+  };
+}
+
+HistoryMerge rec(String id, int viewedAt, {String title = 't'}) => HistoryMerge(
+  articleId: id,
+  feedId: 'mf-9',
+  title: title,
+  link: 'https://e.com/$id',
+  feedTitle: 'src',
+  plainLower: title.toLowerCase(),
+  viewedAt: viewedAt,
+);
+
+const dayMs = 24 * 3600 * 1000;
+const now = 100 * dayMs;
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  Future<AppDb> newDb({String device = 'dev-a', int days = 30}) async {
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(HistorySyncEngine.deviceKey, device);
+    await db.writeSetting(AppDb.historyRetentionDaysKey, '$days');
+    return db;
+  }
+
+  S3HistorySyncClient s3(FakeBucket bucket) => S3HistorySyncClient(
+    endpoint: 'http://127.0.0.1:1',
+    region: '',
+    bucket: 'b',
+    accessKey: 'ak',
+    secretKey: 'sk',
+    client: bucket.s3Client(),
+  );
+
+  test('pure incremental: heads plus missing segments only, no listing',
+      () async {
+    final bucket = FakeBucket();
+    final dbA = await newDb();
+    final dbB = await newDb(device: 'dev-b');
+    final engineA = HistorySyncEngine(dbA);
+    final engineB = HistorySyncEngine(dbB);
+
+    await dbA.mergeHistory([rec('mf-1', now - 100), rec('mf-2', now - 50)]);
+    final first = await engineA.sync(s3(bucket), nowMs: now);
+    expect(first.uploaded, 2);
+    expect(bucket.deviceSegments('dev-a').length, 1);
+
+    final boot = await engineB.sync(s3(bucket), nowMs: now);
+    expect(boot.merged, 2);
+    expect((await dbB.historyById('mf-1'))!.syncedAt, now - 100);
+
+    bucket.log.clear();
+    final idle = await engineB.sync(s3(bucket), nowMs: now);
+    expect(idle.uploaded, 0);
+    expect(idle.merged, 0);
+    expect(bucket.log.where((l) => l.startsWith('GET')).length, 3);
+    expect(bucket.log.where((l) => l.contains('list-type')).length, 1);
+    expect(
+      bucket.log.where((l) => RegExp(r'\d{12}\.json').hasMatch(l)),
+      isEmpty,
+    );
+    expect(bucket.log.where((l) => l.startsWith('PUT')), isEmpty);
+
+    await dbA.mergeHistory([rec('mf-3', now - 10)]);
+    await engineA.sync(s3(bucket), nowMs: now);
+    bucket.log.clear();
+    final delta = await engineB.sync(s3(bucket), nowMs: now);
+    expect(delta.merged, 1);
+    expect(delta.baselines, 0);
+    final segmentGets = bucket.log
+        .where((l) => l.startsWith('GET') && RegExp(r'\d{12}\.json').hasMatch(l))
+        .toList();
+    expect(segmentGets.length, 1);
+    expect(segmentGets.single, contains('/dev-a/000000000002.json'));
+    final headGets = bucket.log
+        .where((l) => l.startsWith('GET') && l.contains('head.json'))
+        .toList();
+    expect(headGets.length, 2);
+    expect((await dbB.historyById('mf-3'))!.title, 't');
+    await dbA.close();
+    await dbB.close();
+  });
+
+  test('lww newer wins, tombstone deletes peer copy but not newer view',
+      () async {
+    final bucket = FakeBucket();
+    final dbA = await newDb(days: 365);
+    final dbB = await newDb(device: 'dev-b');
+    final engineA = HistorySyncEngine(dbA);
+    final engineB = HistorySyncEngine(dbB);
+    HistorySyncClient mk() => s3(bucket);
+
+    await dbA.mergeHistory([rec('mf-1', now - 100, title: 'old')]);
+    await dbB.mergeHistory([
+      rec('mf-1', now - 20, title: 'new'),
+      rec('mf-7', now - 500),
+    ]);
+    await engineA.sync(mk(), nowMs: now);
+    await engineB.sync(mk(), nowMs: now);
+    await engineA.sync(mk(), nowMs: now);
+    expect((await dbA.historyById('mf-1'))!.title, 'new');
+    expect((await dbB.historyById('mf-1'))!.title, 'new');
+    expect(await dbA.historyById('mf-7'), isNotNull);
+    await engineB.sync(mk(), nowMs: now);
+    await engineA.sync(mk(), nowMs: now);
+    await engineB.sync(mk(), nowMs: now);
+    expect((await dbB.historyById('mf-1'))!.viewedAt, now - 20);
+
+    final later = now + 31 * dayMs;
+    final expired = await engineB.sync(mk(), nowMs: later);
+    expect(expired.expiredLocal, 2);
+    expect(await dbB.historyById('mf-7'), isNull);
+    expect(await dbB.historyById('mf-1'), isNull);
+    final applied = await engineA.sync(mk(), nowMs: later);
+    expect(applied.tombsRemoved, 2);
+    expect(await dbA.historyById('mf-7'), isNull);
+    expect(await dbA.historyById('mf-1'), isNull);
+    await dbA.close();
+    await dbB.close();
+  });
+
+  test('tombstone does not delete a newer local view on either device',
+      () async {
+    final bucket = FakeBucket();
+    final dbA = await newDb();
+    final dbB = await newDb(device: 'dev-b');
+    final engineA = HistorySyncEngine(dbA);
+    final engineB = HistorySyncEngine(dbB);
+    HistorySyncClient mk() => s3(bucket);
+    final now2 = now + 40 * dayMs;
+    final later = now2 + 27 * dayMs;
+
+    await dbB.mergeHistory([rec('mf-8', now2 - 4 * dayMs)]);
+    await engineB.sync(mk(), nowMs: now2);
+    final expired = await engineB.sync(mk(), nowMs: later);
+    expect(expired.expiredLocal, 1);
+    expect(await dbB.historyById('mf-8'), isNull);
+
+    await dbA.mergeHistory([rec('mf-8', later - 10)]);
+    final guarded = await engineA.sync(mk(), nowMs: later);
+    expect(guarded.tombsRemoved, 0);
+    expect(await dbA.historyById('mf-8'), isNotNull);
+    await dbA.close();
+    await dbB.close();
+  });
+
+  test('cloud retention deletes own expired segments, moves head base',
+      () async {
+    final bucket = FakeBucket();
+    final db = await newDb(days: 1);
+    final engine = HistorySyncEngine(db);
+    await db.mergeHistory([rec('mf-1', now - 1000)]);
+    await engine.sync(s3(bucket), nowMs: now);
+    expect(bucket.deviceSegments('dev-a').length, 1);
+    final result = await engine.sync(s3(bucket), nowMs: now + 2 * dayMs);
+    expect(result.expiredLocal, 1);
+    expect(result.expiredCloud, 1);
+    expect(
+      bucket.deviceSegments('dev-a').keys.single,
+      '$syncRootDirName/dev-a/000000000002.json',
+    );
+    expect(bucket.deviceSegments('dev-a').values.single, contains('"d":['));
+    final head = SyncHead.tryDecode(
+      bucket.objects['$syncRootDirName/dev-a/head.json'],
+    )!;
+    expect(head.seq, 2);
+    expect(head.base, 2);
+    await db.close();
+  });
+
+  test('offline beyond window rebuilds from live segments', () async {
+    final bucket = FakeBucket();
+    final dbA = await newDb(days: 1);
+    final dbB = await newDb(device: 'dev-b', days: 1);
+    final engineA = HistorySyncEngine(dbA);
+    final engineB = HistorySyncEngine(dbB);
+    HistorySyncClient mk() => s3(bucket);
+
+    await dbA.mergeHistory([rec('mf-1', now + 1 * dayMs - 1000)]);
+    await engineA.sync(mk(), nowMs: now + 1 * dayMs);
+    await engineB.sync(mk(), nowMs: now + 1 * dayMs);
+    expect(await dbB.historyById('mf-1'), isNotNull);
+
+    await dbA.mergeHistory([rec('mf-2', now + 2 * dayMs - 1000)]);
+    await engineA.sync(mk(), nowMs: now + 2 * dayMs);
+    await dbA.mergeHistory([rec('mf-3', now + 3 * dayMs - 1000)]);
+    await engineA.sync(mk(), nowMs: now + 3 * dayMs);
+    await dbA.mergeHistory([rec('mf-4', now + 4 * dayMs - 1000)]);
+    await engineA.sync(mk(), nowMs: now + 4 * dayMs);
+
+    final long = now + 6 * dayMs;
+    final rebuilt = await engineB.sync(mk(), nowMs: long);
+    expect(rebuilt.baselines, 1);
+    expect(rebuilt.merged, 0);
+    expect(await dbB.historyById('mf-1'), isNull);
+    expect(await dbB.historyById('mf-4'), isNull);
+
+    await dbA.mergeHistory([rec('mf-5', long - 100)]);
+    await engineA.sync(mk(), nowMs: long);
+    final caught = await engineB.sync(mk(), nowMs: long);
+    expect(caught.baselines, 0);
+    expect((await dbB.historyById('mf-5'))!.viewedAt, long - 100);
+    await dbA.close();
+    await dbB.close();
+  });
+
+  test('webdav transport: same incremental protocol end to end', () async {
+    final bucket = FakeBucket();
+    final dbA = await newDb();
+    final dbB = await newDb(device: 'dev-b');
+    HistorySyncClient mk() => WebDavHistorySyncClient(
+      baseUrl: 'http://127.0.0.1:1/dav',
+      username: 'u',
+      password: 'p',
+      client: bucket.webdavClient(),
+    );
+    await dbA.mergeHistory([rec('mf-1', now - 100)]);
+    await HistorySyncEngine(dbA).sync(mk(), nowMs: now);
+    bucket.log.clear();
+    final boot = await HistorySyncEngine(dbB).sync(mk(), nowMs: now);
+    expect(boot.merged, 1);
+    expect(bucket.log.where((l) => l.startsWith('PROPFIND')).length, 1);
+    await dbA.mergeHistory([rec('mf-2', now - 50)]);
+    await HistorySyncEngine(dbA).sync(mk(), nowMs: now);
+    bucket.log.clear();
+    final delta = await HistorySyncEngine(dbB).sync(mk(), nowMs: now);
+    expect(delta.merged, 1);
+    expect(bucket.log.where((l) => l.startsWith('PROPFIND')).length, 1);
+    expect(
+      bucket.log.where((l) => RegExp(r'\d{12}\.json').hasMatch(l)).length,
+      1,
+    );
+    await dbA.close();
+    await dbB.close();
+  });
+
+  test('storage switch resets cursors and reuploads local baseline once',
+      () async {
+    final bucket = FakeBucket();
+    final fresh = FakeBucket();
+    final db = await newDb();
+    final state = HistorySyncState(db);
+    await state.init();
+    await db.mergeHistory([rec('mf-1', DateTime.now().millisecondsSinceEpoch)]);
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    final first = await state.syncNow(httpClient: bucket.s3Client());
+    expect(first!.uploaded, 1);
+    expect(bucket.deviceSegments('dev-a').length, 1);
+
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:2',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: fresh.s3Client(),
+    );
+    expect(await db.readSetting(HistorySyncEngine.cursorsKey), '');
+    final again = await state.syncNow(httpClient: fresh.s3Client());
+    expect(again!.uploaded, 1);
+    expect(fresh.deviceSegments('dev-a').length, 1);
+    final idle = await state.syncNow(httpClient: fresh.s3Client());
+    expect(idle!.uploaded, 0);
+    state.dispose();
+    await db.close();
+  });
+
+  test('verify failure keeps previous config', () async {
+    final bucket = FakeBucket();
+    final db = await newDb();
+    final state = HistorySyncState(db);
+    await state.init();
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    final refusing = MockClient(
+      (req) async => http.Response('<Error><Message>no</Message></Error>', 403),
+    );
+    await expectLater(
+      state.saveConfig(
+        provider: 's3',
+        endpoint: 'http://127.0.0.1:9',
+        bucket: 'other',
+        accessKey: 'bad',
+        secretKey: 'bad',
+        httpClient: refusing,
+      ),
+      throwsA(isA<SyncFeedException>()),
+    );
+    expect(state.s3Endpoint, 'http://127.0.0.1:1');
+    expect(state.s3Bucket, 'b');
+    expect(await db.readSetting(HistorySyncState.s3BucketKey), 'b');
+    state.dispose();
+    await db.close();
+  });
+
+  test('head crash repair: manifest ahead of head rewrites head', () async {
+    final bucket = FakeBucket();
+    final db = await newDb();
+    final engine = HistorySyncEngine(db);
+    await db.mergeHistory([rec('mf-1', now - 100)]);
+    await engine.sync(s3(bucket), nowMs: now);
+    bucket.objects['$syncRootDirName/dev-a/head.json'] =
+        const SyncHead(0, 0).encode();
+    await db.mergeHistory([rec('mf-2', now - 50)]);
+    final repaired = await engine.sync(s3(bucket), nowMs: now);
+    expect(repaired.uploaded, 1);
+    final head = SyncHead.tryDecode(
+      bucket.objects['$syncRootDirName/dev-a/head.json'],
+    )!;
+    expect(head.seq, 2);
+    expect(bucket.deviceSegments('dev-a').length, 2);
+    await db.close();
+  });
+
+  test('head ahead with empty manifest rebuilds own segment manifest',
+      () async {
+    final bucket = FakeBucket();
+    final db = await newDb();
+    final engine = HistorySyncEngine(db);
+    await db.mergeHistory([rec('mf-1', now - 100)]);
+    await engine.sync(s3(bucket), nowMs: now);
+    await db.writeSetting(HistorySyncEngine.ownSegmentsKey, '');
+    bucket.log.clear();
+    final result = await engine.sync(s3(bucket), nowMs: now + dayMs);
+    expect(result.uploaded, 0);
+    expect(bucket.log.where((l) => l.contains('list-type')), isNotEmpty);
+    expect(
+      await db.readSetting(HistorySyncEngine.ownSegmentsKey),
+      contains('"s":1'),
+    );
+    await db.mergeHistory([rec('mf-2', now + dayMs - 50)]);
+    final next = await engine.sync(s3(bucket), nowMs: now + dayMs);
+    expect(next.uploaded, 1);
+    final head = SyncHead.tryDecode(
+      bucket.objects['$syncRootDirName/dev-a/head.json'],
+    )!;
+    expect(head.seq, 2);
+    await db.close();
+  });
+
+  test('segment codec: parse filters expired records, keeps tombstones',
+      () {
+    final body = jsonEncode({
+      'v': 1,
+      'r': [
+        {'a': 'mf-1', 'f': 'mf-9', 't': 'A', 'l': 'l', 's': 's', 'v': 100},
+        {'a': 'mf-2', 't': 'B', 'v': 10},
+        {'a': 'bogus', 't': 'C', 'v': 100},
+      ],
+      'd': [
+        {'a': 'mf-3', 'v': 5, 'd': 6},
+      ],
+    });
+    final payload = HistorySyncEngine.parseSegment(body, 50);
+    expect(payload.records.single.articleId, 'mf-1');
+    expect(payload.records.single.plainLower, 'a');
+    expect(payload.records.single.syncedAt, 100);
+    expect(payload.tombs.single.articleId, 'mf-3');
+    expect(payload.tombs.single.deletedAt, 6);
+  });
+}

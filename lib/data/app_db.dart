@@ -45,6 +45,43 @@ class Articles extends Table {
   Set<Column> get primaryKey => {id};
 }
 
+@DataClassName('HistoryRow')
+@TableIndex(name: 'history_viewed', columns: {#viewedAt})
+class History extends Table {
+  TextColumn get articleId => text()();
+  TextColumn get feedId => text().withDefault(const Constant(''))();
+  TextColumn get title => text().withDefault(const Constant(''))();
+  TextColumn get link => text().withDefault(const Constant(''))();
+  TextColumn get feedTitle => text().withDefault(const Constant(''))();
+  TextColumn get plainLower => text().withDefault(const Constant(''))();
+  IntColumn get viewedAt => integer()();
+  IntColumn get syncedAt => integer().withDefault(const Constant(0))();
+
+  @override
+  Set<Column> get primaryKey => {articleId};
+}
+
+class HistoryMerge {
+  final String articleId;
+  final String feedId;
+  final String title;
+  final String link;
+  final String feedTitle;
+  final String plainLower;
+  final int viewedAt;
+  final int syncedAt;
+  const HistoryMerge({
+    required this.articleId,
+    required this.feedId,
+    required this.title,
+    required this.link,
+    required this.feedTitle,
+    required this.plainLower,
+    required this.viewedAt,
+    this.syncedAt = 0,
+  });
+}
+
 class Settings extends Table {
   TextColumn get key => text()();
   TextColumn get value => text()();
@@ -65,7 +102,7 @@ const int starRetentionDefaultDays = 7;
 const int starRetentionMinDays = 1;
 const int starRetentionMaxDays = 90;
 
-@DriftDatabase(tables: [Feeds, Articles, Settings])
+@DriftDatabase(tables: [Feeds, Articles, History, Settings])
 class AppDb extends _$AppDb {
   AppDb(super.executor);
 
@@ -84,7 +121,7 @@ class AppDb extends _$AppDb {
       );
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -103,6 +140,9 @@ class AppDb extends _$AppDb {
           if (from == 3) {
             await m.addColumn(articles, articles.starred);
             await m.addColumn(articles, articles.starredAt);
+          }
+          if (from < 5) {
+            await m.createTable(history);
           }
         },
       );
@@ -352,6 +392,138 @@ class AppDb extends _$AppDb {
         .go();
   }
 
+  Future<HistoryRow?> historyById(String articleId) {
+    return (select(history)..where((t) => t.articleId.equals(articleId)))
+        .getSingleOrNull();
+  }
+
+  static String historySnapshotKey(
+    String feedId,
+    String title,
+    String link,
+    String feedTitle,
+  ) => '$feedId\n$title\n$link\n$feedTitle';
+
+  Future<int> mergeHistory(List<HistoryMerge> rows) async {
+    if (rows.isEmpty) return 0;
+    var applied = 0;
+    await transaction(() async {
+      for (final r in rows) {
+        final existing = await historyById(r.articleId);
+        if (existing != null) {
+          if (existing.viewedAt > r.viewedAt) continue;
+          if (existing.viewedAt == r.viewedAt &&
+              historySnapshotKey(
+                    existing.feedId,
+                    existing.title,
+                    existing.link,
+                    existing.feedTitle,
+                  ).compareTo(
+                    historySnapshotKey(
+                      r.feedId,
+                      r.title,
+                      r.link,
+                      r.feedTitle,
+                    ),
+                  ) >=
+                  0) {
+            continue;
+          }
+        }
+        final syncedAt = existing == null
+            ? r.syncedAt
+            : existing.syncedAt > r.syncedAt
+                ? existing.syncedAt
+                : r.syncedAt;
+        await into(history).insertOnConflictUpdate(
+          HistoryCompanion.insert(
+            articleId: r.articleId,
+            feedId: Value(r.feedId),
+            title: Value(r.title),
+            link: Value(r.link),
+            feedTitle: Value(r.feedTitle),
+            plainLower: Value(r.plainLower),
+            viewedAt: r.viewedAt,
+            syncedAt: Value(syncedAt),
+          ),
+        );
+        applied++;
+      }
+    });
+    return applied;
+  }
+
+  Future<List<HistoryRow>> historyPage({String? queryLower, int? before}) {
+    final q = select(history);
+    if (queryLower != null && queryLower.isNotEmpty) {
+      q.where((t) => _instrContains(t.plainLower, queryLower));
+    }
+    if (before != null) {
+      q.where((t) => t.viewedAt.isSmallerThanValue(before));
+    }
+    q
+      ..orderBy([(t) => OrderingTerm.desc(t.viewedAt)])
+      ..limit(articlePageLength);
+    return q.get();
+  }
+
+  Future<List<HistoryRow>> pendingHistory() {
+    return (select(history)
+          ..where((t) => t.viewedAt.isBiggerThan(t.syncedAt))
+          ..orderBy([(t) => OrderingTerm.asc(t.viewedAt)]))
+        .get();
+  }
+
+  Future<void> markHistorySynced(List<String> articleIds, int uploadedAt) async {
+    if (articleIds.isEmpty) return;
+    await (update(history)
+          ..where((t) =>
+              t.articleId.isIn(articleIds) &
+              t.viewedAt.isSmallerOrEqualValue(uploadedAt)))
+        .write(HistoryCompanion(syncedAt: Value(uploadedAt)));
+  }
+
+  Future<int> resetHistorySynced() {
+    return update(history).write(const HistoryCompanion(syncedAt: Value(0)));
+  }
+
+  Future<int> cleanupHistory(int cutoffMs) {
+    return (delete(history)
+          ..where((t) => t.viewedAt.isSmallerThanValue(cutoffMs)))
+        .go();
+  }
+
+  Future<List<HistoryRow>> takeExpiredHistory(int cutoffMs) {
+    return transaction(() async {
+      final rows = await (select(history)
+            ..where((t) => t.viewedAt.isSmallerThanValue(cutoffMs)))
+          .get();
+      if (rows.isNotEmpty) {
+        await (delete(history)
+              ..where((t) => t.viewedAt.isSmallerThanValue(cutoffMs)))
+            .go();
+      }
+      return rows;
+    });
+  }
+
+  Future<int> applyHistoryTombstones(
+    List<({String id, int at})> tombs,
+  ) async {
+    if (tombs.isEmpty) return 0;
+    var removed = 0;
+    await transaction(() async {
+      for (final t in tombs) {
+        removed += await (delete(history)
+              ..where((h) =>
+                  h.articleId.equals(t.id) &
+                  h.viewedAt.isSmallerOrEqualValue(t.at)))
+            .go();
+      }
+    });
+    return removed;
+  }
+
   Future<String?> readSetting(String key) async {
     final row = await (select(settings)..where((t) => t.key.equals(key)))
         .getSingleOrNull();
@@ -372,6 +544,17 @@ class AppDb extends _$AppDb {
   Future<List<Feed>> allFeeds() => select(feeds).get();
 
   static const pendingReadsKey = 'miniflux.pendingReads';
+  static const historyRetentionDaysKey = 'history.retentionDays';
+  static const historyRetentionDefaultDays = 30;
+  static const historyRetentionMaxDays = 3650;
+
+  Future<int> historyRetentionDays() async {
+    final v = int.tryParse(await readSetting(historyRetentionDaysKey) ?? '');
+    if (v == null || v < 1 || v > historyRetentionMaxDays) {
+      return historyRetentionDefaultDays;
+    }
+    return v;
+  }
 
   Future<List<ReadOp>> pendingReadOps() async {
     final raw = await readSetting(pendingReadsKey);

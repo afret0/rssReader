@@ -88,19 +88,20 @@ class ArticleListPane extends StatelessWidget {
                       messenger.showSnackBar(SnackBar(content: Text(text)));
                     },
                   ),
-                RssIconButton(
-                  icon: Icons.done_all,
-                  label: '全部标为已读',
-                  onPressed: store.items.isEmpty
-                      ? null
-                      : () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          final n = await store.markAllReadInScope();
-                          messenger.showSnackBar(
-                            SnackBar(content: Text('已标记 $n 篇为已读')),
-                          );
-                        },
-                ),
+                if (store.scope.kind != ScopeKind.history)
+                  RssIconButton(
+                    icon: Icons.done_all,
+                    label: '全部标为已读',
+                    onPressed: store.items.isEmpty
+                        ? null
+                        : () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final n = await store.markAllReadInScope();
+                            messenger.showSnackBar(
+                              SnackBar(content: Text('已标记 $n 篇为已读')),
+                            );
+                          },
+                  ),
               ],
             ),
           ),
@@ -295,7 +296,13 @@ class _ArticleCard extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        relativeTime(article.publishedAt as int, now),
+                        relativeTime(
+                          store.scope.kind == ScopeKind.history
+                              ? (store.historyViewedAt[article.id] ??
+                                    article.publishedAt as int)
+                              : article.publishedAt as int,
+                          now,
+                        ),
                         style: TextStyle(fontSize: 11, color: t.inkFaint),
                       ),
                     ],
@@ -311,8 +318,10 @@ class _ArticleCard extends StatelessWidget {
 
   Future<void> _menu(BuildContext context, Offset pos) async {
     final article = item.article;
+    final orphan = store.historyOrphans.contains(article.id);
     final action = await showRowMenu<String>(context, pos, [
-      rowMenuItem('toggleRead', article.isRead as bool ? '标为未读' : '标为已读'),
+      if (!orphan)
+        rowMenuItem('toggleRead', article.isRead as bool ? '标为未读' : '标为已读'),
       if ((article.link as String).isNotEmpty) rowMenuItem('open', '打开原文'),
       if ((article.link as String).isNotEmpty) rowMenuItem('copy', '复制链接'),
     ]);

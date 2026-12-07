@@ -116,6 +116,13 @@ class SidebarPane extends StatelessWidget {
                     '收藏',
                     store.starredCount,
                   ),
+                  _viewTile(
+                    context,
+                    ViewScope.history,
+                    Icons.history,
+                    '浏览记录',
+                    0,
+                  ),
                   const SizedBox(height: RssSpacing.sm),
                   for (final group in groups) ...[
                     _groupHeader(context, group),

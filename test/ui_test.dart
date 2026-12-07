@@ -1029,4 +1029,56 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  testWidgets('history scope: sidebar entry lists opened articles, no done_all',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store, title: '看过的文章');
+    await store.openArticle('mf-11', markRead: false);
+    await store.setScope(ViewScope.all);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byIcon(Icons.done_all), findsOneWidget);
+    await tester.tap(find.text('浏览记录').first);
+    await tester.pump();
+    expect(store.scope.kind, ScopeKind.history);
+    expect(store.items.single.article.id, 'mf-11');
+    expect(find.text('看过的文章'), findsWidgets);
+    expect(find.byIcon(Icons.done_all), findsNothing);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('orphan history row opens original link in launcher',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seedArticle(store, title: '已删源文章', link: 'https://e.com/gone');
+    await store.openArticle('mf-11', markRead: false);
+    await store.db.deleteFeed('f1');
+    await store.setScope(ViewScope.history);
+    expect(store.historyOrphans, {'mf-11'});
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.text('已删源文章').first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(fake.launched, contains('https://e.com/gone'));
+    expect(store.selectedArticleId, isNull);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }

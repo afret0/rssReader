@@ -86,6 +86,17 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _openArticle(String id) {
+    if (store.historyOrphans.contains(id)) {
+      final link = store.items
+          .where((e) => e.article.id == id)
+          .firstOrNull
+          ?.article
+          .link;
+      if (link != null && link.isNotEmpty) {
+        unawaited(openRssLink(store, link));
+      }
+      return;
+    }
     store.openArticle(id);
     if (MediaQuery.sizeOf(context).width < RssLayout.wideBreakpoint) {
       Navigator.of(context)

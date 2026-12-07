@@ -11,9 +11,11 @@ import 'package:path_provider/path_provider.dart';
 import '../data/app_db.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
+import '../data/sync_client.dart';
 import '../ui/image_fallback.dart';
+import 'history_sync_state.dart';
 
-enum ScopeKind { all, unread, starred, feed, group }
+enum ScopeKind { all, unread, starred, history, feed, group }
 
 enum LinkOpenMode { app, browser, inApp }
 
@@ -25,6 +27,7 @@ class ViewScope {
   static const all = ViewScope(ScopeKind.all);
   static const unread = ViewScope(ScopeKind.unread);
   static const starred = ViewScope(ScopeKind.starred);
+  static const history = ViewScope(ScopeKind.history);
 
   @override
   bool operator ==(Object other) =>
@@ -41,6 +44,7 @@ class AppStore extends ChangeNotifier {
   final AppDb db;
   final MinifluxPuller puller;
   final http.Client httpClient;
+  late final HistorySyncState historySync;
   static const refreshInterval = Duration(minutes: 30);
   static const foregroundPullMinGap = Duration(seconds: 30);
 
@@ -87,6 +91,7 @@ class AppStore extends ChangeNotifier {
   Map<String, double> videoWidths = {};
   bool imageProxyEnabled = true;
   int starRetentionDays = starRetentionDefaultDays;
+  int historyRetentionDays = AppDb.historyRetentionDefaultDays;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
   String minifluxPassword = '';
@@ -97,6 +102,8 @@ class AppStore extends ChangeNotifier {
   ViewScope scope = ViewScope.all;
   String query = '';
   List<ArticleWithFeed> items = [];
+  Map<String, int> historyViewedAt = {};
+  Set<String> historyOrphans = {};
   bool hasMore = false;
   bool loadingPage = false;
   bool refreshing = false;
@@ -118,7 +125,9 @@ class AppStore extends ChangeNotifier {
 
   AppStore(this.db, {MinifluxPuller? puller, http.Client? httpClient})
     : puller = puller ?? MinifluxPuller(db),
-      httpClient = httpClient ?? http.Client();
+      httpClient = httpClient ?? http.Client() {
+    historySync = HistorySyncState(db);
+  }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
     final run = _serverLane.then((_) => op());
@@ -135,6 +144,8 @@ class AppStore extends ChangeNotifier {
         return totalUnread;
       case ScopeKind.starred:
         return starredCount;
+      case ScopeKind.history:
+        return 0;
       case ScopeKind.feed:
         return unreadByFeed[s.feedId] ?? 0;
       case ScopeKind.group:
@@ -154,6 +165,8 @@ class AppStore extends ChangeNotifier {
         return '未读';
       case ScopeKind.starred:
         return '收藏';
+      case ScopeKind.history:
+        return '浏览记录';
       case ScopeKind.feed:
         final f = feeds.where((f) => f.id == scope.feedId).firstOrNull;
         return f == null ? '订阅' : feedDisplayTitle(f);
@@ -211,6 +224,8 @@ class AppStore extends ChangeNotifier {
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
             .clamp(starRetentionMinDays, starRetentionMaxDays);
+    historyRetentionDays = await db.historyRetentionDays();
+    await historySync.init();
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
     minifluxUsername = (await db.readSetting(minifluxUsernameKey)) ?? '';
     minifluxPassword = (await db.readSetting(minifluxPasswordKey)) ?? '';
@@ -352,6 +367,8 @@ class AppStore extends ChangeNotifier {
         scope = ViewScope.unread;
       case 'starred':
         scope = ViewScope.starred;
+      case 'history':
+        scope = ViewScope.history;
       case 'feed':
         if (feedId != null && await db.feedById(feedId) != null) {
           scope = ViewScope(ScopeKind.feed, feedId: feedId);
@@ -404,21 +421,35 @@ class AppStore extends ChangeNotifier {
     unawaited(reloadArticles().then((_) => _safeNotify()));
   }
 
+  int _cursorOf(ArticleWithFeed e) => scope.kind == ScopeKind.history
+      ? (historyViewedAt[e.article.id] ?? e.article.publishedAt)
+      : e.article.publishedAt;
+
   Future<void> reloadArticles() async {
     final seq = ++_pageSeq;
     final pages = (items.length / articlePageLength).ceil().clamp(1, 10);
     final collected = <ArticleWithFeed>[];
+    final viewed = <String, int>{};
+    final orphans = <String>{};
     int? cursor;
     var more = false;
     for (var p = 0; p < pages; p++) {
-      final page = await _fetchPage(before: cursor);
+      final page = await _fetchPage(
+        before: cursor,
+        viewedOut: viewed,
+        orphansOut: orphans,
+      );
       if (seq != _pageSeq) return;
       collected.addAll(page);
       more = page.length == articlePageLength;
       if (!more) break;
-      cursor = page.last.article.publishedAt;
+      cursor = scope.kind == ScopeKind.history
+          ? (viewed[page.last.article.id] ?? page.last.article.publishedAt)
+          : page.last.article.publishedAt;
     }
     items = collected;
+    historyViewedAt = viewed;
+    historyOrphans = orphans;
     hasMore = more;
     if (selectedArticleId != null) {
       final refreshed = items
@@ -430,7 +461,18 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<List<ArticleWithFeed>> _fetchPage({int? before}) {
+  Future<List<ArticleWithFeed>> _fetchPage({
+    int? before,
+    Map<String, int>? viewedOut,
+    Set<String>? orphansOut,
+  }) {
+    if (scope.kind == ScopeKind.history) {
+      return _historyPage(
+        before: before,
+        viewedOut: viewedOut,
+        orphansOut: orphansOut,
+      );
+    }
     return db.articlesPage(
       feedId: scope.kind == ScopeKind.feed ? scope.feedId : null,
       groupName: scope.kind == ScopeKind.group ? scope.groupName : null,
@@ -441,23 +483,128 @@ class AppStore extends ChangeNotifier {
     );
   }
 
+  Future<List<ArticleWithFeed>> _historyPage({
+    int? before,
+    Map<String, int>? viewedOut,
+    Set<String>? orphansOut,
+  }) async {
+    final rows = await db.historyPage(
+      queryLower: query.isEmpty ? null : query,
+      before: before,
+    );
+    if (rows.isEmpty) return [];
+    final articleRows = await (db.select(db.articles)
+          ..where((t) => t.id.isIn(rows.map((r) => r.articleId).toList())))
+        .get();
+    final articleMap = {for (final a in articleRows) a.id: a};
+    final liveFeedIds = feeds.map((f) => f.id).toSet();
+    final missingFeedIds = rows
+        .map((r) => r.feedId)
+        .where((id) => id.isNotEmpty && !liveFeedIds.contains(id))
+        .toSet()
+        .toList();
+    final feedMap = {for (final f in feeds) f.id: f};
+    if (missingFeedIds.isNotEmpty) {
+      final extra = await (db.select(db.feeds)
+            ..where((t) => t.id.isIn(missingFeedIds)))
+          .get();
+      for (final f in extra) {
+        feedMap[f.id] = f;
+      }
+    }
+    final result = <ArticleWithFeed>[];
+    for (final r in rows) {
+      viewedOut?[r.articleId] = r.viewedAt;
+      final article = articleMap[r.articleId];
+      final feed = feedMap[r.feedId];
+      if (article != null && feed != null) {
+        result.add(ArticleWithFeed(article, feed));
+        continue;
+      }
+      orphansOut?.add(r.articleId);
+      result.add(
+        ArticleWithFeed(
+          Article(
+            id: r.articleId,
+            feedId: r.feedId,
+            title: r.title,
+            link: r.link,
+            author: '',
+            contentHtml: '',
+            plain: '',
+            plainLower: r.plainLower,
+            publishedAt: r.viewedAt,
+            fetchedAt: r.viewedAt,
+            changedAt: 0,
+            isRead: article?.isRead ?? true,
+            starred: article?.starred ?? false,
+            starredAt: article?.starredAt ?? 0,
+          ),
+          feed ??
+              Feed(
+                id: r.feedId,
+                serverId: 0,
+                url: '',
+                title: r.feedTitle,
+                groupName: '',
+                categoryId: 0,
+                lastFetchAt: 0,
+                errorCount: 0,
+                createAt: 0,
+              ),
+        ),
+      );
+    }
+    return result;
+  }
+
   Future<void> loadMore() async {
     if (loadingPage || !hasMore) return;
     loadingPage = true;
     _safeNotify();
     final seq = _pageSeq;
+    final viewed = <String, int>{};
+    final orphans = <String>{};
     final page = await _fetchPage(
-      before: items.isEmpty ? null : items.last.article.publishedAt,
+      before: items.isEmpty ? null : _cursorOf(items.last),
+      viewedOut: viewed,
+      orphansOut: orphans,
     );
     if (seq == _pageSeq) {
       items = [...items, ...page];
+      historyViewedAt = {...historyViewedAt, ...viewed};
+      historyOrphans = {...historyOrphans, ...orphans};
       hasMore = page.length == articlePageLength;
     }
     loadingPage = false;
     _safeNotify();
   }
 
+  Future<void> recordView(String id) async {
+    final row = await db.articleById(id);
+    if (row == null) return;
+    final feed = await db.feedById(row.feedId);
+    final feedTitle = feed == null ? '' : feedDisplayTitle(feed);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.mergeHistory([
+      HistoryMerge(
+        articleId: id,
+        feedId: row.feedId,
+        title: row.title,
+        link: row.link,
+        feedTitle: feedTitle,
+        plainLower: '${row.title}\n${row.plain}'.toLowerCase(),
+        viewedAt: now,
+      ),
+    ]);
+    if (scope.kind == ScopeKind.history) {
+      await reloadArticles();
+      _safeNotify();
+    }
+  }
+
   Future<void> openArticle(String id, {bool markRead = true}) async {
+    await recordView(id);
     final row = await db.articleById(id);
     if (row == null) return;
     final feed = await db.feedById(row.feedId);
@@ -701,10 +848,29 @@ class AppStore extends ChangeNotifier {
       lastRefreshError = '$e';
       debugPrint('fail, 拉取服务器失败, err: $e');
     }
+    await _syncHistory();
     await reloadArticles();
     refreshing = false;
     _safeNotify();
     return summary;
+  }
+
+  Future<void> _syncHistory() async {
+    try {
+      if (historySync.enabled) {
+        await historySync.syncNow(httpClient: httpClient);
+      } else {
+        final days = await db.historyRetentionDays();
+        final cutoff =
+            DateTime.now().millisecondsSinceEpoch - days * 24 * 3600 * 1000;
+        final removed = await db.cleanupHistory(cutoff);
+        if (removed > 0) {
+          debugPrint('done, 浏览记录本地过期清理, removed: $removed, days: $days');
+        }
+      }
+    } catch (e) {
+      debugPrint('fail, 浏览记录同步/清理失败, err: $e');
+    }
   }
 
   Future<void> refreshSingle(String feedId) async {
@@ -1021,6 +1187,17 @@ class AppStore extends ChangeNotifier {
     debugPrint('done, 收藏保存时长更新, days: $clamped');
   }
 
+  Future<void> setHistoryRetentionDays(int days) async {
+    if (days < 1 || days > AppDb.historyRetentionMaxDays) {
+      throw SyncFeedException(
+        'history retention days must be 1..${AppDb.historyRetentionMaxDays}',
+      );
+    }
+    historyRetentionDays = days;
+    await db.writeSetting(AppDb.historyRetentionDaysKey, '$days');
+    _safeNotify();
+  }
+
   Future<void> persistReaderPagerPos() async {
     await db.writeSetting(readerPagerKey, '$readerPagerX,$readerPagerY');
   }
@@ -1042,6 +1219,7 @@ class AppStore extends ChangeNotifier {
     _feedsSub?.cancel();
     _unreadSub?.cancel();
     _starredSub?.cancel();
+    historySync.dispose();
     httpClient.close();
     super.dispose();
   }

@@ -41,6 +41,18 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _minifluxPass;
   bool _hidePassword = true;
   bool _savingConfig = false;
+  late final TextEditingController _historyDays;
+  late String _syncProvider;
+  late final TextEditingController _s3Endpoint;
+  late final TextEditingController _s3Region;
+  late final TextEditingController _s3Bucket;
+  late final TextEditingController _s3Access;
+  late final TextEditingController _s3Secret;
+  late final TextEditingController _davUrl;
+  late final TextEditingController _davUser;
+  late final TextEditingController _davPass;
+  bool _hideSyncSecret = true;
+  bool _savingSync = false;
 
   AppStore get store => widget.store;
 
@@ -53,6 +65,19 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
+    _historyDays = TextEditingController(
+      text: '${store.historyRetentionDays}',
+    );
+    final sync = store.historySync;
+    _syncProvider = sync.provider;
+    _s3Endpoint = TextEditingController(text: sync.s3Endpoint);
+    _s3Region = TextEditingController(text: sync.s3Region);
+    _s3Bucket = TextEditingController(text: sync.s3Bucket);
+    _s3Access = TextEditingController(text: sync.s3AccessKey);
+    _s3Secret = TextEditingController(text: sync.s3SecretKey);
+    _davUrl = TextEditingController(text: sync.webdavUrl);
+    _davUser = TextEditingController(text: sync.webdavUser);
+    _davPass = TextEditingController(text: sync.webdavPass);
   }
 
   @override
@@ -61,6 +86,15 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUrl.dispose();
     _minifluxUser.dispose();
     _minifluxPass.dispose();
+    _historyDays.dispose();
+    _s3Endpoint.dispose();
+    _s3Region.dispose();
+    _s3Bucket.dispose();
+    _s3Access.dispose();
+    _s3Secret.dispose();
+    _davUrl.dispose();
+    _davUser.dispose();
+    _davPass.dispose();
     super.dispose();
   }
 
@@ -381,6 +415,44 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
+      _card(context, '浏览记录', [
+        _row(
+          context,
+          '保存时间',
+          Row(
+            children: [
+              SizedBox(
+                width: 90,
+                child: TextField(
+                  controller: _historyDays,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  textAlignVertical: TextAlignVertical.center,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    suffixText: '天',
+                  ),
+                  onSubmitted: (_) {
+                    _historyDays.clearComposing();
+                    _saveHistoryDays();
+                  },
+                ),
+              ),
+              const SizedBox(width: RssSpacing.sm),
+              TextButton(
+                onPressed: _saveHistoryDays,
+                child: const Text('保存'),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '打开文章即记录，同一篇只留最近一次浏览。默认 30 天，可设 1~3650 天；'
+          '过期记录每次刷新后清理，本地与云端一并删除。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+      ]),
+      _syncCard(context),
       _card(context, '服务器', [
         TextField(
           controller: _minifluxUrl,
@@ -543,6 +615,229 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  Widget _syncCard(BuildContext context) {
+    final t = inkOf(context);
+    final sync = store.historySync;
+    return _card(context, '浏览记录云同步', [
+      _row(
+        context,
+        '方式',
+        DropdownButton<String>(
+          value: _syncProvider,
+          isExpanded: true,
+          underline: const SizedBox.shrink(),
+          style: TextStyle(fontSize: 13, color: t.ink),
+          dropdownColor: t.surface,
+          items: const [
+            DropdownMenuItem(value: '', child: Text('不启用')),
+            DropdownMenuItem(value: 's3', child: Text('S3 兼容对象存储')),
+            DropdownMenuItem(value: 'webdav', child: Text('WebDAV')),
+          ],
+          onChanged: (v) {
+            if (v != null) setState(() => _syncProvider = v);
+          },
+        ),
+      ),
+      if (_syncProvider == 's3') ...[
+        TextField(
+          controller: _s3Endpoint,
+          decoration: const InputDecoration(
+            labelText: 'Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）',
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _s3Region,
+          decoration: const InputDecoration(
+            labelText: 'Region（如 cn-hangzhou，可留空）',
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _s3Bucket,
+          decoration: const InputDecoration(labelText: 'Bucket'),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _s3Access,
+          decoration: const InputDecoration(labelText: 'AccessKey ID'),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _s3Secret,
+          obscureText: _hideSyncSecret,
+          decoration: InputDecoration(
+            labelText: 'AccessKey Secret',
+            suffixIcon: RssIconButton(
+              icon: _hideSyncSecret
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              label: _hideSyncSecret ? '显示密钥' : '隐藏密钥',
+              onPressed: () =>
+                  setState(() => _hideSyncSecret = !_hideSyncSecret),
+            ),
+          ),
+        ),
+      ],
+      if (_syncProvider == 'webdav') ...[
+        TextField(
+          controller: _davUrl,
+          decoration: const InputDecoration(
+            labelText: '服务器目录（如 https://dav.jianguoyun.com/dav/rssReader）',
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _davUser,
+          decoration: const InputDecoration(labelText: '账号'),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        TextField(
+          controller: _davPass,
+          obscureText: _hideSyncSecret,
+          decoration: InputDecoration(
+            labelText: '密码',
+            suffixIcon: RssIconButton(
+              icon: _hideSyncSecret
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              label: _hideSyncSecret ? '显示密码' : '隐藏密码',
+              onPressed: () =>
+                  setState(() => _hideSyncSecret = !_hideSyncSecret),
+            ),
+          ),
+        ),
+      ],
+      const SizedBox(height: RssSpacing.md),
+      ListenableBuilder(
+        listenable: sync,
+        builder: (context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                FilledButton(
+                  onPressed: _savingSync ? null : _saveSyncConfig,
+                  child: _savingSync
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('保存并验证'),
+                ),
+                const SizedBox(width: RssSpacing.md),
+                TextButton(
+                  onPressed: sync.enabled && !sync.syncing && !_savingSync
+                      ? _syncNow
+                      : null,
+                  child: const Text('立即同步'),
+                ),
+              ],
+            ),
+            const SizedBox(height: RssSpacing.sm),
+            Text(
+              sync.syncing
+                  ? '同步中…'
+                  : sync.lastError.isNotEmpty
+                  ? '上次失败：${sync.lastError}'
+                  : sync.lastOkAt > 0
+                  ? '上次同步 ${fullTime(sync.lastOkAt)}'
+                  : '尚未同步',
+              style: TextStyle(
+                fontSize: 12,
+                color: sync.lastError.isNotEmpty && !sync.syncing
+                    ? t.danger
+                    : t.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: RssSpacing.sm),
+      Text(
+        '只同步浏览记录（不含文章正文），各设备填同一存储即可。'
+        '增量同步：只上传本机新浏览、只下载其它设备的新记录；启动与每次刷新后自动同步。',
+        style: TextStyle(fontSize: 12, color: t.inkMuted),
+      ),
+    ]);
+  }
+
+  Future<void> _saveHistoryDays() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final raw = _historyDays.text.trim();
+    final days = int.tryParse(raw);
+    if (days == null || days < 1 || days > 3650) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('保存时间需为 1~3650 的整数天')),
+      );
+      return;
+    }
+    await store.setHistoryRetentionDays(days);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(content: Text('浏览记录保存 $days 天，过期记录将在下次刷新后清理')),
+    );
+  }
+
+  Future<void> _saveSyncConfig() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _savingSync = true);
+    try {
+      await store.historySync.saveConfig(
+        provider: _syncProvider,
+        endpoint: _s3Endpoint.text,
+        region: _s3Region.text,
+        bucket: _s3Bucket.text,
+        accessKey: _s3Access.text,
+        secretKey: _s3Secret.text,
+        webdavUrl: _davUrl.text,
+        webdavUser: _davUser.text,
+        webdavPass: _davPass.text,
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            _syncProvider.isEmpty ? '已关闭浏览记录云同步' : '已连接并保存同步配置',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _savingSync = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await store.historySync.syncNow();
+    if (!mounted) return;
+    if (result != null) {
+      await store.reloadArticles();
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '同步完成：上传 ${result.uploaded} 条，接收 ${result.merged} 条',
+          ),
+        ),
+      );
+    } else {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            store.historySync.lastError.isEmpty
+                ? '同步未完成'
+                : store.historySync.lastError,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _openFeedManage() async {

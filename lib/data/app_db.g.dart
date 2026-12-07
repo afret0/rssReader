@@ -1395,6 +1395,506 @@ class ArticlesCompanion extends UpdateCompanion<Article> {
   }
 }
 
+class $HistoryTable extends History with TableInfo<$HistoryTable, HistoryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $HistoryTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _articleIdMeta = const VerificationMeta(
+    'articleId',
+  );
+  @override
+  late final GeneratedColumn<String> articleId = GeneratedColumn<String>(
+    'article_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _feedIdMeta = const VerificationMeta('feedId');
+  @override
+  late final GeneratedColumn<String> feedId = GeneratedColumn<String>(
+    'feed_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _linkMeta = const VerificationMeta('link');
+  @override
+  late final GeneratedColumn<String> link = GeneratedColumn<String>(
+    'link',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _feedTitleMeta = const VerificationMeta(
+    'feedTitle',
+  );
+  @override
+  late final GeneratedColumn<String> feedTitle = GeneratedColumn<String>(
+    'feed_title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _plainLowerMeta = const VerificationMeta(
+    'plainLower',
+  );
+  @override
+  late final GeneratedColumn<String> plainLower = GeneratedColumn<String>(
+    'plain_lower',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _viewedAtMeta = const VerificationMeta(
+    'viewedAt',
+  );
+  @override
+  late final GeneratedColumn<int> viewedAt = GeneratedColumn<int>(
+    'viewed_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _syncedAtMeta = const VerificationMeta(
+    'syncedAt',
+  );
+  @override
+  late final GeneratedColumn<int> syncedAt = GeneratedColumn<int>(
+    'synced_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    articleId,
+    feedId,
+    title,
+    link,
+    feedTitle,
+    plainLower,
+    viewedAt,
+    syncedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'history';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<HistoryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('article_id')) {
+      context.handle(
+        _articleIdMeta,
+        articleId.isAcceptableOrUnknown(data['article_id']!, _articleIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_articleIdMeta);
+    }
+    if (data.containsKey('feed_id')) {
+      context.handle(
+        _feedIdMeta,
+        feedId.isAcceptableOrUnknown(data['feed_id']!, _feedIdMeta),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    }
+    if (data.containsKey('link')) {
+      context.handle(
+        _linkMeta,
+        link.isAcceptableOrUnknown(data['link']!, _linkMeta),
+      );
+    }
+    if (data.containsKey('feed_title')) {
+      context.handle(
+        _feedTitleMeta,
+        feedTitle.isAcceptableOrUnknown(data['feed_title']!, _feedTitleMeta),
+      );
+    }
+    if (data.containsKey('plain_lower')) {
+      context.handle(
+        _plainLowerMeta,
+        plainLower.isAcceptableOrUnknown(data['plain_lower']!, _plainLowerMeta),
+      );
+    }
+    if (data.containsKey('viewed_at')) {
+      context.handle(
+        _viewedAtMeta,
+        viewedAt.isAcceptableOrUnknown(data['viewed_at']!, _viewedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_viewedAtMeta);
+    }
+    if (data.containsKey('synced_at')) {
+      context.handle(
+        _syncedAtMeta,
+        syncedAt.isAcceptableOrUnknown(data['synced_at']!, _syncedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {articleId};
+  @override
+  HistoryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return HistoryRow(
+      articleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}article_id'],
+      )!,
+      feedId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}feed_id'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      link: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}link'],
+      )!,
+      feedTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}feed_title'],
+      )!,
+      plainLower: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}plain_lower'],
+      )!,
+      viewedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}viewed_at'],
+      )!,
+      syncedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}synced_at'],
+      )!,
+    );
+  }
+
+  @override
+  $HistoryTable createAlias(String alias) {
+    return $HistoryTable(attachedDatabase, alias);
+  }
+}
+
+class HistoryRow extends DataClass implements Insertable<HistoryRow> {
+  final String articleId;
+  final String feedId;
+  final String title;
+  final String link;
+  final String feedTitle;
+  final String plainLower;
+  final int viewedAt;
+  final int syncedAt;
+  const HistoryRow({
+    required this.articleId,
+    required this.feedId,
+    required this.title,
+    required this.link,
+    required this.feedTitle,
+    required this.plainLower,
+    required this.viewedAt,
+    required this.syncedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['article_id'] = Variable<String>(articleId);
+    map['feed_id'] = Variable<String>(feedId);
+    map['title'] = Variable<String>(title);
+    map['link'] = Variable<String>(link);
+    map['feed_title'] = Variable<String>(feedTitle);
+    map['plain_lower'] = Variable<String>(plainLower);
+    map['viewed_at'] = Variable<int>(viewedAt);
+    map['synced_at'] = Variable<int>(syncedAt);
+    return map;
+  }
+
+  HistoryCompanion toCompanion(bool nullToAbsent) {
+    return HistoryCompanion(
+      articleId: Value(articleId),
+      feedId: Value(feedId),
+      title: Value(title),
+      link: Value(link),
+      feedTitle: Value(feedTitle),
+      plainLower: Value(plainLower),
+      viewedAt: Value(viewedAt),
+      syncedAt: Value(syncedAt),
+    );
+  }
+
+  factory HistoryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return HistoryRow(
+      articleId: serializer.fromJson<String>(json['articleId']),
+      feedId: serializer.fromJson<String>(json['feedId']),
+      title: serializer.fromJson<String>(json['title']),
+      link: serializer.fromJson<String>(json['link']),
+      feedTitle: serializer.fromJson<String>(json['feedTitle']),
+      plainLower: serializer.fromJson<String>(json['plainLower']),
+      viewedAt: serializer.fromJson<int>(json['viewedAt']),
+      syncedAt: serializer.fromJson<int>(json['syncedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'articleId': serializer.toJson<String>(articleId),
+      'feedId': serializer.toJson<String>(feedId),
+      'title': serializer.toJson<String>(title),
+      'link': serializer.toJson<String>(link),
+      'feedTitle': serializer.toJson<String>(feedTitle),
+      'plainLower': serializer.toJson<String>(plainLower),
+      'viewedAt': serializer.toJson<int>(viewedAt),
+      'syncedAt': serializer.toJson<int>(syncedAt),
+    };
+  }
+
+  HistoryRow copyWith({
+    String? articleId,
+    String? feedId,
+    String? title,
+    String? link,
+    String? feedTitle,
+    String? plainLower,
+    int? viewedAt,
+    int? syncedAt,
+  }) => HistoryRow(
+    articleId: articleId ?? this.articleId,
+    feedId: feedId ?? this.feedId,
+    title: title ?? this.title,
+    link: link ?? this.link,
+    feedTitle: feedTitle ?? this.feedTitle,
+    plainLower: plainLower ?? this.plainLower,
+    viewedAt: viewedAt ?? this.viewedAt,
+    syncedAt: syncedAt ?? this.syncedAt,
+  );
+  HistoryRow copyWithCompanion(HistoryCompanion data) {
+    return HistoryRow(
+      articleId: data.articleId.present ? data.articleId.value : this.articleId,
+      feedId: data.feedId.present ? data.feedId.value : this.feedId,
+      title: data.title.present ? data.title.value : this.title,
+      link: data.link.present ? data.link.value : this.link,
+      feedTitle: data.feedTitle.present ? data.feedTitle.value : this.feedTitle,
+      plainLower: data.plainLower.present
+          ? data.plainLower.value
+          : this.plainLower,
+      viewedAt: data.viewedAt.present ? data.viewedAt.value : this.viewedAt,
+      syncedAt: data.syncedAt.present ? data.syncedAt.value : this.syncedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HistoryRow(')
+          ..write('articleId: $articleId, ')
+          ..write('feedId: $feedId, ')
+          ..write('title: $title, ')
+          ..write('link: $link, ')
+          ..write('feedTitle: $feedTitle, ')
+          ..write('plainLower: $plainLower, ')
+          ..write('viewedAt: $viewedAt, ')
+          ..write('syncedAt: $syncedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    articleId,
+    feedId,
+    title,
+    link,
+    feedTitle,
+    plainLower,
+    viewedAt,
+    syncedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is HistoryRow &&
+          other.articleId == this.articleId &&
+          other.feedId == this.feedId &&
+          other.title == this.title &&
+          other.link == this.link &&
+          other.feedTitle == this.feedTitle &&
+          other.plainLower == this.plainLower &&
+          other.viewedAt == this.viewedAt &&
+          other.syncedAt == this.syncedAt);
+}
+
+class HistoryCompanion extends UpdateCompanion<HistoryRow> {
+  final Value<String> articleId;
+  final Value<String> feedId;
+  final Value<String> title;
+  final Value<String> link;
+  final Value<String> feedTitle;
+  final Value<String> plainLower;
+  final Value<int> viewedAt;
+  final Value<int> syncedAt;
+  final Value<int> rowid;
+  const HistoryCompanion({
+    this.articleId = const Value.absent(),
+    this.feedId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.link = const Value.absent(),
+    this.feedTitle = const Value.absent(),
+    this.plainLower = const Value.absent(),
+    this.viewedAt = const Value.absent(),
+    this.syncedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  HistoryCompanion.insert({
+    required String articleId,
+    this.feedId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.link = const Value.absent(),
+    this.feedTitle = const Value.absent(),
+    this.plainLower = const Value.absent(),
+    required int viewedAt,
+    this.syncedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : articleId = Value(articleId),
+       viewedAt = Value(viewedAt);
+  static Insertable<HistoryRow> custom({
+    Expression<String>? articleId,
+    Expression<String>? feedId,
+    Expression<String>? title,
+    Expression<String>? link,
+    Expression<String>? feedTitle,
+    Expression<String>? plainLower,
+    Expression<int>? viewedAt,
+    Expression<int>? syncedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (articleId != null) 'article_id': articleId,
+      if (feedId != null) 'feed_id': feedId,
+      if (title != null) 'title': title,
+      if (link != null) 'link': link,
+      if (feedTitle != null) 'feed_title': feedTitle,
+      if (plainLower != null) 'plain_lower': plainLower,
+      if (viewedAt != null) 'viewed_at': viewedAt,
+      if (syncedAt != null) 'synced_at': syncedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  HistoryCompanion copyWith({
+    Value<String>? articleId,
+    Value<String>? feedId,
+    Value<String>? title,
+    Value<String>? link,
+    Value<String>? feedTitle,
+    Value<String>? plainLower,
+    Value<int>? viewedAt,
+    Value<int>? syncedAt,
+    Value<int>? rowid,
+  }) {
+    return HistoryCompanion(
+      articleId: articleId ?? this.articleId,
+      feedId: feedId ?? this.feedId,
+      title: title ?? this.title,
+      link: link ?? this.link,
+      feedTitle: feedTitle ?? this.feedTitle,
+      plainLower: plainLower ?? this.plainLower,
+      viewedAt: viewedAt ?? this.viewedAt,
+      syncedAt: syncedAt ?? this.syncedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (articleId.present) {
+      map['article_id'] = Variable<String>(articleId.value);
+    }
+    if (feedId.present) {
+      map['feed_id'] = Variable<String>(feedId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (link.present) {
+      map['link'] = Variable<String>(link.value);
+    }
+    if (feedTitle.present) {
+      map['feed_title'] = Variable<String>(feedTitle.value);
+    }
+    if (plainLower.present) {
+      map['plain_lower'] = Variable<String>(plainLower.value);
+    }
+    if (viewedAt.present) {
+      map['viewed_at'] = Variable<int>(viewedAt.value);
+    }
+    if (syncedAt.present) {
+      map['synced_at'] = Variable<int>(syncedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HistoryCompanion(')
+          ..write('articleId: $articleId, ')
+          ..write('feedId: $feedId, ')
+          ..write('title: $title, ')
+          ..write('link: $link, ')
+          ..write('feedTitle: $feedTitle, ')
+          ..write('plainLower: $plainLower, ')
+          ..write('viewedAt: $viewedAt, ')
+          ..write('syncedAt: $syncedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $SettingsTable extends Settings with TableInfo<$SettingsTable, Setting> {
   @override
   final GeneratedDatabase attachedDatabase;
@@ -1605,6 +2105,7 @@ abstract class _$AppDb extends GeneratedDatabase {
   $AppDbManager get managers => $AppDbManager(this);
   late final $FeedsTable feeds = $FeedsTable(this);
   late final $ArticlesTable articles = $ArticlesTable(this);
+  late final $HistoryTable history = $HistoryTable(this);
   late final $SettingsTable settings = $SettingsTable(this);
   late final Index feedsServerId = Index(
     'feeds_server_id',
@@ -1618,6 +2119,10 @@ abstract class _$AppDb extends GeneratedDatabase {
     'articles_fetched',
     'CREATE INDEX articles_fetched ON articles (fetched_at)',
   );
+  late final Index historyViewed = Index(
+    'history_viewed',
+    'CREATE INDEX history_viewed ON history (viewed_at)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1625,10 +2130,12 @@ abstract class _$AppDb extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     feeds,
     articles,
+    history,
     settings,
     feedsServerId,
     articlesPublished,
     articlesFetched,
+    historyViewed,
   ];
 }
 
@@ -2517,6 +3024,264 @@ typedef $$ArticlesTableProcessedTableManager =
       Article,
       PrefetchHooks Function({bool feedId})
     >;
+typedef $$HistoryTableCreateCompanionBuilder = HistoryCompanion Function({
+  required String articleId,
+  Value<String> feedId,
+  Value<String> title,
+  Value<String> link,
+  Value<String> feedTitle,
+  Value<String> plainLower,
+  required int viewedAt,
+  Value<int> syncedAt,
+  Value<int> rowid,
+});
+typedef $$HistoryTableUpdateCompanionBuilder = HistoryCompanion Function({
+  Value<String> articleId,
+  Value<String> feedId,
+  Value<String> title,
+  Value<String> link,
+  Value<String> feedTitle,
+  Value<String> plainLower,
+  Value<int> viewedAt,
+  Value<int> syncedAt,
+  Value<int> rowid,
+});
+
+class $$HistoryTableFilterComposer extends Composer<_$AppDb, $HistoryTable> {
+  $$HistoryTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get articleId => $composableBuilder(
+    column: $table.articleId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get feedId => $composableBuilder(
+    column: $table.feedId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get link => $composableBuilder(
+    column: $table.link,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get feedTitle => $composableBuilder(
+    column: $table.feedTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get plainLower => $composableBuilder(
+    column: $table.plainLower,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get viewedAt => $composableBuilder(
+    column: $table.viewedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get syncedAt => $composableBuilder(
+    column: $table.syncedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$HistoryTableOrderingComposer extends Composer<_$AppDb, $HistoryTable> {
+  $$HistoryTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get articleId => $composableBuilder(
+    column: $table.articleId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get feedId => $composableBuilder(
+    column: $table.feedId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get link => $composableBuilder(
+    column: $table.link,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get feedTitle => $composableBuilder(
+    column: $table.feedTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get plainLower => $composableBuilder(
+    column: $table.plainLower,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get viewedAt => $composableBuilder(
+    column: $table.viewedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get syncedAt => $composableBuilder(
+    column: $table.syncedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$HistoryTableAnnotationComposer
+    extends Composer<_$AppDb, $HistoryTable> {
+  $$HistoryTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get articleId =>
+      $composableBuilder(column: $table.articleId, builder: (column) => column);
+
+  GeneratedColumn<String> get feedId =>
+      $composableBuilder(column: $table.feedId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get link =>
+      $composableBuilder(column: $table.link, builder: (column) => column);
+
+  GeneratedColumn<String> get feedTitle =>
+      $composableBuilder(column: $table.feedTitle, builder: (column) => column);
+
+  GeneratedColumn<String> get plainLower => $composableBuilder(
+    column: $table.plainLower,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get viewedAt =>
+      $composableBuilder(column: $table.viewedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get syncedAt =>
+      $composableBuilder(column: $table.syncedAt, builder: (column) => column);
+}
+
+class $$HistoryTableTableManager
+    extends
+        RootTableManager<
+          _$AppDb,
+          $HistoryTable,
+          HistoryRow,
+          $$HistoryTableFilterComposer,
+          $$HistoryTableOrderingComposer,
+          $$HistoryTableAnnotationComposer,
+          $$HistoryTableCreateCompanionBuilder,
+          $$HistoryTableUpdateCompanionBuilder,
+          (HistoryRow, BaseReferences<_$AppDb, $HistoryTable, HistoryRow>),
+          HistoryRow,
+          PrefetchHooks Function()
+        > {
+  $$HistoryTableTableManager(_$AppDb db, $HistoryTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$HistoryTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$HistoryTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$HistoryTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> articleId = const Value.absent(),
+                Value<String> feedId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> link = const Value.absent(),
+                Value<String> feedTitle = const Value.absent(),
+                Value<String> plainLower = const Value.absent(),
+                Value<int> viewedAt = const Value.absent(),
+                Value<int> syncedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => HistoryCompanion(
+                articleId: articleId,
+                feedId: feedId,
+                title: title,
+                link: link,
+                feedTitle: feedTitle,
+                plainLower: plainLower,
+                viewedAt: viewedAt,
+                syncedAt: syncedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String articleId,
+                Value<String> feedId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> link = const Value.absent(),
+                Value<String> feedTitle = const Value.absent(),
+                Value<String> plainLower = const Value.absent(),
+                required int viewedAt,
+                Value<int> syncedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => HistoryCompanion.insert(
+                articleId: articleId,
+                feedId: feedId,
+                title: title,
+                link: link,
+                feedTitle: feedTitle,
+                plainLower: plainLower,
+                viewedAt: viewedAt,
+                syncedAt: syncedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$HistoryTable, HistoryRow>(table),
+                  BaseReferences<_$AppDb, $HistoryTable, HistoryRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$HistoryTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDb,
+      $HistoryTable,
+      HistoryRow,
+      $$HistoryTableFilterComposer,
+      $$HistoryTableOrderingComposer,
+      $$HistoryTableAnnotationComposer,
+      $$HistoryTableCreateCompanionBuilder,
+      $$HistoryTableUpdateCompanionBuilder,
+      (HistoryRow, BaseReferences<_$AppDb, $HistoryTable, HistoryRow>),
+      HistoryRow,
+      PrefetchHooks Function()
+    >;
 typedef $$SettingsTableCreateCompanionBuilder = SettingsCompanion Function({
   required String key,
   required String value,
@@ -2658,6 +3423,8 @@ class $AppDbManager {
       $$FeedsTableTableManager(_db, _db.feeds);
   $$ArticlesTableTableManager get articles =>
       $$ArticlesTableTableManager(_db, _db.articles);
+  $$HistoryTableTableManager get history =>
+      $$HistoryTableTableManager(_db, _db.history);
   $$SettingsTableTableManager get settings =>
       $$SettingsTableTableManager(_db, _db.settings);
 }

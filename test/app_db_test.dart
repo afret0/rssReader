@@ -16,6 +16,26 @@ void main() {
     await db.close();
   });
 
+  HistoryMerge hist(
+    String id,
+    int viewedAt, {
+    String title = 't',
+    String link = 'l',
+    String feedId = 'mf-9',
+    String feedTitle = 's',
+    int syncedAt = 0,
+  }) =>
+      HistoryMerge(
+        articleId: id,
+        feedId: feedId,
+        title: title,
+        link: link,
+        feedTitle: feedTitle,
+        plainLower: title.toLowerCase(),
+        viewedAt: viewedAt,
+        syncedAt: syncedAt,
+      );
+
   var nextServerId = 1;
 
   Future<void> addFeed(String id, {String group = '', String? url}) async {
@@ -431,6 +451,172 @@ void main() {
         )
         .get();
     expect(tables, isEmpty);
+    await old.close();
+  });
+
+  test('history merge: one row per article, newer wins, tie lexicographic',
+      () async {
+    expect(await db.mergeHistory([hist('mf-1', 100, title: 't1')]), 1);
+    expect(await db.mergeHistory([hist('mf-1', 90, title: 'older')]), 0);
+    expect((await db.historyById('mf-1'))!.title, 't1');
+    await db.mergeHistory([hist('mf-1', 200, title: 't2', link: 'l2')]);
+    final row = (await db.historyById('mf-1'))!;
+    expect(row.title, 't2');
+    expect(row.link, 'l2');
+    expect(row.viewedAt, 200);
+    await db.mergeHistory([hist('mf-2', 300, title: 'aaa')]);
+    await db.mergeHistory([hist('mf-2', 300, title: 'zzz')]);
+    expect((await db.historyById('mf-2'))!.title, 'zzz');
+    await db.mergeHistory([hist('mf-2', 300, title: 'aaa')]);
+    expect((await db.historyById('mf-2'))!.title, 'zzz');
+  });
+
+  test('history pending watermark: viewedAt > syncedAt, guarded mark, reset',
+      () async {
+    await db.mergeHistory([hist('mf-1', 100), hist('mf-2', 200)]);
+    expect(
+      (await db.pendingHistory()).map((r) => r.articleId).toList(),
+      ['mf-1', 'mf-2'],
+    );
+    await db.markHistorySynced(['mf-1', 'mf-2'], 500);
+    expect(await db.pendingHistory(), isEmpty);
+    await db.mergeHistory([hist('mf-1', 600)]);
+    expect((await db.pendingHistory()).single.articleId, 'mf-1');
+    await db.markHistorySynced(['mf-1'], 550);
+    expect((await db.pendingHistory()).single.articleId, 'mf-1');
+    await db.resetHistorySynced();
+    expect((await db.pendingHistory()).length, 2);
+    expect(await db.mergeHistory([hist('mf-3', 700, syncedAt: 700)]), 1);
+    expect(
+      (await db.pendingHistory()).map((r) => r.articleId).toSet(),
+      {'mf-1', 'mf-2'},
+    );
+  });
+
+  test('history keyset page 200 desc, search, cleanup boundary, tombstones',
+      () async {
+    await db.mergeHistory([
+      for (var i = 0; i < 205; i++) hist('mf-$i', 100000 - i),
+    ]);
+    final page1 = await db.historyPage();
+    expect(page1.length, articlePageLength);
+    expect(page1.first.articleId, 'mf-0');
+    final page2 = await db.historyPage(before: page1.last.viewedAt);
+    expect(page2.length, 5);
+    expect(page2.last.articleId, 'mf-204');
+    await db.mergeHistory([hist('mf-900', 200000, title: '普通标题')]);
+    expect((await db.historyPage(queryLower: '标题')).single.articleId,
+        'mf-900');
+    expect(await db.cleanupHistory(99801), 5);
+    expect((await db.historyPage()).length, articlePageLength);
+    expect(await db.historyById('mf-199'), isNotNull);
+    expect(await db.historyById('mf-200'), isNull);
+    expect(
+      await db.applyHistoryTombstones([(id: 'mf-0', at: 99999)]),
+      0,
+    );
+    expect(
+      await db.applyHistoryTombstones([(id: 'mf-0', at: 100000)]),
+      1,
+    );
+    expect(await db.historyById('mf-0'), isNull);
+    final taken = await db.takeExpiredHistory(100000);
+    expect(taken.length, 199);
+    expect(await db.historyById('mf-1'), isNull);
+    expect(await db.historyById('mf-199'), isNull);
+    expect(await db.historyById('mf-900'), isNotNull);
+  });
+
+  test('history retention days setting: default 30, bounded 1..3650',
+      () async {
+    expect(await db.historyRetentionDays(), 30);
+    await db.writeSetting(AppDb.historyRetentionDaysKey, '45');
+    expect(await db.historyRetentionDays(), 45);
+    await db.writeSetting(AppDb.historyRetentionDaysKey, '0');
+    expect(await db.historyRetentionDays(), 30);
+    await db.writeSetting(AppDb.historyRetentionDaysKey, '3651');
+    expect(await db.historyRetentionDays(), 30);
+    await db.writeSetting(AppDb.historyRetentionDaysKey, 'oops');
+    expect(await db.historyRetentionDays(), 30);
+  });
+
+  test('v3 to v5 migration keeps mirror and settings, adds history', () async {
+    final old = AppDb(NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE feeds (id TEXT NOT NULL PRIMARY KEY, '
+          'server_id INTEGER NOT NULL DEFAULT 0, '
+          'url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT \'\', '
+          'group_name TEXT NOT NULL DEFAULT \'\', '
+          'category_id INTEGER NOT NULL DEFAULT 0, '
+          'last_fetch_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, '
+          'error_count INTEGER NOT NULL DEFAULT 0, '
+          'create_at INTEGER NOT NULL)');
+      raw.execute('CREATE UNIQUE INDEX feeds_server_id ON feeds (server_id)');
+      raw.execute('CREATE TABLE articles (id TEXT NOT NULL PRIMARY KEY, '
+          'feed_id TEXT NOT NULL REFERENCES feeds (id), '
+          'title TEXT NOT NULL, '
+          'link TEXT NOT NULL DEFAULT \'\', author TEXT NOT NULL DEFAULT \'\', '
+          'content_html TEXT NOT NULL DEFAULT \'\', '
+          'plain TEXT NOT NULL DEFAULT \'\', '
+          'plain_lower TEXT NOT NULL DEFAULT \'\', '
+          'published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL, '
+          'changed_at INTEGER NOT NULL DEFAULT 0, '
+          'is_read INTEGER NOT NULL DEFAULT 0)');
+      raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
+          'value TEXT NOT NULL)');
+      raw.execute('PRAGMA user_version = 3');
+      raw.execute("INSERT INTO feeds (id, server_id, url, create_at) "
+          "VALUES ('mf-9', 9, 'https://e.com/x', 111)");
+      raw.execute("INSERT INTO articles (id, feed_id, title, "
+          "published_at, fetched_at, is_read) "
+          "VALUES ('mf-1', 'mf-9', 'kept', 1, 222, 1)");
+      raw.execute("INSERT INTO settings (key, value) VALUES ('bgTheme', 'x')");
+    }));
+    expect((await old.articleById('mf-1'))!.title, 'kept');
+    expect(await old.feedById('mf-9'), isNotNull);
+    expect(await old.readSetting('bgTheme'), 'x');
+    await old.mergeHistory([hist('mf-1', 555)]);
+    expect((await old.historyById('mf-1'))!.viewedAt, 555);
+    await old.close();
+  });
+
+  test('v4 to v5 migration keeps starred data, adds history', () async {
+    final old = AppDb(NativeDatabase.memory(setup: (raw) {
+      raw.execute('CREATE TABLE feeds (id TEXT NOT NULL PRIMARY KEY, '
+          'server_id INTEGER NOT NULL DEFAULT 0, '
+          'url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT \'\', '
+          'group_name TEXT NOT NULL DEFAULT \'\', '
+          'category_id INTEGER NOT NULL DEFAULT 0, '
+          'last_fetch_at INTEGER NOT NULL DEFAULT 0, last_error TEXT, '
+          'error_count INTEGER NOT NULL DEFAULT 0, '
+          'create_at INTEGER NOT NULL)');
+      raw.execute('CREATE UNIQUE INDEX feeds_server_id ON feeds (server_id)');
+      raw.execute('CREATE TABLE articles (id TEXT NOT NULL PRIMARY KEY, '
+          'feed_id TEXT NOT NULL REFERENCES feeds (id), '
+          'title TEXT NOT NULL, '
+          'link TEXT NOT NULL DEFAULT \'\', author TEXT NOT NULL DEFAULT \'\', '
+          'content_html TEXT NOT NULL DEFAULT \'\', '
+          'plain TEXT NOT NULL DEFAULT \'\', '
+          'plain_lower TEXT NOT NULL DEFAULT \'\', '
+          'published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL, '
+          'changed_at INTEGER NOT NULL DEFAULT 0, '
+          'is_read INTEGER NOT NULL DEFAULT 0, '
+          'starred INTEGER NOT NULL DEFAULT 0, '
+          'starred_at INTEGER NOT NULL DEFAULT 0)');
+      raw.execute('CREATE TABLE settings (key TEXT NOT NULL PRIMARY KEY, '
+          'value TEXT NOT NULL)');
+      raw.execute('PRAGMA user_version = 4');
+      raw.execute("INSERT INTO feeds (id, server_id, url, create_at) "
+          "VALUES ('mf-9', 9, 'https://e.com/x', 111)");
+      raw.execute("INSERT INTO articles (id, feed_id, title, "
+          "published_at, fetched_at, is_read, starred, starred_at) "
+          "VALUES ('mf-1', 'mf-9', 'kept', 1, 222, 1, 1, 42)");
+    }));
+    final row = (await old.articleById('mf-1'))!;
+    expect(row.title, 'kept');
+    expect(row.starred, true);
+    expect(row.starredAt, 42);
+    await old.mergeHistory([hist('mf-1', 555)]);
+    expect((await old.historyById('mf-1'))!.viewedAt, 555);
     await old.close();
   });
 }
