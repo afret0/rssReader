@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -89,6 +90,9 @@ class VideoSession extends ChangeNotifier {
     } catch (e) {
       await next?.dispose();
       if (gen != _gen) return;
+      developer.log(
+        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, err: $e',
+      );
       starting = false;
       switching = false;
       if (controller == null) {
@@ -228,9 +232,8 @@ class _VideoBlockState extends State<VideoBlock>
       if (!mounted) return;
       setState(() {});
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
+        const SnackBar(content: Text('视频加载失败')),
       );
-      unawaited(openRssLink(store, ref.pageUrl));
     }
   }
 
@@ -774,9 +777,8 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
       if (!mounted) return;
       setState(() => _error = e);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('视频加载失败，已转浏览器打开')),
+        const SnackBar(content: Text('视频加载失败')),
       );
-      unawaited(openRssLink(widget.store, widget.ref.pageUrl));
       Navigator.of(context).maybePop();
     }
   }

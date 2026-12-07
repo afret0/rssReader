@@ -662,7 +662,8 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('resolve failure falls back to browser', (tester) async {
+    testWidgets('resolve failure shows snackbar without opening browser',
+        (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fake = _FakeLauncher();
       UrlLauncherPlatform.instance = fake;
@@ -684,11 +685,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
-      expect(
-        fake.launched,
-        contains('https://video.weibo.com/show?fid=1034%3A5371686376374334'),
-      );
-      expect(find.text('视频加载失败，已转浏览器打开'), findsOneWidget);
+      expect(fake.launched, isEmpty);
+      expect(find.text('视频加载失败'), findsOneWidget);
       await tester.pump(const Duration(seconds: 4));
       await tester.pump(const Duration(milliseconds: 400));
       store.dispose();
