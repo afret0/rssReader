@@ -58,6 +58,12 @@ android {
             }
         }
     }
+
+    packaging {
+        jniLibs {
+            excludes += setOf("lib/armeabi-v7a/**", "lib/x86_64/**", "lib/x86/**")
+        }
+    }
 }
 
 kotlin {
