@@ -162,11 +162,17 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
 | `https://www.theverge.com/rss/index.xml` | The Verge |
 
-### 抖音博主：路由存在但被源站风控挡（2026-12-07 实测）
+### 抖音博主：匿名被风控封死，登录 Cookie + 路由补丁解决（2026-12-07）
+
+**用户拍板（2026-12-07）：能登录的、该登录的源，一律用登录解决，简单粗暴。** 先例：b站 `bili_cookie.env`、抖音 `douyin_cookie.env`。
 
 - 路由 `/douyin/user/<sec_uid>`：sec_uid = 博主主页 URL `douyin.com/user/` 后面那串 `MS4wLjABAAAA…`（去掉 `?from_tab_name`/`?vid` 等 query）。需要 Playwright，chromium-bundled 镜像已满足。
-- 实测连续 3 次 503：`Douyin API returned invalid JSON (HTTP 200). Anonymous access may be blocked by the source site.`——页面能加载、签名 XHR 发得出去，但抖音对**匿名**作品列表 API 回非 JSON（空 body），是源站风控不是部署问题：出口已核实为家里宽带 IP（与 ECS frps 看到的 frpc 源 IP 一致），与代理节点无关；RSSHub 为最新 build 也复现。上游 DIYgod/RSSHub#12029 大量同报错、间歇性可用，路由不支持 Cookie 登录态。官方 rsshub.app 也别指望：feed reader UA 直接 403 + Cloudflare 质询。
-- 现在加源只会得到红徽标失败源；`POLLING_PARSING_ERROR_LIMIT=0` 会每小时续试，风控放宽即自愈。是否可用先测：`curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>'` 200 且有 `<item>` 再加。
+- **匿名访问已全面封死**（2026-12-07 实测）：作品列表 API 对匿名会话回 200+空 body——真浏览器（家里宽带 IP，出口与 ECS frps 看到的 frpc 源 IP 一致、非代理节点）也一样空响应+强制登录弹窗，RSSHub 报 `Douyin API returned invalid JSON (HTTP 200)`，等风控自愈无望（上游 DIYgod/RSSHub#12029 一堆同报错）。官方 rsshub.app 不可用：feed reader UA 直接 403 + Cloudflare 质询。
+- **解法（已部署，feed 223 周大发验证 18 条）**：上游 `DOUYIN_COOKIE` 只被 likes/collection/saved-posts 路由读取，user 路由不读 → 本地补丁三件套：
+  - `/opt/rss/douyin_cookie.env`（umask 077，`DOUYIN_COOKIE=<整串 cookie>`），compose rsshub `env_file` 引入（bili_cookie.env 先例）。Cookie 来源：集成浏览器扫码登录抖音后 CDP `Network.getAllCookies` 导出 douyin.com 域全部 cookie——`browserContext.cookies` 在集成浏览器报 `Storage.getCookies` 不支持、请求头拦截拿不到 Cookie、`document.cookie` 缺 HttpOnly 的 sessionid，只有 CDP 这条路通。
+  - `/opt/rss/patches/douyin-user-BbT3GmvI.mjs`：容器 `dist/douyin-user-<hash>.mjs` 的补丁版，compose 单文件只读挂载覆盖。补丁三处替换：handler 开头 `let ck=e.douyin?.cookie;`（e=config，须在 tryGet 回调的 page 解构遮蔽之前）；`getPlaywrightPage` 选项加 `onBeforeLoad` 用 `pg.context().addCookies` 把 cookie 串拆成 name/value 注入 `.douyin.com`；缓存键 `douyin:user:${m}` 追加 `:${ck?1:0}` 区分登录态。**RSSHub 镜像升级后 chunk hash 变、挂载失效，要从新容器 docker cp 重打同样三处**。
+  - Cookie 寿命 60 天（sid_guard 到期 2027-02-05）；过期表现为 feed 红徽标，重扫码更新 env 后 `docker compose up -d rsshub`。
+- 加新抖音博主：先测 `curl 'http://121.40.66.234:11200/douyin/user/<sec_uid>'` 200 且有 `<item>`，再在订阅管理页加 `http://127.0.0.1:1200/douyin/user/<sec_uid>`（分组「抖音」，category 10）。服务器无 python3，脚本走 `docker run --rm -i -v /opt/rss:/opt/rss python:3-alpine python -`（img_warm.cron 先例）。
 
 ### b站纪录片频道上新（2026-12-07，222 号源，脚本生成 feed）
 
