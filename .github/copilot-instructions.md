@@ -53,7 +53,7 @@ flutter build windows --release   # 仅 Windows 宿主/CI
 - 拉取链路 [lib/data/miniflux_puller.dart](../../lib/data/miniflux_puller.dart)：先 flushReadOps 再拉（防旧服务器状态覆盖本地乐观已读）；`GET /v1/feeds` 全量对账（**上游无分页**，整表展示是既有分页契约的例外），服务器已删的源先删本地再 upsert（articles 外键无 CASCADE + url 唯一，顺序错了会撞约束）；entries 增量 `order=changed_at&direction=asc&changed_after=<秒>`，100/页 offset 翻页；游标 settings 键 `miniflux.cursorMs` = maxChanged−60s（changed_after 秒粒度边界回捞，幂等靠 upsert）。单源刷新 feedId 过滤、不推进全局游标。
 - 已读写服务器：单条 `PUT /v1/entries`（204）、按源/分类/用户 `PUT .../mark-all-as-read`（204，user 路由 `/v1/users/<uid>/mark-all-as-read`）。离线失败进 settings 键 `miniflux.pendingReads` 的**有序** ReadOp 队列（entry/feed/category/user），补推只合并**相邻同 status** 的 entry（乱序合并会破坏「先标已读再取消」语义），每步成功后落盘剩余。store 的 `_serverLane` Future 链把所有服务器操作串行化，别在 lane 外直接调 client 写接口。
 - Miniflux 配置存 settings 键 `miniflux.baseUrl/username/password`（保存前 `GET /v1/me` 验通才落库，明文不上云）；换服务器/账号 wipeMirror 清镜像重拉。API 坑（已实测）：PUT categories/feeds 返回 **201** 不是 200；entries 时间字段 published_at/created_at/changed_at（published 缺省回退 created）；`http://` 空 host 时 Dart Uri `hasAuthority` 仍为 true，判空用 `host.isEmpty`。服务器地址/账号见 docs/rss_setup.md。
-- 列表分页：keyset `publishedAt DESC`，200/页（全局分页规矩的本地 SQL 形态），游标 = 上页末条 publishedAt，严格 `<`。
+- 列表分页：keyset `publishedAt DESC`，200/页（全局分页规矩的本地 SQL 形态），游标 = 上页末条 publishedAt，严格 `<`。列表/管理页时间列走 rss_widgets `relativeTime`：过去按 刚刚/分钟/小时/天 分档、≥7 天与**未来时间戳显示绝对日期 YYYY-MM-DD**（2026-12-07 拍板：b站纪录片源发布时间=开播日期，未来「即将开播」条目不许显示「刚刚」；守卫 test/relative_time_test.dart）。
 - 时间戳一律 Unix 毫秒；时长秒（全局规矩）。
 - mac 原生闸与注入式编辑键从 onenote 移植（AppDelegate/MainMenu.xib），改动前先读全局 flutter-keyboard-shortcuts / flutter-clipboard-paste-copy 规矩；新增 ⌘ 键先 grep xib。
 - mac 去沙箱（应用内更新替换 .app 需要，onenote/GaDou 先例）；entitlements 两份都要 network.client + files.user-selected.read-write。

@@ -187,10 +187,12 @@ class FeedAvatar extends StatelessWidget {
 
 String relativeTime(int ms, int nowMs) {
   final diff = nowMs - ms;
-  if (diff < 60 * 1000) return '刚刚';
-  if (diff < 3600 * 1000) return '${diff ~/ (60 * 1000)} 分钟前';
-  if (diff < 24 * 3600 * 1000) return '${diff ~/ (3600 * 1000)} 小时前';
-  if (diff < 7 * 24 * 3600 * 1000) return '${diff ~/ (24 * 3600 * 1000)} 天前';
+  if (diff >= 0) {
+    if (diff < 60 * 1000) return '刚刚';
+    if (diff < 3600 * 1000) return '${diff ~/ (60 * 1000)} 分钟前';
+    if (diff < 24 * 3600 * 1000) return '${diff ~/ (3600 * 1000)} 小时前';
+    if (diff < 7 * 24 * 3600 * 1000) return '${diff ~/ (24 * 3600 * 1000)} 天前';
+  }
   final dt = DateTime.fromMillisecondsSinceEpoch(ms);
   final y = dt.year.toString();
   final m = dt.month.toString().padLeft(2, '0');
