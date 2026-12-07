@@ -31,20 +31,26 @@ class VideoSession extends ChangeNotifier {
   VideoStream? stream;
   bool starting = false;
   bool switching = false;
+  bool _playingIntent = false;
   int _gen = 0;
 
   VideoSession(this.store, this.ref);
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
-  Future<void> boot() => _load(null, Duration.zero, autoplay: true);
+  Future<void> boot() {
+    _playingIntent = true;
+    return _load(null, Duration.zero, autoplay: true);
+  }
 
   Future<void> switchQuality(int q) async {
-    final at = controller?.value.position ?? Duration.zero;
-    final wasPlaying = controller?.value.isPlaying ?? false;
+    final c = controller;
+    final at = c?.value.position ?? Duration.zero;
+    final ended =
+        c != null && c.value.isInitialized && at >= c.value.duration;
     switching = true;
     notifyListeners();
-    await _load(q, at, autoplay: wasPlaying);
+    await _load(q, at, autoplay: _playingIntent && !ended);
     switching = false;
     notifyListeners();
   }
@@ -116,8 +122,10 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
     if (c.value.isPlaying) {
+      _playingIntent = false;
       unawaited(c.pause());
     } else {
+      _playingIntent = true;
       claimPlayback();
       unawaited(c.play());
     }

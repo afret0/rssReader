@@ -42,6 +42,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final playedIds = <int>[];
   final pausedIds = <int>[];
   final seeks = <(int, Duration)>[];
+  final positions = <int, Duration>{};
   Size size = const Size(1280, 720);
   int _next = 0;
 
@@ -78,20 +79,43 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> play(int playerId) async {
     playedIds.add(playerId);
+    _streams[playerId]?.add(
+      VideoEvent(
+        eventType: VideoEventType.isPlayingStateUpdate,
+        isPlaying: true,
+      ),
+    );
   }
 
   @override
   Future<void> pause(int playerId) async {
     pausedIds.add(playerId);
+    _streams[playerId]?.add(
+      VideoEvent(
+        eventType: VideoEventType.isPlayingStateUpdate,
+        isPlaying: false,
+      ),
+    );
+  }
+
+  void stall(int playerId) {
+    _streams[playerId]?.add(
+      VideoEvent(
+        eventType: VideoEventType.isPlayingStateUpdate,
+        isPlaying: false,
+      ),
+    );
   }
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     seeks.add((playerId, position));
+    positions[playerId] = position;
   }
 
   @override
-  Future<Duration> getPosition(int playerId) async => Duration.zero;
+  Future<Duration> getPosition(int playerId) async =>
+      positions[playerId] ?? Duration.zero;
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
@@ -1179,6 +1203,188 @@ void main() {
       expect(session.controller!.value.position, const Duration(seconds: 5));
       expect(session.stream!.quality, 480);
       session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('quality switch during buffering stall keeps playing', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await session.controller!.seekTo(const Duration(seconds: 5));
+      fakePlatform.stall(1);
+      await tester.pump();
+      expect(session.controller!.value.isPlaying, false);
+      await session.switchQuality(480);
+      expect(session.controller!.value.isPlaying, true);
+      expect(fakePlatform.playedIds, contains(2));
+      expect(session.controller!.value.position, const Duration(seconds: 5));
+      session.togglePlay();
+      await tester.pump();
+      await session.switchQuality(720);
+      expect(session.controller!.value.isPlaying, false);
+      expect(fakePlatform.playedIds, isNot(contains(3)));
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('progress bar keeps moving after quality switch', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final played = find.byKey(const Key('rss-video-progress-played'));
+      double playedWidth() => tester.getSize(played).width;
+
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      final before = playedWidth();
+      fakePlatform.positions[1] = const Duration(seconds: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      expect(playedWidth(), greaterThan(before));
+
+      await tester.tap(find.byIcon(Icons.hd_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('480p'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+
+      fakePlatform.positions[2] = const Duration(seconds: 6);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      final afterSwitch = playedWidth();
+      fakePlatform.positions[2] = const Duration(seconds: 8);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      expect(playedWidth(), greaterThan(afterSwitch));
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('fullscreen progress bar keeps moving after quality switch', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      final inPage = find.byType(VideoViewerPage);
+      final played = find.descendant(
+        of: inPage,
+        matching: find.byKey(const Key('rss-video-progress-played')),
+      );
+      double playedWidth() => tester.getSize(played).width;
+
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      final before = playedWidth();
+      fakePlatform.positions[1] = const Duration(seconds: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      expect(playedWidth(), greaterThan(before));
+
+      await tester.tap(
+        find.descendant(of: inPage, matching: find.byIcon(Icons.hd_outlined)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('480p'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      fakePlatform.positions[2] = const Duration(seconds: 6);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      final afterSwitch = playedWidth();
+      fakePlatform.positions[2] = const Duration(seconds: 8);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump();
+      expect(playedWidth(), greaterThan(afterSwitch));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
