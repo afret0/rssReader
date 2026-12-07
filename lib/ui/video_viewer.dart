@@ -14,6 +14,7 @@ import 'asset_resize.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
+import 'video_progress.dart';
 
 VideoPlayerController? _activeInlineController;
 
@@ -605,20 +606,7 @@ class _VideoBlockState extends State<VideoBlock>
                                   ),
                                 ),
                                 const SizedBox(width: RssSpacing.sm),
-                                Expanded(
-                                  child: VideoProgressIndicator(
-                                    c,
-                                    allowScrubbing: true,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: RssSpacing.sm,
-                                    ),
-                                    colors: const VideoProgressColors(
-                                      playedColor: Color(0xFF93C6A9),
-                                      bufferedColor: Colors.white30,
-                                      backgroundColor: Colors.white12,
-                                    ),
-                                  ),
-                                ),
+                                Expanded(child: RssVideoProgress(c)),
                                 const SizedBox(width: RssSpacing.xs),
                                 if (stream != null && stream.qualities.isNotEmpty)
                                   Builder(
@@ -1024,20 +1012,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                           ),
                         ),
                         const SizedBox(width: RssSpacing.sm),
-                        Expanded(
-                          child: VideoProgressIndicator(
-                            c,
-                            allowScrubbing: true,
-                            padding: const EdgeInsets.symmetric(
-                              vertical: RssSpacing.sm,
-                            ),
-                            colors: const VideoProgressColors(
-                              playedColor: Color(0xFF93C6A9),
-                              bufferedColor: Colors.white30,
-                              backgroundColor: Colors.white12,
-                            ),
-                          ),
-                        ),
+                        Expanded(child: RssVideoProgress(c)),
                         if (stream != null && stream.qualities.isNotEmpty) ...[
                           const SizedBox(width: RssSpacing.sm),
                           Builder(

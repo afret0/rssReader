@@ -1,0 +1,201 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rss_reader/ui/video_progress.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+
+class _FakePlatform extends VideoPlayerPlatform {
+  final _streams = <int, StreamController<VideoEvent>>{};
+  final seeks = <(int, Duration)>[];
+  int _next = 0;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<int?> create(DataSource dataSource) async {
+    final id = ++_next;
+    final c = StreamController<VideoEvent>();
+    _streams[id] = c;
+    c.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: const Duration(seconds: 100),
+        size: const Size(1280, 720),
+      ),
+    );
+    return id;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => _streams[playerId]!.stream;
+
+  @override
+  Widget buildView(int playerId) => const SizedBox.expand();
+
+  @override
+  Future<void> dispose(int playerId) async {
+    _streams.remove(playerId)?.close().ignore();
+  }
+
+  @override
+  Future<void> play(int playerId) async {}
+
+  @override
+  Future<void> pause(int playerId) async {}
+
+  @override
+  Future<void> seekTo(int playerId, Duration position) async {
+    seeks.add((playerId, position));
+  }
+
+  @override
+  Future<Duration> getPosition(int playerId) async => Duration.zero;
+
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+
+  Future<void> closeAll() async {
+    for (final c in _streams.values) {
+      c.close().ignore();
+    }
+    _streams.clear();
+  }
+}
+
+const _barKey = Key('rss-video-progress-bar');
+const _thumbKey = Key('rss-video-progress-thumb');
+const _playedKey = Key('rss-video-progress-played');
+
+Future<VideoPlayerController> _boot(WidgetTester tester) async {
+  final c = VideoPlayerController.networkUrl(
+    Uri.parse('https://example.com/v.mp4'),
+  );
+  await c.initialize();
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 400,
+            child: RssVideoProgress(c, padding: const EdgeInsets.all(10)),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  return c;
+}
+
+void main() {
+  setUp(() {
+    VideoPlayerPlatform.instance = _FakePlatform();
+  });
+
+  testWidgets('hover thickens bar, shows thumb and hand cursor, click seeks', (
+    tester,
+  ) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    await _boot(tester);
+
+    double barHeight() => tester.getSize(find.byKey(_barKey)).height;
+    expect(barHeight(), 4);
+    expect(find.byKey(_thumbKey), findsNothing);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await mouse.moveTo(tester.getCenter(find.byType(RssVideoProgress)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(barHeight(), 8);
+    expect(find.byKey(_thumbKey), findsOneWidget);
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
+
+    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
+    await tester.tapAt(tl + const Offset(200, 14));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 50));
+
+    await mouse.moveTo(const Offset(1, 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(barHeight(), 4);
+    expect(find.byKey(_thumbKey), findsNothing);
+
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('drag scrubs with finger, clamps at edges, shrinks on release', (
+    tester,
+  ) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    await _boot(tester);
+
+    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
+    final gesture = await tester.startGesture(tl + const Offset(48, 14));
+    await tester.pump();
+    expect(fake.seeks, isEmpty);
+
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(fake.seeks.last.$2, const Duration(seconds: 10));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 38);
+    expect(tester.getSize(find.byKey(_barKey)).height, 8);
+    expect(find.byKey(_thumbKey), findsOneWidget);
+
+    await gesture.moveBy(const Offset(132, 0));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 50));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 190);
+
+    await gesture.moveBy(const Offset(400, 0));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 100));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 380);
+
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(tester.getSize(find.byKey(_barKey)).height, 4);
+    expect(find.byKey(_thumbKey), findsNothing);
+
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('touch tap seeks without hover growth', (tester) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    await _boot(tester);
+
+    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
+    await tester.tapAt(tl + const Offset(105, 14));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 25));
+    expect(tester.getSize(find.byKey(_barKey)).height, 4);
+    expect(find.byKey(_thumbKey), findsNothing);
+
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+}
