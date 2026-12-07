@@ -369,6 +369,50 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('viewer double-tap zoom keeps image centered, again resets', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/z.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: const [
+            RssImageRef(url: 'https://x.example/z.png', tag: 'z'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final image = find.byType(RssFallbackImage);
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+        .transformationController!;
+    expect(tester.getCenter(image), const Offset(400, 300));
+    Future<void> doubleTap() async {
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(milliseconds: 350));
+    }
+
+    await doubleTap();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.01));
+    var center = tester.getCenter(image);
+    expect(center.dx, closeTo(400, 0.5));
+    expect(center.dy, closeTo(300, 0.5));
+    await doubleTap();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(1.0, 0.01));
+    center = tester.getCenter(image);
+    expect(center.dx, closeTo(400, 0.5));
+    expect(center.dy, closeTo(300, 0.5));
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('carousel thumb strip follows swipe', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1.0;

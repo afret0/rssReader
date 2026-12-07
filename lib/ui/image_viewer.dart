@@ -67,9 +67,21 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   void _toggleZoom(int index) {
     final c = _transformFor(index);
     final zoomed = (_scales[index] ?? 1) > 1.01;
-    c.value = zoomed
-        ? Matrix4.identity()
-        : (Matrix4.identity()..scaleByDouble(2.5, 2.5, 1.0, 1.0));
+    if (zoomed) {
+      c.value = Matrix4.identity();
+      return;
+    }
+    const scale = 2.5;
+    final page = context.findRenderObject() as RenderBox;
+    final image =
+        _imageKeys[index]!.currentContext!.findRenderObject() as RenderBox;
+    final focal = page.globalToLocal(
+      image.localToGlobal(image.size.center(Offset.zero)),
+    );
+    c.value = Matrix4.identity()
+      ..translateByDouble(focal.dx, focal.dy, 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1)
+      ..translateByDouble(-focal.dx, -focal.dy, 0, 1);
   }
 
   void _close() {
