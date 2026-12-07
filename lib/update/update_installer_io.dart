@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'app_version.dart';
+import 'update_checker.dart';
+
 const updateChannelName = 'rss_reader/update';
 const macUpdateAppBundleName = 'rssReader.app';
 const windowsUpdateExeName = 'rssReader.exe';
@@ -44,6 +47,34 @@ Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
     return file.path;
   }
   return null;
+}
+
+Future<void> cleanupOldUpdatePackages() async {
+  if (!Platform.isAndroid) return;
+  try {
+    final current = await loadAppVersion();
+    if (parseVersionParts(current) == null) {
+      developer.log('skip, 当前版本不可解析不清理旧更新包, current: $current');
+      return;
+    }
+    final dir = await getExternalStorageDirectory();
+    if (dir == null) return;
+    final download = Directory('${dir.path}/Download');
+    if (!download.existsSync()) return;
+    final names = download
+        .listSync()
+        .whereType<File>()
+        .map((f) => f.uri.pathSegments.last)
+        .toList();
+    final stale = staleUpdatePackageNames(names, current);
+    for (final name in stale) {
+      File('${download.path}/$name').deleteSync();
+    }
+    developer.log(
+        'done, 启动清理旧更新包, current: $current, deleted: ${stale.length}, names: $stale');
+  } catch (err) {
+    developer.log('fail, 清理旧更新包失败, err: $err');
+  }
 }
 
 Future<String> downloadUpdate(String url, String fileName,
@@ -101,11 +132,7 @@ Future<String> _installAndroid(String path) async {
   const channel = MethodChannel(updateChannelName);
   final result =
       await channel.invokeMethod<String>('installApk', {'path': path});
-  developer.log('done, 已调起系统安装器, result: $result');
-  if (result == 'ok') {
-    final file = File(path);
-    if (file.existsSync()) file.deleteSync();
-  }
+  developer.log('done, 已调起系统安装器, result: $result, path: $path');
   return result ?? 'ok';
 }
 

@@ -10,6 +10,7 @@ import 'ui/home_shell.dart';
 import 'ui/theme.dart';
 import 'update/update_checker.dart';
 import 'update/update_flow.dart';
+import 'update/update_installer.dart';
 import 'update/update_prefs.dart';
 import 'video_kernel.dart';
 import 'window_setup.dart';
@@ -35,6 +36,7 @@ Future<void> main() async {
   final bg = BgState(read: db.readSetting, write: db.writeSetting);
   await bg.init();
   await setupWindow(read: db.readSetting, write: db.writeSetting);
+  await cleanupOldUpdatePackages();
   runApp(RssApp(store: store, prefs: DbUpdatePrefs(db), bg: bg));
 }
 

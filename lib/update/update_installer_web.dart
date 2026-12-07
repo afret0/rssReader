@@ -21,6 +21,8 @@ Future<String> installUpdate(String path) async {
   throw UnsupportedError('web 端不支持应用内安装');
 }
 
+Future<void> cleanupOldUpdatePackages() async {}
+
 Future<void> openExternalUrl(String url) async {
   _jsOpen(url, '_blank');
 }

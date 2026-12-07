@@ -7,6 +7,41 @@ import 'package:rss_reader/update/update_checker.dart';
 import 'package:rss_reader/update/update_download.dart';
 
 void main() {
+  group('staleUpdatePackageNames', () {
+    test('旧版本与同版本删, 新版本留作复用', () {
+      expect(
+        staleUpdatePackageNames([
+          'rssReader_1.0.76.apk',
+          'rssReader_1.0.77.apk',
+          'rssReader_1.0.78.apk',
+          'rssReader_1.0.7.apk',
+        ], 'v1.0.77'),
+        [
+          'rssReader_1.0.76.apk',
+          'rssReader_1.0.77.apk',
+          'rssReader_1.0.7.apk',
+        ],
+      );
+    });
+    test('非更新包命名不动', () {
+      expect(
+        staleUpdatePackageNames([
+          'rssReader_1.0.77.dmg',
+          'rssReader_1.0.77_windows.zip',
+          'rssReader_1.0.77.apk.tmp',
+          'rssReader_x.y.z.apk',
+          '其它.apk',
+        ], 'v1.0.77'),
+        isEmpty,
+      );
+    });
+    test('当前版本不可解析时一律不删', () {
+      expect(staleUpdatePackageNames(['rssReader_1.0.76.apk'], ''), isEmpty);
+      expect(
+          staleUpdatePackageNames(['rssReader_1.0.76.apk'], 'vabc'), isEmpty);
+    });
+  });
+
   testWidgets('同版本在途不重复提醒, 定时复查自动发现新版', (tester) async {
     final db = AppDb(NativeDatabase.memory());
     final store = AppStore(db);

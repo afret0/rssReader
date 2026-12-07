@@ -79,6 +79,18 @@ bool shouldUpdate(String current, String latest, String? skipped) {
   return compareVersions(latest, current) > 0;
 }
 
+List<String> staleUpdatePackageNames(List<String> names, String current) {
+  if (parseVersionParts(current) == null) return const [];
+  final pattern = RegExp(r'^rssReader_(\d+\.\d+\.\d+)\.apk$');
+  final stale = <String>[];
+  for (final name in names) {
+    final m = pattern.firstMatch(name);
+    if (m == null) continue;
+    if (compareVersions(m.group(1)!, current) <= 0) stale.add(name);
+  }
+  return stale;
+}
+
 UpdateRelease? parseRelease(Map<String, dynamic> json) {
   final tag = json['tag_name'];
   if (tag is! String || parseVersionParts(tag) == null) return null;

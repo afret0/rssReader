@@ -16,6 +16,8 @@ Future<String> installUpdate(String path) async {
   throw UnsupportedError('当前平台不支持应用内安装');
 }
 
+Future<void> cleanupOldUpdatePackages() async {}
+
 Future<void> openExternalUrl(String url) async {
   throw UnsupportedError('当前平台不支持打开链接');
 }
