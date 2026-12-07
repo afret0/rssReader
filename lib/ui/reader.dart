@@ -148,6 +148,31 @@ const _containerTags = {
   'body',
   'center',
 };
+const _blockTags = {
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'figcaption',
+  'ul',
+  'ol',
+  'li',
+  'blockquote',
+  'pre',
+  'hr',
+  'img',
+  'table',
+  'video',
+  'iframe',
+};
+
+bool _isBlankSpan(InlineSpan span) =>
+    span is TextSpan &&
+    (span.children == null || span.children!.isEmpty) &&
+    (span.text ?? '').trim().isEmpty;
 
 List<RssBlock> parseHtmlBlocks(
   String html,
@@ -413,9 +438,7 @@ List<RssBlock> parseHtmlBlocks(
         }
         return;
       case 'blockquote':
-        for (final child in node.nodes) {
-          walkBlock(child, depth: depth, quoteDepth: quoteDepth + 1);
-        }
+        walkNodes(node.nodes, depth: depth, quoteDepth: quoteDepth + 1);
         return;
       case 'pre':
         final text = node.text;
@@ -462,18 +485,55 @@ List<RssBlock> parseHtmlBlocks(
         return;
     }
     if (_containerTags.contains(tag)) {
-      for (final child in node.nodes) {
-        walkBlock(child, depth: depth, quoteDepth: quoteDepth);
-      }
+      walkNodes(node.nodes, depth: depth, quoteDepth: quoteDepth);
       return;
     }
     final spans = inline(node, const _InlineStyle());
     addInline(spans, BlockKind.paragraph, depth: quoteDepth);
   }
 
-  for (final node in fragment.nodes) {
-    walkBlock(node);
+  void walkNodes(List<dom.Node> nodes, {int depth = 0, int quoteDepth = 0}) {
+    var pending = <InlineSpan>[];
+    void flush() {
+      while (pending.isNotEmpty && _isBlankSpan(pending.first)) {
+        pending.removeAt(0);
+      }
+      while (pending.isNotEmpty && _isBlankSpan(pending.last)) {
+        pending.removeLast();
+      }
+      if (pending.isEmpty) return;
+      addInline(pending, BlockKind.paragraph, depth: quoteDepth);
+      pending = [];
+    }
+
+    for (final node in nodes) {
+      if (node is dom.Text) {
+        pending.addAll(inline(node, const _InlineStyle()));
+        continue;
+      }
+      if (node is! dom.Element) continue;
+      final tag = node.localName ?? '';
+      if (_skipTags.contains(tag)) continue;
+      if (tag == 'br') {
+        flush();
+        continue;
+      }
+      final bilibiliIds = tag == 'a'
+          ? bilibiliVideoIdFromUrl(node.attributes['href'] ?? '')
+          : null;
+      if (bilibiliIds != null ||
+          _blockTags.contains(tag) ||
+          _containerTags.contains(tag)) {
+        flush();
+        walkBlock(node, depth: depth, quoteDepth: quoteDepth);
+        continue;
+      }
+      pending.addAll(inline(node, const _InlineStyle()));
+    }
+    flush();
   }
+
+  walkNodes(fragment.nodes);
   var i = 0;
   while (i < blocks.length) {
     final block = blocks[i];

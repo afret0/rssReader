@@ -448,6 +448,46 @@ void main() {
       holder.dispose();
     });
 
+    test('top-level text and links flow into one paragraph', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '很开心<a href="https://m.weibo.cn/search?containerid=1">#剧集悬案#</a>'
+        ' 和【白朗】入围2026<a href="https://weibo.com/n/大会">@微博视界大会</a>'
+        '，让好作品发光！<br/><img src="https://example.com/p.jpg"/>',
+        holder,
+      );
+      expect(blocks.map((b) => b.kind), [
+        BlockKind.paragraph,
+        BlockKind.image,
+      ]);
+      expect(
+        blocks[0].plainText,
+        '很开心#剧集悬案# 和【白朗】入围2026@微博视界大会，让好作品发光！',
+      );
+      expect(blocks[0].spans.whereType<RssLinkSpan>(), hasLength(2));
+      expect(blocks[0].spans.first.toPlainText(), '很开心');
+      holder.dispose();
+    });
+
+    test('container inline run merges across spans until block child', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<div>前文<span>中间<a href="https://example.com/x">链接</a></span>'
+        '后文<p>段</p>尾文</div>',
+        holder,
+      );
+      expect(blocks.map((b) => b.kind), [
+        BlockKind.paragraph,
+        BlockKind.paragraph,
+        BlockKind.paragraph,
+      ]);
+      expect(blocks[0].plainText, '前文中间链接后文');
+      expect(blocks[0].spans.whereType<RssLinkSpan>(), hasLength(1));
+      expect(blocks[1].plainText, '段');
+      expect(blocks[2].plainText, '尾文');
+      holder.dispose();
+    });
+
     test('video nested in paragraph does not leak fallback text', () {
       final holder = LinkCursorHolder();
       final blocks = parseHtmlBlocks(
