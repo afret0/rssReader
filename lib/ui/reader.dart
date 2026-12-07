@@ -317,6 +317,7 @@ List<RssBlock> parseHtmlBlocks(
     return [for (final child in node.nodes) ...inline(child, next)];
   }
 
+  late final void Function(dom.Node node, {int depth, int quoteDepth}) walkBlock;
   void walkNodes(List<dom.Node> nodes, {int depth = 0, int quoteDepth = 0}) {
     var pending = <InlineSpan>[];
     void flush() {
@@ -358,7 +359,7 @@ List<RssBlock> parseHtmlBlocks(
     flush();
   }
 
-  void walkBlock(dom.Node node, {int depth = 0, int quoteDepth = 0}) {
+  walkBlock = (dom.Node node, {int depth = 0, int quoteDepth = 0}) {
     if (node is dom.Text) {
       if (node.text.trim().isEmpty) return;
       addInline(inline(node, const _InlineStyle()), BlockKind.paragraph);
@@ -539,7 +540,7 @@ List<RssBlock> parseHtmlBlocks(
     }
     final spans = inline(node, const _InlineStyle());
     addInline(spans, BlockKind.paragraph, depth: quoteDepth);
-  }
+  };
 
   walkNodes(fragment.nodes);
   var i = 0;
