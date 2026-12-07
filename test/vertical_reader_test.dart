@@ -336,6 +336,66 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('vertical wheel burst tail at bottom does not flip', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(PageView)),
+          scrollDelta: Offset(0, dy),
+        ),
+      );
+      await tester.pump();
+    }
+
+    final max = inner().position.maxScrollExtent;
+    expect(max, greaterThan(0));
+
+    await wheel(120);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    inner().jumpTo(max - 50);
+    await tester.pump();
+    await wheel(120);
+    expect(inner().position.pixels, max);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await wheel(120);
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.pump(const Duration(milliseconds: 350));
+    await wheel(120);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('medium article marks read at bottom shorter than title', (
     tester,
   ) async {
@@ -552,6 +612,10 @@ void main() {
     expect(inner().position.pixels, max);
     expect(store.selectedArticleId, 'mf-1');
 
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.pump(const Duration(milliseconds: 350));
     await wheel(120);
     await tester.pump();
     expect(store.selectedArticleId, 'mf-2');

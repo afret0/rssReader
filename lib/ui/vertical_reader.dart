@@ -54,6 +54,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   static const double _flingVelocity = 800;
   static const double _commitFraction = 0.25;
   static const int _protectMs = 500;
+  static const int _wheelBurstGapMs = 300;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -66,6 +67,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   double _pageDragStart = 0;
   Duration _protectUntil = Duration.zero;
   Duration _frameTs = Duration.zero;
+  Duration? _lastWheelTs;
+  bool _wheelBurstEdgeDown = false;
+  bool _wheelBurstEdgeUp = false;
 
   Duration get _frameNow {
     final binding = WidgetsBinding.instance;
@@ -240,6 +244,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _onPageChanged(int index) {
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
     setState(() => _index = index);
     if (index < _items.length) {
       unawaited(store.openArticle(_items[index].article.id, markRead: false));
@@ -271,6 +277,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _go(int delta) {
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
     final target = _index + delta;
     if (target < 0 || target >= _items.length || !_page.hasClients) return;
     _snapTo(target, protect: true);
@@ -372,6 +380,17 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final dy = event.scrollDelta.dy;
     if (dy == 0) return;
     final inner = _innerPosition;
+    final now = _frameNow;
+    final newBurst =
+        _lastWheelTs == null ||
+        now - _lastWheelTs! > const Duration(milliseconds: _wheelBurstGapMs);
+    _lastWheelTs = now;
+    if (newBurst) {
+      _wheelBurstEdgeDown =
+          inner == null || inner.pixels >= inner.maxScrollExtent - 1;
+      _wheelBurstEdgeUp =
+          inner == null || inner.pixels <= inner.minScrollExtent + 1;
+    }
     if (inner != null) {
       final target = (inner.pixels + dy).clamp(
         inner.minScrollExtent,
@@ -383,7 +402,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       }
     }
     if (_protected) return;
-    _go(dy > 0 ? 1 : -1);
+    final down = dy > 0;
+    if (down ? !_wheelBurstEdgeDown : !_wheelBurstEdgeUp) return;
+    _go(down ? 1 : -1);
   }
 
   @override

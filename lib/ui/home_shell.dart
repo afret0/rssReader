@@ -40,6 +40,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   static const int _flipProtectMs = 500;
+  static const int _wheelBurstGapMs = 300;
 
   final _globalFocus = FocusNode(debugLabel: 'home');
   final _queryController = TextEditingController();
@@ -51,6 +52,10 @@ class _HomeShellState extends State<HomeShell> {
   bool _panEdgeDown = false;
   bool _panEdgeUp = false;
   double _panDy = 0;
+  bool _panActive = false;
+  Duration? _lastWheelTs;
+  bool _wheelBurstEdgeDown = false;
+  bool _wheelBurstEdgeUp = false;
 
   AppStore get store => widget.store;
 
@@ -210,19 +215,30 @@ class _HomeShellState extends State<HomeShell> {
   void _onReaderPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     final dy = event.scrollDelta.dy;
-    if (dy == 0) return;
+    if (dy == 0 || _panActive) return;
     final scroll = _readerScroll;
     if (scroll == null || !scroll.hasClients) return;
     final pos = scroll.position;
+    final now = _frameNow;
+    final newBurst =
+        _lastWheelTs == null ||
+        now - _lastWheelTs! > const Duration(milliseconds: _wheelBurstGapMs);
+    _lastWheelTs = now;
+    if (newBurst) {
+      _wheelBurstEdgeDown = pos.pixels >= pos.maxScrollExtent - 1;
+      _wheelBurstEdgeUp = pos.pixels <= pos.minScrollExtent + 1;
+    }
     final down = dy > 0;
     final atEdge = down
         ? pos.pixels >= pos.maxScrollExtent - 1
         : pos.pixels <= pos.minScrollExtent + 1;
-    if (!atEdge) return;
+    final burstEdge = down ? _wheelBurstEdgeDown : _wheelBurstEdgeUp;
+    if (!atEdge || !burstEdge) return;
     _readerEdgeFlip(down ? 1 : -1);
   }
 
   void _onReaderPanStart(PointerPanZoomStartEvent event) {
+    _panActive = true;
     _panDy = 0;
     final scroll = _readerScroll;
     if (scroll == null || !scroll.hasClients) {
@@ -240,6 +256,10 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _onReaderPanEnd(PointerPanZoomEndEvent event) {
+    _panActive = false;
+    _lastWheelTs = _frameNow;
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
     final scroll = _readerScroll;
     var down = false;
     var up = false;
@@ -259,6 +279,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _prevArticle() {
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
     final id = store.selectedArticleId;
     if (id == null) return;
     final i = store.items.indexWhere((e) => e.article.id == id);
@@ -266,6 +288,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _nextArticle() async {
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
     final items = store.items;
     if (items.isEmpty) return;
     final id = store.selectedArticleId;
