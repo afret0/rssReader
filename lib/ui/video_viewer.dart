@@ -15,6 +15,7 @@ import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 import 'video_progress.dart';
+import 'video_volume.dart';
 
 VideoPlayerController? _activeInlineController;
 
@@ -82,6 +83,12 @@ class VideoSession extends ChangeNotifier {
         httpHeaders: stream.headers,
       );
       await next.initialize();
+      if (gen != _gen) {
+        await next.dispose();
+        deleteBiliManifest(stream.manifestPath);
+        return;
+      }
+      await next.setVolume(store.videoVolume);
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
@@ -166,6 +173,17 @@ class VideoSession extends ChangeNotifier {
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
     unawaited(c.seekTo(clamped));
+  }
+
+  void setVolume(double v) {
+    final volume = v.clamp(0.0, 1.0);
+    unawaited(store.setVideoVolume(volume));
+    final c = controller;
+    if (c != null && c.value.isInitialized) unawaited(c.setVolume(volume));
+  }
+
+  void toggleMute() {
+    setVolume(store.videoVolume > 0 ? 0 : store.videoLastVolume);
   }
 
   void release() {
@@ -761,19 +779,26 @@ class _VideoBlockState extends State<VideoBlock>
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
-                                Text(
-                                  '${_fmtVideoTime(c.value.position)} / '
-                                  '${_fmtVideoTime(c.value.duration)}',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
+                                if (width >= 320) ...[
+                                  Text(
+                                    '${_fmtVideoTime(c.value.position)} / '
+                                    '${_fmtVideoTime(c.value.duration)}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: RssSpacing.sm),
+                                  const SizedBox(width: RssSpacing.sm),
+                                ],
                                 Expanded(child: RssVideoProgress(c)),
                                 const SizedBox(width: RssSpacing.xs),
+                                RssVideoVolume(
+                                  session: _session,
+                                  onInteract: _pokeControls,
+                                ),
                                 if (stream != null &&
-                                    stream.qualities.isNotEmpty)
+                                    stream.qualities.isNotEmpty) ...[
+                                  const SizedBox(width: RssSpacing.xs),
                                   Builder(
                                     builder: (anchor) => _ctrlButton(
                                       icon: Icons.hd_outlined,
@@ -792,6 +817,7 @@ class _VideoBlockState extends State<VideoBlock>
                                       },
                                     ),
                                   ),
+                                ],
                                 const SizedBox(width: RssSpacing.xs),
                                 _ctrlButton(
                                   icon: Icons.fullscreen,
@@ -1182,6 +1208,14 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                             ),
                           ),
                         ],
+                        const SizedBox(width: RssSpacing.sm),
+                        RssVideoVolume(
+                          session: _session,
+                          buttonSize: 40,
+                          iconSize: 22,
+                          filled: true,
+                          onInteract: _pokeControls,
+                        ),
                       ],
                     ),
                   ),
@@ -1213,6 +1247,210 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
               shape: BoxShape.circle,
             ),
             child: Icon(icon, color: Colors.white, size: 22),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class RssVideoVolume extends StatefulWidget {
+  final VideoSession session;
+  final double buttonSize;
+  final double iconSize;
+  final bool filled;
+  final VoidCallback? onInteract;
+  const RssVideoVolume({
+    super.key,
+    required this.session,
+    this.buttonSize = 32,
+    this.iconSize = 20,
+    this.filled = false,
+    this.onInteract,
+  });
+
+  @override
+  State<RssVideoVolume> createState() => _RssVideoVolumeState();
+}
+
+class _RssVideoVolumeState extends State<RssVideoVolume> {
+  static const _panelWidth = 148.0;
+  static const _panelHeight = 36.0;
+  static const _panelGap = 8.0;
+  final _link = LayerLink();
+  final _overlay = OverlayPortalController();
+  Timer? _showTimer;
+  Timer? _hideTimer;
+  bool _hoverButton = false;
+  bool _hoverPanel = false;
+
+  @override
+  void initState() {
+    super.initState();
+    videoVolumeNotifier.addListener(_onVolume);
+  }
+
+  @override
+  void dispose() {
+    _showTimer?.cancel();
+    _hideTimer?.cancel();
+    videoVolumeNotifier.removeListener(_onVolume);
+    super.dispose();
+  }
+
+  void _onVolume() {
+    if (mounted) setState(() {});
+  }
+
+  void _hoverChanged({bool? button, bool? panel}) {
+    if (button != null) _hoverButton = button;
+    if (panel != null) _hoverPanel = panel;
+    if (_hoverButton || _hoverPanel) {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      widget.onInteract?.call();
+      if (!_overlay.isShowing && _showTimer == null) {
+        _showTimer = Timer(const Duration(milliseconds: 250), () {
+          _showTimer = null;
+          if (mounted && (_hoverButton || _hoverPanel)) _overlay.show();
+        });
+      }
+    } else {
+      _showTimer?.cancel();
+      _showTimer = null;
+      if (_overlay.isShowing && _hideTimer == null) {
+        _hideTimer = Timer(const Duration(milliseconds: 250), () {
+          _hideTimer = null;
+          if (mounted && !_hoverButton && !_hoverPanel && _overlay.isShowing) {
+            _overlay.hide();
+          }
+        });
+      }
+    }
+  }
+
+  void _onLongPress() {
+    _showTimer?.cancel();
+    _showTimer = null;
+    _hideTimer?.cancel();
+    _hideTimer = null;
+    widget.onInteract?.call();
+    if (!_overlay.isShowing) _overlay.show();
+  }
+
+  IconData get _icon {
+    final v = videoVolumeNotifier.value;
+    if (v <= 0) return Icons.volume_off;
+    if (v < 0.5) return Icons.volume_down;
+    return Icons.volume_up;
+  }
+
+  Widget _buildPanel(BuildContext overlayContext) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (e) {
+              final box = context.findRenderObject();
+              if (box is RenderBox && box.hasSize) {
+                final r = MatrixUtils.transformRect(
+                  box.getTransformTo(null),
+                  Offset.zero & box.size,
+                );
+                if (r.contains(e.position)) return;
+              }
+              if (_overlay.isShowing) _overlay.hide();
+            },
+          ),
+        ),
+        CompositedTransformFollower(
+          link: _link,
+          targetAnchor: Alignment.topCenter,
+          offset: const Offset(-_panelWidth / 2, -_panelHeight - _panelGap),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: MouseRegion(
+              onEnter: (_) => _hoverChanged(panel: true),
+              onExit: (_) => _hoverChanged(panel: false),
+              child: Material(
+                color: Colors.black.withValues(alpha: 0.78),
+                borderRadius: BorderRadius.circular(999),
+                child: SizedBox(
+                  width: _panelWidth,
+                  height: _panelHeight,
+                  child: SliderTheme(
+                    data: SliderThemeData(
+                      trackHeight: 3,
+                      activeTrackColor: Colors.white,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white,
+                      overlayColor: Colors.white12,
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 12,
+                      ),
+                    ),
+                    child: Slider(
+                      value: videoVolumeNotifier.value,
+                      onChanged: (v) {
+                        widget.onInteract?.call();
+                        widget.session.setVolume(v);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _overlay,
+        overlayChildBuilder: _buildPanel,
+        child: Semantics(
+          label: '音量',
+          button: true,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => _hoverChanged(button: true),
+            onExit: (_) => _hoverChanged(button: false),
+            child: GestureDetector(
+              onTap: widget.session.toggleMute,
+              onLongPress: _onLongPress,
+              child: widget.filled
+                  ? Container(
+                      width: widget.buttonSize,
+                      height: widget.buttonSize,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        _icon,
+                        color: Colors.white,
+                        size: widget.iconSize,
+                      ),
+                    )
+                  : SizedBox(
+                      width: widget.buttonSize,
+                      height: widget.buttonSize,
+                      child: Icon(
+                        _icon,
+                        color: Colors.white,
+                        size: widget.iconSize,
+                      ),
+                    ),
+            ),
           ),
         ),
       ),

@@ -13,6 +13,7 @@ import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
 import '../ui/image_fallback.dart';
+import '../ui/video_volume.dart';
 import 'history_sync_state.dart';
 
 enum ScopeKind { all, unread, starred, history, feed, group }
@@ -63,6 +64,8 @@ class AppStore extends ChangeNotifier {
   static const pagerEnabledKey = 'pager.enabled';
   static const videoAutoplayKey = 'video.autoplay';
   static const videoWidthsKey = 'video.widths';
+  static const videoVolumeKey = 'video.volume';
+  static const videoLastVolumeKey = 'video.lastVolume';
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
@@ -93,6 +96,9 @@ class AppStore extends ChangeNotifier {
   bool pagerEnabled = true;
   bool videoAutoplay = false;
   Map<String, double> videoWidths = {};
+  double videoVolume = 1;
+  double _videoLastVolume = 1;
+  double get videoLastVolume => _videoLastVolume;
   String biliSessdata = '';
   bool imageProxyEnabled = true;
   int starRetentionDays = starRetentionDefaultDays;
@@ -224,6 +230,20 @@ class AppStore extends ChangeNotifier {
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
+    videoVolume = _clampScale(
+      double.tryParse(await db.readSetting(videoVolumeKey) ?? ''),
+      0,
+      1,
+      1,
+    );
+    _videoLastVolume = _clampScale(
+      double.tryParse(await db.readSetting(videoLastVolumeKey) ?? ''),
+      0,
+      1,
+      1,
+    );
+    if (_videoLastVolume <= 0) _videoLastVolume = 1;
+    videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
@@ -1201,6 +1221,17 @@ class AppStore extends ChangeNotifier {
     videoWidths[videoKey] = width;
     await db.writeSetting(videoWidthsKey, jsonEncode(videoWidths));
     _safeNotify();
+  }
+
+  Future<void> setVideoVolume(double volume) async {
+    final v = volume.isNaN ? 1.0 : volume.clamp(0.0, 1.0);
+    videoVolume = v;
+    await db.writeSetting(videoVolumeKey, '$v');
+    if (v > 0 && v != _videoLastVolume) {
+      _videoLastVolume = v;
+      await db.writeSetting(videoLastVolumeKey, '$v');
+    }
+    videoVolumeNotifier.value = v;
   }
 
   Future<void> setBiliSessdata(String sessdata) async {

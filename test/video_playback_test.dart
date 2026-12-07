@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -44,6 +46,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final playedIds = <int>[];
   final pausedIds = <int>[];
   final seeks = <(int, Duration)>[];
+  final volumes = <(int, double)>[];
   final positions = <int, Duration>{};
   Size size = const Size(1280, 720);
   int _next = 0;
@@ -123,7 +126,9 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   Future<void> setLooping(int playerId, bool looping) async {}
 
   @override
-  Future<void> setVolume(int playerId, double volume) async {}
+  Future<void> setVolume(int playerId, double volume) async {
+    volumes.add((playerId, volume));
+  }
 
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}
@@ -1612,6 +1617,266 @@ void main() {
       expect(session.controller!.value.isPlaying, false);
       expect(fakePlatform.playedIds, isNot(contains(3)));
       session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('boot and quality switch apply persisted volume', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(0.3);
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      expect(fakePlatform.volumes, contains((1, 0.3)));
+      await session.switchQuality(480);
+      expect(fakePlatform.volumes, contains((2, 0.3)));
+      session.toggleMute();
+      expect(store.videoVolume, 0);
+      expect(fakePlatform.volumes.last, (2, 0.0));
+      session.toggleMute();
+      expect(store.videoVolume, 0.3);
+      expect(fakePlatform.volumes.last, (2, 0.3));
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('volume button mutes, restores level, survives restart', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(0.4);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.volume_down), findsOneWidget);
+      expect(fakePlatform.volumes, contains((1, 0.4)));
+
+      await tester.tap(find.byIcon(Icons.volume_down));
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      expect(find.byIcon(Icons.volume_off), findsOneWidget);
+      expect(fakePlatform.volumes.last, (1, 0.0));
+      expect(await store.db.readSetting(AppStore.videoVolumeKey), '0.0');
+
+      final store2 = AppStore(
+        store.db,
+        httpClient: MockClient((req) async => _json(_weiboOk)),
+      );
+      await store2.init();
+      expect(store2.videoVolume, 0);
+      expect(store2.videoLastVolume, 0.4);
+      store2.dispose();
+
+      await tester.tap(find.byIcon(Icons.volume_off));
+      await tester.pump();
+      expect(store.videoVolume, 0.4);
+      expect(find.byIcon(Icons.volume_down), findsOneWidget);
+      expect(fakePlatform.volumes.last, (1, 0.4));
+      expect(await store.db.readSetting(AppStore.videoVolumeKey), '0.4');
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('long-press opens slider, drag persists level', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Slider), findsNothing);
+
+      await tester.longPress(find.byIcon(Icons.volume_up));
+      await tester.pump();
+      expect(find.byType(Slider), findsOneWidget);
+
+      final rect = tester.getRect(find.byType(Slider));
+      await tester.dragFrom(rect.center, Offset(-rect.width * 0.25, 0));
+      await tester.pump();
+      final v = store.videoVolume;
+      expect(v, greaterThan(0.05));
+      expect(v, lessThan(0.6));
+      expect(fakePlatform.volumes.last.$1, 1);
+      expect(fakePlatform.volumes.last.$2, moreOrLessEquals(v));
+      expect(await store.db.readSetting(AppStore.videoVolumeKey), '$v');
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pump();
+      expect(find.byType(Slider), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.volume_down));
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      await tester.tap(find.byIcon(Icons.volume_off));
+      await tester.pump();
+      expect(store.videoVolume, v);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('desktop hover reveals slider and hand cursor', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(find.byIcon(Icons.volume_up)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Slider), findsOneWidget);
+      expect(
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
+
+      await mouse.moveTo(tester.getCenter(find.byType(Slider)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Slider), findsOneWidget);
+
+      await mouse.moveTo(const Offset(1, 1));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(Slider), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('fullscreen volume button mutes shared session', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      final fsVolume = find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byIcon(Icons.volume_up),
+      );
+      expect(fsVolume, findsOneWidget);
+      await tester.tap(fsVolume);
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      expect(fakePlatform.volumes.last, (1, 0.0));
+      expect(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byIcon(Icons.volume_off),
+        ),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
