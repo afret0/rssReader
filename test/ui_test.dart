@@ -687,6 +687,85 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('tap expanded group collapses it and selects scope', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fa',
+        url: 'https://a.example/feed',
+        title: const Value('FeedA'),
+        groupName: const Value('ga'),
+        serverId: const Value(1),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fb',
+        url: 'https://b.example/feed',
+        title: const Value('FeedB'),
+        groupName: const Value('gb'),
+        serverId: const Value(2),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'fu',
+        url: 'https://u.example/feed',
+        title: const Value('FeedU'),
+        serverId: const Value(3),
+        createAt: 1,
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.text('FeedA'), findsOneWidget);
+    Finder sidebarText(String label) => find.descendant(
+      of: find.byType(SidebarPane),
+      matching: find.text(label),
+    );
+
+    await tester.tap(sidebarText('ga'));
+    await tester.pump();
+    expect(find.text('FeedA'), findsNothing);
+    expect(find.text('FeedB'), findsOneWidget);
+    expect(store.scope.kind, ScopeKind.group);
+    expect(store.scope.groupName, 'ga');
+    expect(store.collapsedGroups, equals({'ga'}));
+    expect(
+      jsonDecode(await store.db.readSetting(AppStore.collapsedGroupsKey) ?? ''),
+      equals(<String>['ga']),
+    );
+
+    await tester.tap(sidebarText('ga'));
+    await tester.pump();
+    expect(find.text('FeedA'), findsOneWidget);
+    expect(store.collapsedGroups, isEmpty);
+
+    await tester.tap(sidebarText('未分组'));
+    await tester.pump();
+    expect(find.text('FeedU'), findsNothing);
+    expect(store.collapsedGroups, equals({''}));
+    expect(store.scope.groupName, 'ga');
+
+    await tester.tap(sidebarText('未分组'));
+    await tester.pump();
+    expect(find.text('FeedU'), findsOneWidget);
+    expect(store.collapsedGroups, isEmpty);
+    expect(store.scope.groupName, 'ga');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('collapsed groups stay collapsed on next launch', (tester) async {
     tester.view.physicalSize = const Size(1400, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -744,7 +823,7 @@ void main() {
     }
   });
 
-  testWidgets('sidebar rows hover with hand cursor, disabled group does not', (
+  testWidgets('sidebar rows and group headers hover with hand cursor', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1400, 900);
@@ -783,7 +862,7 @@ void main() {
     await tester.pump();
     MouseCursor? activeCursor() =>
         RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
-    for (final label in ['设置', '全部文章', 'Feed', 'g']) {
+    for (final label in ['设置', '全部文章', 'Feed', 'g', '未分组']) {
       final target = find.descendant(
         of: find.byType(SidebarPane),
         matching: find.text(label),
@@ -792,16 +871,6 @@ void main() {
       await tester.pump();
       expect(activeCursor(), SystemMouseCursors.click, reason: label);
     }
-    await gesture.moveTo(
-      tester.getCenter(
-        find.descendant(
-          of: find.byType(SidebarPane),
-          matching: find.text('未分组'),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(activeCursor(), SystemMouseCursors.basic);
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();

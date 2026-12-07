@@ -772,6 +772,15 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> collapseGroup(String group) async {
+    if (!collapsedGroups.add(group)) return;
+    await db.writeSetting(
+      collapsedGroupsKey,
+      jsonEncode(collapsedGroups.toList()),
+    );
+    _safeNotify();
+  }
+
   Future<void> toggleSidebarGroupsCollapsed() async {
     if (sidebarGroupsCollapsed) {
       collapsedGroups = {};

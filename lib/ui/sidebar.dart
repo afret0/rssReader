@@ -208,16 +208,16 @@ class SidebarPane extends StatelessWidget {
           onSecondaryTapUp: group.isEmpty
               ? null
               : (d) => _groupMenu(context, group, d.globalPosition),
-          onTap: group.isNotEmpty || collapsed
-              ? () async {
-                  if (collapsed) {
-                    await store.expandGroup(group);
-                    if (group.isEmpty) return;
-                  }
-                  store.setScope(ViewScope(ScopeKind.group, groupName: group));
-                  onNavigated?.call();
-                }
-              : null,
+          onTap: () async {
+            if (collapsed) {
+              await store.expandGroup(group);
+            } else {
+              await store.collapseGroup(group);
+            }
+            if (group.isEmpty) return;
+            store.setScope(ViewScope(ScopeKind.group, groupName: group));
+            onNavigated?.call();
+          },
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: RssSpacing.xs,
