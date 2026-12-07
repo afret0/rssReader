@@ -54,13 +54,43 @@ class BiliLogin {
     if (code == 86038) return 'expired';
     if (code == 86090) return 'scanned';
     if (code != 0) return 'waiting';
-    final cookies = resp.headers['set-cookie'] ?? '';
-    final m = RegExp(r'SESSDATA=([^;,\s]+)').firstMatch(cookies);
-    if (m != null) return m.group(1)!;
+    final fromPoll = _sessFromCookieHeader(resp.headers['set-cookie']);
+    if (fromPoll != null) return fromPoll;
     final url = (d['url'] as String?) ?? '';
     final um = RegExp(r'SESSDATA=([^&\s]+)').firstMatch(url);
     if (um != null) return Uri.decodeComponent(um.group(1)!);
+    if (url.isNotEmpty) {
+      final followed = await _followForSessdata(url);
+      if (followed != null) return followed;
+    }
     return 'error';
+  }
+
+  static String? _sessFromCookieHeader(String? cookies) {
+    final m = RegExp(r'SESSDATA=([^;,\s]+)').firstMatch(cookies ?? '');
+    return m?.group(1);
+  }
+
+  Future<String?> _followForSessdata(String url) async {
+    var uri = Uri.tryParse(url);
+    for (var hop = 0; hop < 5 && uri != null; hop++) {
+      final req = http.Request('GET', uri)
+        ..headers.addAll(_headers)
+        ..followRedirects = false;
+      final resp = await client.send(req).timeout(const Duration(seconds: 15));
+      final sess = _sessFromCookieHeader(resp.headers['set-cookie']);
+      await resp.stream.drain<void>();
+      if (sess != null) return sess;
+      final loc = resp.headers['location'];
+      if (resp.statusCode < 300 ||
+          resp.statusCode >= 400 ||
+          loc == null ||
+          loc.isEmpty) {
+        return null;
+      }
+      uri = uri.resolve(loc);
+    }
+    return null;
   }
 
   Future<bool> validate(String sessdata) async {
