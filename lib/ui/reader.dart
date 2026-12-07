@@ -339,7 +339,6 @@ List<RssBlock> parseHtmlBlocks(
       }
       if (node is! dom.Element) continue;
       final tag = node.localName ?? '';
-      if (_skipTags.contains(tag)) continue;
       if (tag == 'br') {
         flush();
         continue;
@@ -354,6 +353,7 @@ List<RssBlock> parseHtmlBlocks(
         walkBlock(node, depth: depth, quoteDepth: quoteDepth);
         continue;
       }
+      if (_skipTags.contains(tag)) continue;
       pending.addAll(inline(node, const _InlineStyle()));
     }
     flush();
