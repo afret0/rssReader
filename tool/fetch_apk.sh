@@ -12,7 +12,7 @@ log="/tmp/rssReader_apk_fetch_${ver}.log"
 say() { echo "$(date '+%F %T') $*" >>"$log"; }
 bytes() { wc -c <"$1" | tr -d ' '; }
 sha() { shasum -a 256 "$1" | awk '{print $1}'; }
-gh_size() { gh api "repos/$repo/releases/tags/v$ver" --jq ".assets[] | select(.name==\"$name\") | .size" 2>/dev/null; }
+gh_size() { gh api "repos/$repo/releases/tags/v$ver" --jq ".assets[] | select(.name==\"$name\") | .size" 2>/dev/null | grep -Eo '^[0-9]+$' | head -1; }
 
 say "start ver=$ver out=$out"
 for i in $(seq 1 80); do
