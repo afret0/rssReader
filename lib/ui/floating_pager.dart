@@ -10,7 +10,6 @@ class FloatingPager extends StatefulWidget {
   final Future<void> Function() persist;
   final VoidCallback? onPrev;
   final VoidCallback? onNext;
-  final bool stacked;
   const FloatingPager({
     super.key,
     required this.readX,
@@ -19,7 +18,6 @@ class FloatingPager extends StatefulWidget {
     required this.persist,
     required this.onPrev,
     required this.onNext,
-    this.stacked = false,
   });
 
   @override
@@ -79,12 +77,11 @@ class FloatingPagerState extends State<FloatingPager> {
               borderRadius: BorderRadius.circular(RssRadius.lg),
               border: Border.all(color: t.hairline),
             ),
-            padding: EdgeInsets.symmetric(
-              horizontal: widget.stacked ? RssSpacing.xs / 2 : RssSpacing.xs,
-              vertical: widget.stacked ? RssSpacing.xs : RssSpacing.xs / 2,
+            padding: const EdgeInsets.symmetric(
+              horizontal: RssSpacing.xs / 2,
+              vertical: RssSpacing.xs,
             ),
-            child: Flex(
-              direction: widget.stacked ? Axis.vertical : Axis.horizontal,
+            child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 MouseRegion(
@@ -94,13 +91,9 @@ class FloatingPagerState extends State<FloatingPager> {
                   child: Semantics(
                     label: '拖动翻页控件',
                     child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: widget.stacked
-                            ? RssSpacing.sm
-                            : RssSpacing.xs,
-                        vertical: widget.stacked
-                            ? RssSpacing.xs
-                            : RssSpacing.sm,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: RssSpacing.sm,
+                        vertical: RssSpacing.xs,
                       ),
                       child: Icon(
                         Icons.drag_indicator,
@@ -118,11 +111,7 @@ class FloatingPagerState extends State<FloatingPager> {
                   density: VisualDensity.standard,
                   onPressed: widget.onPrev,
                 ),
-                Container(
-                  width: widget.stacked ? 24 : 1,
-                  height: widget.stacked ? 1 : 24,
-                  color: t.hairline,
-                ),
+                Container(width: 24, height: 1, color: t.hairline),
                 RssIconButton(
                   icon: Icons.keyboard_arrow_down,
                   label: '下一篇',

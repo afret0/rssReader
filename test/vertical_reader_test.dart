@@ -677,6 +677,13 @@ void main() {
     await tester.pump();
     expect(find.byType(FloatingPager), findsOneWidget);
     expect(find.byIcon(Icons.drag_indicator), findsOneWidget);
+    final grip = tester.getCenter(find.byIcon(Icons.drag_indicator));
+    final up = tester.getCenter(find.byIcon(Icons.keyboard_arrow_up));
+    final down = tester.getCenter(find.byIcon(Icons.keyboard_arrow_down));
+    expect(grip.dy, lessThan(up.dy));
+    expect(up.dy, lessThan(down.dy));
+    expect((grip.dx - up.dx).abs(), lessThan(1));
+    expect((up.dx - down.dx).abs(), lessThan(1));
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
