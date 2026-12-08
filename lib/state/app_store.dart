@@ -761,9 +761,14 @@ class AppStore extends ChangeNotifier {
           debugPrint('skip, 取全文时本地镜像无此文, id: $id');
           return;
         }
+        final current = await client.entry(serverId);
+        if (current.isRead != row.isRead) {
+          debugPrint(
+              'hit, 取全文重写以服务器已读为准, entryId: $serverId, serverRead: ${current.isRead}, localRead: ${row.isRead}');
+        }
         await client.setEntriesStatus(
           [serverId],
-          row.isRead ? 'read' : 'unread',
+          current.isRead ? 'read' : 'unread',
         );
         final e = await client.entry(serverId);
         await db.upsertArticle(articleCompanionOf(
@@ -807,46 +812,28 @@ class AppStore extends ChangeNotifier {
       queryLower: queryLower,
     );
     if (changedIds.isNotEmpty) {
-      final feed = feedId == null ? null : await db.feedById(feedId);
-      final categoryId = groupName == null
-          ? null
-          : feeds.where((f) => f.groupName == groupName).firstOrNull?.categoryId;
       final entryOps = [
         for (final id in changedIds)
           ReadOp.entry(int.parse(id.substring(3)), 'read'),
       ];
-      final useEntryOps = queryLower != null || starredOnly;
-      final scopeOp = feed != null
-          ? ReadOp.feed(feed.serverId)
-          : categoryId != null
-          ? ReadOp.category(categoryId)
-          : const ReadOp.user();
-      final ops = useEntryOps ? entryOps : [scopeOp];
-      await db.appendReadOps(ops);
+      await db.appendReadOps(entryOps);
       unawaited(_serialized(() async {
-        var remaining = ops.length;
+        var remaining = entryOps.length;
         try {
           final client = minifluxClient();
-          if (useEntryOps) {
-            for (var i = 0; i < entryOps.length; i += 100) {
-              final chunk = entryOps.skip(i).take(100).toList();
-              await client.setEntriesStatus(
-                [for (final op in chunk) op.id],
-                'read',
-              );
-              await db.removeReadOps(chunk);
-              remaining -= chunk.length;
-            }
-          } else {
-            if (feed != null) {
-              await client.markFeedRead(feed.serverId);
-            } else if (categoryId != null) {
-              await client.markCategoryRead(categoryId);
-            } else {
-              await client.markUserRead(await client.userId());
-            }
-            await db.removeReadOps([scopeOp]);
-            remaining = 0;
+          for (
+            var i = 0;
+            i < entryOps.length;
+            i += MinifluxPuller.statusBatchLimit
+          ) {
+            final chunk =
+                entryOps.skip(i).take(MinifluxPuller.statusBatchLimit).toList();
+            await client.setEntriesStatus(
+              [for (final op in chunk) op.id],
+              'read',
+            );
+            await db.removeReadOps(chunk);
+            remaining -= chunk.length;
           }
         } catch (e) {
           debugPrint('skip, 全部已读推送失败留离线队列, count: $remaining, err: $e');

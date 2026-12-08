@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -129,6 +131,39 @@ void main() {
     expect(after.contentHtml, fullHtml);
     expect(after.starred, true);
     expect(after.starredAt, before.starredAt);
+
+    store.dispose();
+    await db.close();
+  });
+
+  test('取全文重写以服务器已读为准，本地未读不覆盖别家已读', () async {
+    final db = AppDb(NativeDatabase.memory());
+    final server = FakeMinifluxServer();
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final eid = server.addEntry(feedId: fid, content: truncatedHtml);
+    server.fullContent[eid] = fullHtml;
+    await store.refreshAll(manual: true);
+    expect((await db.articleById('mf-$eid'))!.isRead, false);
+    server.entries[eid]!['status'] = 'read';
+
+    await store.fetchFullContent('mf-$eid');
+
+    expect(server.entries[eid]!['status'], 'read');
+    final row = (await db.articleById('mf-$eid'))!;
+    expect(row.contentHtml, fullHtml);
+    expect(row.isRead, true);
+    final rewrite = server.requests.lastWhere(
+      (r) => r.method == 'PUT' && r.url.path == '/v1/entries',
+    );
+    expect(jsonDecode(rewrite.body), {
+      'entry_ids': [eid],
+      'status': 'read',
+    });
 
     store.dispose();
     await db.close();

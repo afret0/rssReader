@@ -180,9 +180,9 @@ void main() {
     await _until(() async => (await db.pendingReadOps()).isEmpty);
   });
 
-  test('markAllReadInScope feed op durable before push, cleared after',
+  test('markAllReadInScope feed scope durable entry ops, cleared after',
       () async {
-    server.addEntry(feedId: fid);
+    final eid = server.addEntry(feedId: fid);
     await store.refreshAll(manual: true);
     await store.setScope(ViewScope(ScopeKind.feed, feedId: 'mf-$fid'));
 
@@ -192,14 +192,52 @@ void main() {
 
     expect(n, 1);
     final queued = await db.pendingReadOps();
-    expect(queued.single.kind, 'feed');
-    expect(queued.single.id, fid);
+    expect(queued.single.kind, 'entry');
+    expect(queued.single.id, eid);
+    expect(queued.single.status, 'read');
 
     await pulling;
     await _until(() async => (await db.pendingReadOps()).isEmpty);
     final put = server.requests.firstWhere(
-      (r) => r.method == 'PUT' && r.url.path == '/v1/feeds/$fid/mark-all-as-read',
+      (r) => r.method == 'PUT' && r.url.path == '/v1/entries',
     );
-    expect(put.method, 'PUT');
+    expect(jsonDecode(put.body), {
+      'entry_ids': [eid],
+      'status': 'read',
+    });
+    expect(
+      server.requests
+          .where((r) => r.url.path.endsWith('/mark-all-as-read')),
+      isEmpty,
+    );
+    await _until(() async => server.entries[eid]!['status'] == 'read');
+  });
+
+  test('markAllReadInScope covers future-dated entries in feed and group',
+      () async {
+    final future = DateTime.now().millisecondsSinceEpoch + 86400000;
+    final eid = server.addEntry(feedId: fid, publishedAtMs: future);
+    final gid = server.addCategory('图');
+    final gfid = server.addFeed(url: 'https://e.com/g', categoryId: gid);
+    final geid = server.addEntry(feedId: gfid, publishedAtMs: future);
+    await store.refreshAll(manual: true);
+
+    await store.setScope(ViewScope(ScopeKind.feed, feedId: 'mf-$fid'));
+    expect(await store.markAllReadInScope(), 1);
+    await _until(() async => server.entries[eid]!['status'] == 'read');
+
+    await store.setScope(ViewScope(ScopeKind.group, groupName: '图'));
+    expect(await store.markAllReadInScope(), 1);
+    await _until(() async => server.entries[geid]!['status'] == 'read');
+
+    expect(
+      server.requests
+          .where((r) => r.url.path.endsWith('/mark-all-as-read')),
+      isEmpty,
+    );
+    await _until(() async => (await db.pendingReadOps()).isEmpty);
+    await store.refreshAll(manual: true);
+    expect((await db.articleById('mf-$eid'))!.isRead, true);
+    expect((await db.articleById('mf-$geid'))!.isRead, true);
   });
 }

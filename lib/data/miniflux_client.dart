@@ -408,7 +408,8 @@ class MinifluxClient {
       }
       final streamed =
           await client.send(request).timeout(timeout ?? requestTimeout);
-      return await http.Response.fromStream(streamed);
+      return await http.Response.fromStream(streamed)
+          .timeout(timeout ?? requestTimeout);
     } on TimeoutException {
       throw MinifluxException('request timeout');
     } on http.ClientException {

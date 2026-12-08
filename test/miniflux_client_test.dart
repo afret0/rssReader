@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -282,6 +283,41 @@ void main() {
     });
     await client.importOpml(xml);
     expect(await client.exportOpml(), xml);
+  });
+
+  test('body stall after headers times out instead of hanging', () {
+    fakeAsync((async) {
+      final client = MinifluxClient(
+        baseUrl: 'http://mf.test:18080',
+        username: 'admin',
+        password: 'pw',
+        client: MockClient.streaming((req, body) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.fromFuture(
+              Future<List<int>>.delayed(
+                const Duration(seconds: 60),
+                () => utf8.encode('[]'),
+              ),
+            ),
+            200,
+          );
+        }),
+      );
+      Object? err;
+      var done = false;
+      client.listFeeds().then(
+        (_) {
+          done = true;
+        },
+        onError: (Object e) {
+          err = e;
+        },
+      );
+      async.elapse(MinifluxClient.requestTimeout + const Duration(seconds: 1));
+      expect(done, false);
+      expect(err, isA<MinifluxException>());
+      expect((err as MinifluxException).message, 'request timeout');
+    });
   });
 
   test('exceptions carry status codes', () async {
