@@ -152,6 +152,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `yicai/brief` | 第一财经·简报 | |
 | `gelonghui/live` | 格隆汇·直播 | 量大 |
 | `sspai/index` | 少数派·首页推荐 | 官方 `https://sspai.com/feed` 只给 TL;DR 摘要+「查看全文」链接（2026-12-07 实测 171~318 字符），此路由同源全文（条目 10/10 重合、频道名同为「少数派」），213 号源已换此路由。坑①：官方 feed 部分文章 URL 是 `prime/story/<slug>`、RSSHub 是 `post/<id>`，无 guid 时 Miniflux 哈希回退不同 → 换源刷新产生重复条目（已在服务器合并到旧已读条目）；坑②：**Miniflux 刷新原位更新内容不抬 changed_at**（只有 status/starred 操作抬），已拉过旧内容的设备增量同步永远看不到新内容——换源后需 `UPDATE entries SET changed_at=now() WHERE feed_id=<id> AND length(content)>1000` 抬一遍（2026-12-07 已对 213 执行）；窗口外旧摘要用 App 阅读页「获取全文」按钮补 |
+| `sspai/tag/本周看什么` | 少数派·本周看什么（每周影视推荐栏目） | 该栏目在少数派**无 column/series 实体**（文章 API `article_column`/`series` 均空），官方往期入口就是标签页，走 tag 路由订阅。与 index 同款逐篇取 body 全文管线（50 条冷缓存首拉 ~19s，Miniflux 60s 超时内）；50 条里混 4 篇同标签关联文章（书单/影科普及），标签页本身含这些、无法精确剔除。2026-12-08 加为 230 号源（杂货铺）；旧 213 号首页推荐源此时已不在 feed 列表（已被删），无跨源重复顾虑 |
 
 原生 Feed（任何客户端可直接抓）：
 
