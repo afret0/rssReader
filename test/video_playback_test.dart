@@ -49,6 +49,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final volumes = <(int, double)>[];
   final positions = <int, Duration>{};
   Size size = const Size(1280, 720);
+  int hangCreates = 0;
   int _next = 0;
 
   @override
@@ -60,6 +61,10 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     createdSources.add(dataSource.uri ?? '');
     final c = StreamController<VideoEvent>();
     _streams[id] = c;
+    if (hangCreates > 0) {
+      hangCreates--;
+      return id;
+    }
     c.add(
       VideoEvent(
         eventType: VideoEventType.initialized,
@@ -446,13 +451,34 @@ void main() {
           streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=good'],
         ),
       );
-      expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?file_id=good');
+      expect(stream.url, 'https://goodcdn.example/v.mp4');
       expect(seen, containsAll(<String>[
         'https://www.douyin.com/aweme/v1/play/?file_id=bad',
         'https://badcdn.example/v.mp4',
         'https://www.douyin.com/aweme/v1/play/?file_id=good',
         'https://goodcdn.example/v.mp4',
       ]));
+    });
+
+    test('douyin resolves relative redirect location against play url',
+        () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location': '/cdn/v.mp4?token=x',
+          });
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.url, 'https://www.douyin.com/cdn/v.mp4?token=x');
     });
 
     test('douyin parallel probes keep feed order over speed', () async {
@@ -2301,6 +2327,87 @@ void main() {
       expect(File(second).existsSync(), isTrue);
       session.release();
       expect(File(second).existsSync(), isFalse);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('init timeout retry', () {
+    const dyRef = RssVideoRef(
+      provider: VideoProvider.douyin,
+      id: '1',
+      pageUrl: 'https://www.douyin.com/video/1',
+      streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+    );
+
+    testWidgets('init timeout retries once and plays', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.hangCreates = 1;
+      VideoPlayerPlatform.instance = fakePlatform;
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => http.Response('', 206)),
+      );
+      await store.init();
+      final session = VideoSession(store, dyRef);
+      final booting = session.boot();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(session.controller, isNull);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump();
+      await booting;
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.playedIds, [2]);
+      expect(session.controller, isNotNull);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('init timeout twice surfaces failure', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.hangCreates = 2;
+      VideoPlayerPlatform.instance = fakePlatform;
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => http.Response('', 206)),
+      );
+      await store.init();
+      final session = VideoSession(store, dyRef);
+      Object? bootErr;
+      final booting = session.boot().then<void>(
+        (_) {},
+        onError: (Object e) {
+          bootErr = e;
+        },
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump();
+      await booting;
+      expect(bootErr, isA<VideoResolveException>());
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(session.controller, isNull);
+      session.release();
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await db.close();

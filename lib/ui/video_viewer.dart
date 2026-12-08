@@ -57,6 +57,58 @@ class VideoSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const initTimeout = Duration(seconds: 10);
+  static const initAttempts = 2;
+
+  Future<
+    ({
+      VideoPlayerController controller,
+      VideoStream stream,
+      int resolveMs,
+    })?
+  >
+  _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
+    for (var attempt = 1; ; attempt++) {
+      final stream = await _resolver.resolve(
+        ref,
+        quality: quality,
+        biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
+      );
+      if (gen != _gen) {
+        deleteBiliManifest(stream.manifestPath);
+        return null;
+      }
+      final next = VideoPlayerController.networkUrl(
+        Uri.parse(stream.url),
+        httpHeaders: stream.headers,
+      );
+      try {
+        await next.initialize().timeout(initTimeout);
+        return (
+          controller: next,
+          stream: stream,
+          resolveMs: sw.elapsedMilliseconds,
+        );
+      } on TimeoutException {
+        debugPrint(
+          'skip, 视频初始化超时, provider: ${ref.provider.name}, id: ${ref.id}, '
+          'attempt: $attempt/$initAttempts, '
+          'timeout: ${initTimeout.inSeconds}s, url: ${stream.url}',
+        );
+        unawaited(next.dispose());
+        deleteBiliManifest(stream.manifestPath);
+        if (gen != _gen) return null;
+        if (attempt >= initAttempts) {
+          throw VideoResolveException('video init timeout');
+        }
+      } catch (e) {
+        unawaited(next.dispose());
+        deleteBiliManifest(stream.manifestPath);
+        rethrow;
+      }
+    }
+  }
+
   Future<void> _load(
     int? quality,
     Duration startAt, {
@@ -68,21 +120,11 @@ class VideoSession extends ChangeNotifier {
     final sw = Stopwatch()..start();
     var resolveMs = -1;
     try {
-      stream = await _resolver.resolve(
-        ref,
-        quality: quality,
-        biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
-      );
-      resolveMs = sw.elapsedMilliseconds;
-      if (gen != _gen) {
-        deleteBiliManifest(stream.manifestPath);
-        return;
-      }
-      next = VideoPlayerController.networkUrl(
-        Uri.parse(stream.url),
-        httpHeaders: stream.headers,
-      );
-      await next.initialize();
+      final ready = await _resolveAndInit(quality, gen, sw);
+      if (ready == null) return;
+      next = ready.controller;
+      stream = ready.stream;
+      resolveMs = ready.resolveMs;
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);

@@ -190,15 +190,17 @@ class VideoResolver {
     ];
     final failures = <String>[];
     for (var i = 0; i < lines.length; i++) {
-      final err = await probes[i];
-      if (err == null) {
+      final r = await probes[i];
+      final verified = r.url;
+      if (verified != null) {
         debugPrint(
           'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
+          'cdn: ${Uri.parse(verified).host}, '
           'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
         );
-        return VideoStream(url: lines[i], headers: headers);
+        return VideoStream(url: verified, headers: headers);
       }
-      failures.add('line$i $err');
+      failures.add('line$i ${r.err}');
     }
     debugPrint(
       'fail, 抖音全部线路探测失败, count: ${lines.length}, '
@@ -207,7 +209,7 @@ class VideoResolver {
     throw VideoResolveException('douyin all lines failed: ${failures.join('; ')}');
   }
 
-  Future<String?> _probeDouyinLine(
+  Future<({String? url, String? err})> _probeDouyinLine(
     String url,
     Map<String, String> headers,
   ) async {
@@ -223,7 +225,7 @@ class VideoResolver {
         final loc = resp.headers['location'];
         await resp.stream.drain<void>();
         if (loc == null || loc.isEmpty) {
-          return 'play ${resp.statusCode} no location';
+          return (url: null, err: 'play ${resp.statusCode} no location');
         }
         final cdnUri = Uri.parse(url).resolve(loc);
         cdnHost = cdnUri.host;
@@ -234,15 +236,25 @@ class VideoResolver {
         resp = await client.send(cdn).timeout(douyinProbeTimeout);
         final ok = resp.statusCode == 200 || resp.statusCode == 206;
         await resp.stream.drain<void>();
-        return ok ? null : 'cdn ${resp.statusCode} @$cdnHost';
+        return ok
+            ? (url: cdnUri.toString(), err: null)
+            : (url: null, err: 'cdn ${resp.statusCode} @$cdnHost');
       }
       final ok = resp.statusCode == 200 || resp.statusCode == 206;
       await resp.stream.drain<void>();
-      return ok ? null : 'play ${resp.statusCode}';
+      return ok
+          ? (url: url, err: null)
+          : (url: null, err: 'play ${resp.statusCode}');
     } on TimeoutException {
-      return hop == 'cdn' ? 'cdn timeout @$cdnHost' : 'play timeout';
+      return (
+        url: null,
+        err: hop == 'cdn' ? 'cdn timeout @$cdnHost' : 'play timeout',
+      );
     } catch (e) {
-      return hop == 'cdn' ? 'cdn @$cdnHost $e' : 'play $e';
+      return (
+        url: null,
+        err: hop == 'cdn' ? 'cdn @$cdnHost $e' : 'play $e',
+      );
     }
   }
 
