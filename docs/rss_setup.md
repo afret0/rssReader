@@ -260,7 +260,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234 '
 scp -P 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234:/tmp/rss_config_<输出里的时间戳>.tar.gz ~/Downloads/
 ```
 
-`~/Downloads/rss_config_*.tar.gz` 由用户自己上传夸克网盘保管。包内含凭据（.env、bili/douyin Cookie、frp token），**不进 git、不发任何第三方服务**。同日多次带 `_HHMM` 时间戳不覆盖。
+备份包落 `~/Downloads/` 由用户自己上传夸克网盘保管；**2026-12-08 起「要备份」= RSS 包 + WebDAV（ECS）包两个一起取**（ECS 包见下节）。包内含凭据（.env、bili/douyin Cookie、frp token、dufs 账号、frps token），**不进 git、不发任何第三方服务**。同日多次带 `_HHMM` 时间戳不覆盖。
 
 包内容（约 45KB）：
 
@@ -271,6 +271,17 @@ scp -P 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234:/
 | docker/apt 代理配置、`/etc/wsl.conf`、`win_wslconfig` | 出网走 Clash 与 WSL mirrored 网络；win_wslconfig = Windows 侧 `C:\Users\<用户>\.wslconfig` |
 | `crontab.txt` | root crontab 快照（img_warm / bili_doc_new 定时任务） |
 | `miniflux_config.sql.gz` | users/categories/feeds 三表数据（含每源 crawler/scraper_rules 与用户设置）+ 序列 setval，头部带 `TRUNCATE public.feeds, public.categories, public.users CASCADE`；**不含文章/已读/收藏** |
+
+### WebDAV（ECS）配置包（2026-12-08 补）
+
+ECS 侧脚本 `/opt/backup_webdav_config.sh`（与家里 backup_config.sh 同形态，umask 077，包内含脚本自身）：
+
+```bash
+ssh -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234 '/opt/backup_webdav_config.sh'
+scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_config_<输出里的时间戳>.tar.gz ~/Downloads/
+```
+
+包内容（约 6KB）：`docker inspect webdav / couchdb-caddy-1` 全量 JSON（dufs 鉴权规则与完整 run 参数、Caddy 挂载）、`/opt/couchdb/Caddyfile`（**webdav 反代在 couchdb 共享 Caddy 实例里**，不是独立容器）、`/etc/frp/frps.toml` + `frps.service`、`/opt/webdav_uploader.pass`、root crontab 快照、`RESTORE.txt`（恢复顺序：frps → dufs → Caddy → GitHub secrets 重配）。**数据不入包**：`/data/webdav/updates` 由 CI/家里 cron 自动补传、`rssReader_history` 各设备基线重建、img/onenote 属其它应用；TLS 证书 ACME 自动重签。ECS 其它应用（postbaby/couchdb 数据/joplin/gadou/rustdesk/v2raya）不在本包范围。坑：ECS 默认 shell 是 zsh，ssh 命令里 `echo ===X` 触发 equals expansion 整条中止——远端多步操作用 `ssh ... 'bash -s' <<'SCRIPT'`。
 
 ### 换新机器恢复 runbook
 
