@@ -312,6 +312,28 @@ scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_conf
 
 包内容（约 6KB）：`docker inspect webdav / couchdb-caddy-1` 全量 JSON（dufs 鉴权规则与完整 run 参数、Caddy 挂载）、`/opt/couchdb/Caddyfile`（**webdav 反代在 couchdb 共享 Caddy 实例里**，不是独立容器）、`/etc/frp/frps.toml` + `frps.service`、`/opt/webdav_uploader.pass`、root crontab 快照、`RESTORE.txt`（恢复顺序：frps → dufs → Caddy → GitHub secrets 重配）。**数据不入包**：`/data/webdav/updates` 由 CI/家里 cron 自动补传、`rssReader_history` 各设备基线重建、img/onenote 属其它应用；TLS 证书 ACME 自动重签。ECS 其它应用（postbaby/couchdb 数据/joplin/gadou/rustdesk/v2raya）不在本包范围。坑：ECS 默认 shell 是 zsh，ssh 命令里 `echo ===X` 触发 equals expansion 整条中止——远端多步操作用 `ssh ... 'bash -s' <<'SCRIPT'`。
 
+### WebDAV 温备（thunderbot，2026-12-08 拍板）
+
+拍板：**平时仍 ECS dufs 服务（上方「不迁」拍板不变），thunderbot 跑温备**；同步范围仅 WebDAV（数据 + frps/Caddy/uploader 边缘配置），每天一次（04:10），备容器常驻待命。业务数据（Miniflux 等）本来就在 thunderbot，ECS 被回收/迁移丢的只是公网入口，不是数据。
+
+- **同步**（thunderbot `/opt/webdav_standby/`，cron 每天 04:10，日志 `sync.log`）：`sync_webdav.sh` = rsync `-az --delete --partial --timeout=120` 拉 ECS `/data/webdav/` → `data/`（**ssh 直连 ECS 公网 IP，不走 frp**，frp 抖动不影响副本新鲜度；免密 = thunderbot id_rsa 公钥已加 ECS authorized_keys，注释 `thunderbot-webdav-standby`）→ 跑 ECS `/opt/backup_webdav_config.sh` 拉配置包解到 `config_latest/`（上一代留 `config_prev/`，远端 /tmp 包拉完即删）→ `refresh_standby.sh` 按 `webdav_container_inspect.json` 的 Args 重建备容器。**单向 ECS→thunderbot，严禁反向写**。手动一轮：`flock -n /tmp/webdav_standby.lock /opt/webdav_standby/sync_webdav.sh`。首拉 687MB 实测 46s，增量秒级。
+- **备容器 `webdav-standby`**：同款 sigoden/dufs 镜像（经 ECS `docker save | gzip | ssh thunderbot 'gunzip | docker load'` 传入，避 Clash 拉镜像卡死坑）+ 同鉴权规则（每天随配置包自动对齐，ECS 改密码/规则次日自动跟上），仅两处不同：`-b 127.0.0.1`（只绑回环不对外）+ 挂载 `/opt/webdav_standby/data`；restart unless-stopped。数据是 bind 挂载，rsync 更新即时生效。已验证：匿名读 updates ✓、匿名 PUT 401 ✓、history 匿名 401 ✓、uploader 写/读/删 ✓。
+- **frpc 已预配**：`webdav-dufs-5000`（127.0.0.1:5000 → ECS 15000）已进 frpc.toml（改前备份 `frpc.toml.bak-standby`），平时闲置。ECS 15000 安全组本就放行、外网可达——暴露面 = 与生产 webdav 相同的匿名只读 updates/img（写需鉴权），介意可在安全组收紧。已验证：ECS 上 `curl 127.0.0.1:15000/updates/?json` 返回备 dufs 列表、Miniflux 18080 不受影响。
+- **同步语义**：updates 由 CI/家里 cron 自动补传；rssReader_history 设备离线超窗基线重建；**onenote 无自愈**，切换前手动补一轮同步是它的最后防线（趁 ECS 还活着）。
+
+**ECS 切换 runbook（哪天 ECS 没了/要迁，切到 thunderbot）**：
+
+1. 趁 ECS 还活着，thunderbot 手动跑一轮 `sync_webdav.sh` 收掉最后差距。
+2. 新公网机装 frps（`config_latest/etc/frp/` 的 frps.toml + unit，**同 token**）+ caddy:2（Caddyfile 在 `config_latest/opt/couchdb/`，**webdav upstream 改 `127.0.0.1:15000`**；要保 Miniflux 入口再加 `域名:18080` 站点反代 `127.0.0.1:18080`）。
+3. thunderbot：frpc.toml `serverAddr` 改新机 IP；**`frpc-route.sh` 里硬编码的 `121.40.66.234/32` 路由与 update_mirror cron 的 `--add-host` IP 同步改**；重启 frpc（掐当前 ssh 属预期）。
+4. DNS：`webdav.kekeyuyin.com` 指新机（ACME 自动重签；App 更新镜像/浏览记录/onenote 与 CI secrets 全走域名，**零改动**）；`test-ecs` A 记录也指新机可保 ssh 2222 入口不变。
+5. Miniflux 入口是裸 `IP:18080`：App 改一次服务器地址（清本地镜像重拉，服务器数据无损）；若第 2 步配了 `域名:18080` 反代，改用域名后以后切换零改动。
+6. 想回「服务器形态」：把 `data/` rsync 上新 VPS 直接跑 dufs（同 Args、`-b` 改回），双向都通。
+
+边界：切换后 WebDAV 可用性绑家里供电/宽带/Windows 重启（正是「不迁」拍板的原因，应急形态接受）；`kekeyuyin.com` 是公司域名，若 DNS 控制权一并收回需换个人域名（App 更新镜像地址硬编码，要发一版）。
+
+搭建实测坑（2026-12-08）：① `ssh host 'bash -s' <<'SCRIPT'` 创建脚本时，脚本内嵌套的 ssh 会**吞掉剩余 stdin**（后续脚本内容被截断且无报错）——独立 ssh 调用加 `-n`，但 **rsync `-e` 的 ssh 绝不能加 `-n`**（rsync 协议走 stdin，加了传输直接断）；② `docker inspect` 输出是数组 `[{...}]`，解析要取 `[0]`；③ `config_latest/` 含凭据（uploader 密码、frps token、dufs 规则），目录 umask 077/700，不入 git。
+
 ### 换新机器恢复 runbook
 
 前提：新机器 Windows + WSL2 Debian12（纯 Linux 跳过 Windows 步骤）；**ECS frps 不动**，frp 公网地址不变 → App 端零改动。
@@ -357,7 +379,7 @@ flowchart LR
     W -->|匿名 GET| DL[收尾 apk 到 ~/Downloads]
 ```
 
-- **ECS dufs 规则**（webdav 容器，host 网络 `-b 172.19.0.1 -p 5000`，Caddy 反代不动）：主账号 `/:rw` 不变 + `uploader:<密码>@/updates:rw`（专用上传小账号）+ `@/updates:ro,/img:ro`（匿名只读；/img 为公开图床目录，见文末「WebDAV 图床」）。**匿名 PUT 已实测 401、uploader 越界写 403**——上传必须鉴权，匿名可写=任何人能替换设备会自动安装的包（供应链投毒），禁止。凭据位置：ECS `/opt/webdav_uploader.pass`、家里服务器 `/opt/rss/webdav_uploader.env`（均 umask 077）、GitHub secrets `rssReader_webdav_url/user/pass`（仅 CI 可读）；**不入 git**。dufs 加规则要重建容器（`docker inspect` 先取原 `-a` 主账号规则再 run，host 网络/挂载照抄），中断约 5 秒。**dufs 留在 ECS、不迁 thunderbot（2026-12-08 评估后拍板不迁）**：迁移技术上可行（Caddy 反代改指 frp 回程端口、App 零改动、数据仅 ~690MB、ECS 出网上限 800Mbps 不是瓶颈），但 webdav 可用性会绑家里供电/宽带/Windows 重启（onenote 同步、浏览记录、更新镜像三个消费方），ECS 保持 24h 在线；别再提议迁移。
+- **ECS dufs 规则**（webdav 容器，host 网络 `-b 172.19.0.1 -p 5000`，Caddy 反代不动）：主账号 `/:rw` 不变 + `uploader:<密码>@/updates:rw`（专用上传小账号）+ `@/updates:ro,/img:ro`（匿名只读；/img 为公开图床目录，见文末「WebDAV 图床」）。**匿名 PUT 已实测 401、uploader 越界写 403**——上传必须鉴权，匿名可写=任何人能替换设备会自动安装的包（供应链投毒），禁止。凭据位置：ECS `/opt/webdav_uploader.pass`、家里服务器 `/opt/rss/webdav_uploader.env`（均 umask 077）、GitHub secrets `rssReader_webdav_url/user/pass`（仅 CI 可读）；**不入 git**。dufs 加规则要重建容器（`docker inspect` 先取原 `-a` 主账号规则再 run，host 网络/挂载照抄），中断约 5 秒。**dufs 留在 ECS、不迁 thunderbot（2026-12-08 评估后拍板不迁）**：迁移技术上可行（Caddy 反代改指 frp 回程端口、App 零改动、数据仅 ~690MB、ECS 出网上限 800Mbps 不是瓶颈），但 webdav 可用性会绑家里供电/宽带/Windows 重启（onenote 同步、浏览记录、更新镜像三个消费方），ECS 保持 24h 在线；别再提议迁移。同日晚些已建 thunderbot **温备**（standby，不改日常服务形态），见下「WebDAV 温备」节。
 - **目录契约**：`/updates/<纯版本号>/<产物名>` + 随包 `<产物名>.sha256` 副文件（64 位 hex 纯文本），如 `/updates/1.0.72/rssReader_1.0.72.apk{,.sha256}`；**先传包后传副文件，副文件存在=包已传完**（完整性自证，不依赖 GitHub release）。App 镜像探测与收尾 apk 取件优先 GET 副文件→下包→sha256 比对；无副文件的旧包回落「content-length==GitHub asset.size」比对。保留最新 **3** 个版本目录（家里服务器 prune，DELETE 整目录）。
 - **CI 直传**（release.yml 四端 job 的 `Upload to WebDAV mirror` 步）：MKCOL（405=已存在忽略）+ `curl -T` 包 + `sha256sum` 生成副文件再 `curl -T`，`continue-on-error` 不阻塞 GitHub 发布；secrets 未配置自动跳过。**单次尝试 -m 180 + 失速保护（60s <10KB/s 即断）+ 重试 1 次**：实测健康上传 90MB 仅 24s（apk）/13s（dmg），但美国 runner→国内 ECS 偶发跨洋限速（web.zip 曾 14KB/s 爬 15 分钟才断）——慢就快速失败交家里 cron 兜底，别拖住 release job（上传步在 job 内，慢上传=晚发布）。
 - **家里服务器兜底**（`/opt/rss/update_mirror.py` + cron */10，flock + docker python:3-alpine + `--network host`，img_warm 先例）：拉 `releases?per_page=1`（GitHub 走 Clash `127.0.0.1:1087`，WebDAV 国内**不走代理**）→ 逐资产 HEAD 镜像，缺失才下载（`/opt/rss/update_mirror_cache/` 断点续传，每轮最多 6 次尝试，下不完下轮接着下——「爱慢就慢」）→ PUT → HEAD 复核 → 删缓存 → prune 旧版本。日志 `/opt/rss/update_mirror.log`。**家里 DNS 被 Clash fake-IP 接管（webdav 域名解析成 198.18.x.x，直连必 connection reset，实测）**：docker run 必须带 `--add-host webdav.kekeyuyin.com:121.40.66.234` 钉死真实 ECS IP（国内直连仍成立，ECS 换 IP 要同步改 cron）。手动跑一轮：`flock -n /tmp/update_mirror.lock docker run --rm --network host --add-host webdav.kekeyuyin.com:121.40.66.234 -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/update_mirror.py`。
