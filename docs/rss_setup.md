@@ -58,6 +58,8 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
 | `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
 | `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.cron` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本、crontab（每 10 分钟，238 号源）与运行日志 |
+| `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
+| `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 | `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）；镜像升级 hash 变要重打 |
@@ -165,9 +167,9 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://feeds.bbci.co.uk/zhongwen/trad/rss.xml` | BBC 中文（官方仅剩繁体：simp RSS 已 301 到 trad，`?variant=`/`?edition=`/`index.xml` 变体全部同样重定向，2026-12-08 实测；订阅走服务器转简的 238 号源，见「BBC 中文简体」节） |
 | `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
 | `https://www.rfi.fr/cn/rss` | 法广 RFI 中文（239 号源，news，2026-12-08）。官方 feed 30 条**只给 60~210 字导语摘要**（无「阅读全文」截断标记，App 取全文按钮不会显示），已开 per-feed `crawler:true`（210 号先例）刮原页全文——30/30 全文 342~3123 字、全带图，尾部「订阅/下载App」模板噪音同 210 属可接受；图片走 Miniflux 代理+imgcache 公网 200 实测（s.rfi.fr 国内直连不通）。探测坑：rfi.fr 国内直连不通，家里服务器裸 curl 不带代理必 `http:000`，测源要 `-x http://127.0.0.1:1087`（Miniflux 抓取本身走 Clash env 不受影响） |
-| `https://www.foreverblog.cn/daily.xml` | 十年之约·今天读什么（240 号源，杂货铺，2026-12-08）。对应 `daily.html` 编辑精选栏目：每天凌晨从成员博客新文里挑几篇，正文 = 编辑推荐摘要 + 原文引句（栏目固有形态，非截断，无需 crawler/取全文）。条目链接是 `daily/read/<期>/<条目>/rss` 302 跳原博客（实测），guid = 原博客 URL（isPermaLink=true）。首拉 64 条。全部最新文章页 `feeds.html` 无 RSS，RSSHub 也无 foreverblog 路由，官方 feed 仅此一个 |
-| `https://blogtalk.org/feed.xml` | 博客说·推荐文章（241 号源，杂货铺，2026-12-08）。中文独立博客推荐聚合（200+ 博客，基于博友圈代码），100 条推荐池（pubDate 跨 2024-10 至今，非滚动最新窗口、更新慢），正文 = 原文长节选（无截断标记），链接 `/go?link=` 302 跳原博客（实测）。**feed 自带标题是「博友圈 - 推荐文章聚合」**（同源代码未改名），与 boyouquan.com 撞名——POST /v1/feeds 不接受 title 字段（创建时被 feed 标题覆盖），需创建后 `PUT /v1/feeds/<id>` 改题；自定义标题强刷后保留（实测）。`?sort=latest` 是全站最新（日均数百篇，未订） |
-| `https://www.blogsclub.org/feed.xml?sort=pick` | BlogsClub·每月拾光（242 号源，杂货铺，2026-12-08）。博客俱乐部的**月度编辑精选**，长节选、`/jump?id=` 302 跳原博客（实测），首拉 193 条（历史精选累积）。同站另有 `?sort=time`（全站最新）/`?sort=hot`/`?sort=month_hot`（30 天热榜）/`?sort=topic&topic=<id>`（话题），见其 rss_service.html。同类站盘点（2026-05 suiyan.cc）：博友圈 `boyouquan.com/feed.xml` 推荐 50 条可订未订；BlogFinder `bf.zzxworld.com/feed.xml` 正文仅标题无节选（未订）；开往/好站网/有个站/琅琊榜/zh-blogs 无聚合 RSS；寻我/积薪/川流已关闭 |
+| `https://www.foreverblog.cn/daily.xml` | 十年之约·今天读什么（240 号源，杂货铺，2026-12-08）。对应 `daily.html` 编辑精选栏目：每天凌晨从成员博客新文里挑几篇，feed 正文 = 编辑推荐摘要 + 原文引句，**2026-12-08 已开 crawler 抓原页全文**（见「博客聚合源全文」节）。条目链接是 `daily/read/<期>/<条目>/rss` 302 跳原博客（实测），guid = 原博客 URL（isPermaLink=true）。首拉 64 条。全部最新文章页 `feeds.html` 无 RSS，RSSHub 也无 foreverblog 路由，官方 feed 仅此一个 |
+| `https://blogtalk.org/feed.xml` | 博客说·推荐文章（241 号源，杂货铺，2026-12-08）。中文独立博客推荐聚合（200+ 博客，基于博友圈代码），100 条推荐池（pubDate 跨 2024-10 至今，非滚动最新窗口、更新慢），feed 正文 = 原文长节选，**2026-12-08 已开 crawler**（见「博客聚合源全文」节），链接 `/go?link=` 302 跳原博客（实测）。**feed 自带标题是「博友圈 - 推荐文章聚合」**（同源代码未改名），与 boyouquan.com 撞名——POST /v1/feeds 不接受 title 字段（创建时被 feed 标题覆盖），需创建后 `PUT /v1/feeds/<id>` 改题；自定义标题强刷后保留（实测）。`?sort=latest` 是全站最新（日均数百篇，未订） |
+| `https://www.blogsclub.org/feed.xml?sort=pick` | BlogsClub·每月拾光（242 号源，杂货铺，2026-12-08）。博客俱乐部的**月度编辑精选**，feed 给长节选、**2026-12-08 已开 crawler**（见「博客聚合源全文」节）、`/jump?id=` 302 跳原博客（实测），首拉 193 条（历史精选累积）。同站另有 `?sort=time`（全站最新）/`?sort=hot`/`?sort=month_hot`（30 天热榜）/`?sort=topic&topic=<id>`（话题），见其 rss_service.html。同类站盘点（2026-05 suiyan.cc）：博友圈 `boyouquan.com/feed.xml` 推荐 50 条可订未订；BlogFinder `bf.zzxworld.com/feed.xml` 正文仅标题无节选（未订）；开往/好站网/有个站/琅琊榜/zh-blogs 无聚合 RSS；寻我/积薪/川流已关闭 |
 | `https://36kr.com/feed` | 36氪 |
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
@@ -240,6 +242,15 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - **fetch-content 不补相对地址**（上游行为，2026-12-07 实测）：readability 原页里的 `<img src="/x.jpg">`、`//cdn/x.jpg` 原样落库，Miniflux 代理改写只处理绝对地址 → 相对地址图在客户端必坏（代理请求都发不出去）。App 1.0.48 起 `parseHtmlBlocks` 以 articleLink 为 base 把 img src / video poster / 链接 href 补成绝对地址（协议相对补 https），服务器无需处理。
 - 刮回的全文尾部带主题模板的「邮件订阅/补货通知/未经允许不得转载」boilerplate，readability 默认规则去不掉，属可接受噪音；要精修再配 per-feed `scraper_rules`。
 - App 1.0.44 起 `[…]` 也列入截断标记（`html_plain.dart truncationMarkers`），此类摘要文章阅读页会显示「获取全文」按钮兜底；服务器开了 crawler 的源通常用不到。
+
+### 博客聚合源全文：crawler + wp-json 兜底（2026-12-08，240/241/242 号源）
+
+三个博客聚合源（十年之约/博客说/BlogsClub）的 feed 只给编辑推荐语或节选，条目链接 302 跳原博客。2026-12-08 三源全开 `crawler:true`（210/239 先例），此后新文服务器自动抓原页全文；存量 357 条用 `fulltext_backfill.py` 逐条 fetch-content 回填（**先只读试抓、新内容 > max(旧,300) 才 update_content 落库**，防 readability 空结果覆盖摘要），299 更新。
+
+- **a8c/WordPress.com CDN 的 JS 挑战是 IP 闸不是 UA 闸**（实测：服务器 Clash 出口全 UA 403 + `Checking your browser` hashcash 挑战页，mac 住宅 IP 200；`/feed/` 同样 403 不豁免）。**但 `/wp-json/wp/v2/posts?slug=<末段>` REST API 豁免挑战返回 200 全文**——`fulltext_fallback.py` 对这类站走 REST 取 `content.rendered` 落库（截图「新西蘭續篇」即此路修好）。非 WP 站直接 GET 原页本地 extract（article 标签→最大 div→body 兜底）。
+- **兜底选条必须窄**：只认「编辑推荐」特征 + 首轮回填失败清单 + 极短纯文本；曾按 URL 特征（/go?、/jump?）宽选误伤已修好的全文（本地 extract 质量低于 readability，3043→3801 降级），发现即停并用 readability 重刷误伤条。**教训：兜底脚本不得触碰已成功条目**。
+- cron `*/30` 跑 `fulltext_fallback.sh`（flock + docker python + psql 应用 `.sql`，done 守卫防空跑落库）；`.state` 记死链/不可修条目 id 防每轮重试；SQL 用 `$tag$...$tag$` dollar-quoting 防正文单引号炸。落库同时抬 changed_at，设备增量自动带回。
+- 公式重文（KaTeX）全文可达 244KB（4900 号条目），是公式标记非模板噪音，属正常。
 
 ### 路径 B：rssReader App（本仓库客户端，1.0.6 起 Miniflux 后端模式）
 
