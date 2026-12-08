@@ -164,6 +164,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | --- | --- |
 | `https://feeds.bbci.co.uk/zhongwen/trad/rss.xml` | BBC 中文（官方仅剩繁体：simp RSS 已 301 到 trad，`?variant=`/`?edition=`/`index.xml` 变体全部同样重定向，2026-12-08 实测；订阅走服务器转简的 238 号源，见「BBC 中文简体」节） |
 | `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
+| `https://www.rfi.fr/cn/rss` | 法广 RFI 中文（239 号源，news，2026-12-08）。官方 feed 30 条**只给 60~210 字导语摘要**（无「阅读全文」截断标记，App 取全文按钮不会显示），已开 per-feed `crawler:true`（210 号先例）刮原页全文——30/30 全文 342~3123 字、全带图，尾部「订阅/下载App」模板噪音同 210 属可接受；图片走 Miniflux 代理+imgcache 公网 200 实测（s.rfi.fr 国内直连不通）。探测坑：rfi.fr 国内直连不通，家里服务器裸 curl 不带代理必 `http:000`，测源要 `-x http://127.0.0.1:1087`（Miniflux 抓取本身走 Clash env 不受影响） |
 | `https://36kr.com/feed` | 36氪 |
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
