@@ -700,6 +700,7 @@ class ReaderPane extends StatefulWidget {
   final void Function(ScrollController controller)? onScrollController;
   final VoidCallback? onReadThreshold;
   final bool readActive;
+  final Widget Function(Widget child)? contentGestureWrapper;
   const ReaderPane({
     super.key,
     required this.store,
@@ -710,6 +711,7 @@ class ReaderPane extends StatefulWidget {
     this.onScrollController,
     this.onReadThreshold,
     this.readActive = false,
+    this.contentGestureWrapper,
   });
 
   @override
@@ -1271,101 +1273,106 @@ class _ReaderPaneState extends State<ReaderPane> {
                     RssSpacing.xxl,
                   ),
                   child: SelectionArea(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _measure(
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              KeyedSubtree(
-                                key: _titleKey,
-                                child: _titleWidget(
-                                  article.title,
-                                  article.link,
-                                ),
-                              ),
-                              const SizedBox(height: RssSpacing.sm),
-                              Row(
-                                children: [
-                                  Text(
-                                    fullTime(article.publishedAt),
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: t.inkFaint,
-                                    ),
+                    child: _wrapContentGestures(
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _measure(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                KeyedSubtree(
+                                  key: _titleKey,
+                                  child: _titleWidget(
+                                    article.title,
+                                    article.link,
                                   ),
-                                  if (metaName.isNotEmpty) ...[
+                                ),
+                                const SizedBox(height: RssSpacing.sm),
+                                Row(
+                                  children: [
                                     Text(
-                                      ' · ',
+                                      fullTime(article.publishedAt),
                                       style: TextStyle(
                                         fontSize: 12,
                                         color: t.inkFaint,
                                       ),
                                     ),
-                                    Flexible(
-                                      child: _FeedNameLink(
-                                        store: store,
-                                        feedId: selected.feed.id,
-                                        name: metaName,
+                                    if (metaName.isNotEmpty) ...[
+                                      Text(
+                                        ' · ',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: t.inkFaint,
+                                        ),
                                       ),
-                                    ),
+                                      Flexible(
+                                        child: _FeedNameLink(
+                                          store: store,
+                                          feedId: selected.feed.id,
+                                          name: metaName,
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
-                              ),
-                              const SizedBox(height: RssSpacing.xl),
-                            ],
-                          ),
-                        ),
-                        Listener(
-                          onPointerUp: _onPointerUp,
-                          child: RawGestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            gestures: {
-                              TapGestureRecognizer:
-                                  GestureRecognizerFactoryWithHandlers<
-                                    TapGestureRecognizer
-                                  >(
-                                    () => TapGestureRecognizer(),
-                                    (r) => r.onSecondaryTapUp = _onSecondaryTap,
-                                  ),
-                              _LinkLongPressRecognizer:
-                                  GestureRecognizerFactoryWithHandlers<
-                                    _LinkLongPressRecognizer
-                                  >(
-                                    () => _linkLongPress,
-                                    (r) =>
-                                        r.onLongPressStart = _onLinkLongPress,
-                                  ),
-                            },
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: _bodyChildrenCached(t, article.id),
+                                ),
+                                const SizedBox(height: RssSpacing.xl),
+                              ],
                             ),
                           ),
-                        ),
-                        if (widget.pagerMode)
-                          Padding(
-                            key: const ValueKey('reader-end-marker'),
-                            padding: const EdgeInsets.only(top: RssSpacing.lg),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: Container(
-                                width: 56,
-                                height: 2,
-                                decoration: BoxDecoration(
-                                  color: t.inkFaint,
-                                  borderRadius: BorderRadius.circular(1),
+                          Listener(
+                            onPointerUp: _onPointerUp,
+                            child: RawGestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              gestures: {
+                                TapGestureRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                      TapGestureRecognizer
+                                    >(
+                                      () => TapGestureRecognizer(),
+                                      (r) =>
+                                          r.onSecondaryTapUp = _onSecondaryTap,
+                                    ),
+                                _LinkLongPressRecognizer:
+                                    GestureRecognizerFactoryWithHandlers<
+                                      _LinkLongPressRecognizer
+                                    >(
+                                      () => _linkLongPress,
+                                      (r) =>
+                                          r.onLongPressStart = _onLinkLongPress,
+                                    ),
+                              },
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: _bodyChildrenCached(t, article.id),
+                              ),
+                            ),
+                          ),
+                          if (widget.pagerMode)
+                            Padding(
+                              key: const ValueKey('reader-end-marker'),
+                              padding: const EdgeInsets.only(
+                                top: RssSpacing.lg,
+                              ),
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  width: 56,
+                                  height: 2,
+                                  decoration: BoxDecoration(
+                                    color: t.inkFaint,
+                                    borderRadius: BorderRadius.circular(1),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        if (_centerSpacer > 0)
-                          SizedBox(
-                            key: const ValueKey('reader-center-spacer'),
-                            height: _centerSpacer,
-                          ),
-                      ],
+                          if (_centerSpacer > 0)
+                            SizedBox(
+                              key: const ValueKey('reader-center-spacer'),
+                              height: _centerSpacer,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1376,6 +1383,9 @@ class _ReaderPaneState extends State<ReaderPane> {
       ),
     );
   }
+
+  Widget _wrapContentGestures(Widget child) =>
+      widget.contentGestureWrapper?.call(child) ?? child;
 
   Widget _maybeScrollbar(Widget child) =>
       widget.pagerMode ? child : Scrollbar(controller: _scroll, child: child);

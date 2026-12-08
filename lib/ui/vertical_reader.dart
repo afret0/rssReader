@@ -21,6 +21,42 @@ class _PagerPhysics extends PageScrollPhysics {
   bool shouldAcceptUserOffset(ScrollMetrics position) => false;
 }
 
+class _HorizontalFlipRecognizer extends HorizontalDragGestureRecognizer {
+  _HorizontalFlipRecognizer({super.supportedDevices});
+
+  static const double _dominance = 2;
+  double _verticalDistance = 0;
+  double _horizontalDistance = 0;
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _verticalDistance = 0;
+      _horizontalDistance = 0;
+    }
+    if (event is PointerMoveEvent) {
+      _verticalDistance += event.delta.dy.abs();
+      _horizontalDistance += event.delta.dx.abs();
+      if (_verticalDistance >
+          _horizontalDistance + computeHitSlop(event.kind, gestureSettings)) {
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+    }
+    super.handleEvent(event);
+  }
+
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) {
+    final horizontal = globalDistanceMoved.abs();
+    return horizontal > computeHitSlop(pointerDeviceKind, gestureSettings) &&
+        horizontal >= _dominance * _verticalDistance;
+  }
+}
+
 class VerticalReaderPage extends StatefulWidget {
   final AppStore store;
   final String initialArticleId;
@@ -52,6 +88,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   bool _dragOnPage = false;
   double _pageDragStart = 0;
   int _pageDragDir = 0;
+  double _hDragDx = 0;
   bool _startEdgeDown = false;
   bool _startEdgeUp = false;
   double _wheelEdgeAccum = 0;
@@ -395,6 +432,57 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _dragOnPage = false;
   }
 
+  void _onHorizontalStart(DragStartDetails details) {
+    _hDragDx = 0;
+  }
+
+  void _onHorizontalUpdate(DragUpdateDetails details) {
+    _hDragDx += details.delta.dx;
+  }
+
+  void _onHorizontalEnd(DragEndDetails details) {
+    final dx = _hDragDx;
+    _hDragDx = 0;
+    if (!_page.hasClients || _items.isEmpty || _protected) return;
+    final width = MediaQuery.sizeOf(context).width;
+    if (width <= 0) return;
+    final velocity = details.primaryVelocity ?? 0;
+    final flung = velocity.abs() >= _flingVelocity;
+    final dragged = dx.abs() >= width * _commitFraction;
+    if (!flung && !dragged) return;
+    final dir = flung ? (velocity < 0 ? 1 : -1) : (dx < 0 ? 1 : -1);
+    _go(dir);
+  }
+
+  void _onHorizontalCancel() {
+    _hDragDx = 0;
+  }
+
+  GestureRecognizerFactoryWithHandlers<_HorizontalFlipRecognizer>
+  _horizontalFlipFactory() {
+    return GestureRecognizerFactoryWithHandlers<_HorizontalFlipRecognizer>(
+      () => _HorizontalFlipRecognizer(
+        supportedDevices: const {
+          PointerDeviceKind.touch,
+          PointerDeviceKind.trackpad,
+        },
+      ),
+      (r) => r
+        ..onStart = _onHorizontalStart
+        ..onUpdate = _onHorizontalUpdate
+        ..onEnd = _onHorizontalEnd
+        ..onCancel = _onHorizontalCancel,
+    );
+  }
+
+  Widget _wrapPageGestures(Widget child) {
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: {_HorizontalFlipRecognizer: _horizontalFlipFactory()},
+      child: child,
+    );
+  }
+
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     if (readerPointerConsumed(event)) return;
@@ -450,16 +538,28 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
             Positioned.fill(
               child: Listener(
                 onPointerSignal: _onPointerSignal,
-                child: GestureDetector(
+                child: RawGestureDetector(
                   behavior: HitTestBehavior.translucent,
-                  supportedDevices: const {
-                    PointerDeviceKind.touch,
-                    PointerDeviceKind.trackpad,
+                  gestures: {
+                    VerticalDragGestureRecognizer:
+                        GestureRecognizerFactoryWithHandlers<
+                          VerticalDragGestureRecognizer
+                        >(
+                          () => VerticalDragGestureRecognizer(
+                            supportedDevices: const {
+                              PointerDeviceKind.touch,
+                              PointerDeviceKind.trackpad,
+                            },
+                          ),
+                          (r) => r
+                            ..dragStartBehavior = DragStartBehavior.down
+                            ..onStart = _onDragStart
+                            ..onUpdate = _onDragUpdate
+                            ..onEnd = _onDragEnd
+                            ..onCancel = _onDragCancel,
+                        ),
+                    _HorizontalFlipRecognizer: _horizontalFlipFactory(),
                   },
-                  onVerticalDragStart: _onDragStart,
-                  onVerticalDragUpdate: _onDragUpdate,
-                  onVerticalDragEnd: _onDragEnd,
-                  onVerticalDragCancel: _onDragCancel,
                   child: PageView.builder(
                     controller: _page,
                     scrollDirection: Axis.vertical,
@@ -479,6 +579,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                       readActive: index == _index,
                       onReadThreshold: () =>
                           unawaited(store.markRead(_items[index].article.id)),
+                      contentGestureWrapper: _wrapPageGestures,
                     ),
                   ),
                 ),

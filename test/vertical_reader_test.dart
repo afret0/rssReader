@@ -73,6 +73,16 @@ Future<void> _seed(
   await store.reloadArticles();
 }
 
+Future<void> _openPager(WidgetTester tester, AppStore store) async {
+  await tester.pumpWidget(
+    RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+  );
+  await tester.pump();
+  await tester.tap(find.textContaining('T1', findRichText: true).first);
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pump();
+}
+
 void main() {
   testWidgets('narrow tap opens vertical pager, swipe and buttons flip pages', (
     tester,
@@ -1484,6 +1494,163 @@ void main() {
     await tester.pump();
     expect(find.byIcon(Icons.star_outline), findsOneWidget);
     expect((await store.db.articleById('mf-1'))!.starred, false);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('horizontal swipe flips pages from mid-article', (tester) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80, longSecond: 80);
+    await _openPager(tester, store);
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    final max = inner().position.maxScrollExtent;
+    inner().jumpTo(max / 2);
+    await tester.pump();
+    final mid = inner().position.pixels;
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(-60, 0));
+    await gesture.moveBy(const Offset(-200, 0));
+    await tester.pump();
+    expect(page.position.pixels, 0);
+    expect(inner().position.pixels, mid);
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.pump(const Duration(milliseconds: 600));
+    final back = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await back.moveBy(const Offset(60, 0));
+    await back.moveBy(const Offset(200, 0));
+    await back.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('short horizontal drag does not flip', (tester) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await _openPager(tester, store);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(-60, 0));
+    await gesture.moveBy(const Offset(-90, 0));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('horizontal fling flips only above velocity threshold', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await _openPager(tester, store);
+
+    await tester.fling(find.byType(PageView), const Offset(-100, 0), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.fling(find.byType(PageView), const Offset(-100, 0), 1300);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('vertical swipe with horizontal drift keeps scrolling', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80);
+    await _openPager(tester, store);
+
+    final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(-12, -180));
+    await gesture.moveBy(const Offset(-12, -180));
+    await tester.pump();
+    expect(inner().position.pixels, greaterThan(0));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-1');
+    expect(page.position.pixels, 0);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('protection window blocks horizontal flip', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await _openPager(tester, store);
+
+    await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-2');
+
+    final blocked = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await blocked.moveBy(const Offset(-60, 0));
+    await blocked.moveBy(const Offset(-200, 0));
+    await blocked.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-2');
+
+    await tester.pump(const Duration(milliseconds: 1200));
+    final allowed = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await allowed.moveBy(const Offset(-60, 0));
+    await allowed.moveBy(const Offset(-200, 0));
+    await allowed.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-3');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

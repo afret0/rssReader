@@ -789,4 +789,54 @@ void main() {
     await _teardown(tester, store);
     debugNetworkImageHttpClientProvider = null;
   });
+
+  testWidgets('horizontal swipe on last carousel image never flips article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-12',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>next article</p>'),
+        publishedAt: 0,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    final carousel = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.drag(carousel, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-11');
+
+    await tester.drag(carousel, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-11');
+
+    await _teardown(tester, store);
+  });
 }
