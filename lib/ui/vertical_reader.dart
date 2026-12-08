@@ -90,6 +90,14 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   double _pageDragStart = 0;
   int _pageDragDir = 0;
   double _hDragDx = 0;
+  Drag? _hDrag;
+  double _hDragStartPixels = 0;
+  bool _hStarting = false;
+  bool _hCancelled = false;
+  DragStartDetails? _hStartDetails;
+  DragUpdateDetails? _hLastUpdate;
+  DragEndDetails? _hPendingEnd;
+  int _hFlipGen = 0;
   bool _startEdgeDown = false;
   bool _startEdgeUp = false;
   double _wheelEdgeAccum = 0;
@@ -142,6 +150,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void dispose() {
     store.removeListener(_onStore);
     _drag?.cancel();
+    _hDrag?.cancel();
     _page.dispose();
     for (final controller in _pageScrolls.values) {
       controller.dispose();
@@ -180,6 +189,12 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       _drag = null;
       _dragPosition = null;
       _dragOnPage = false;
+      _hDrag?.cancel();
+      _hDrag = null;
+      _hStarting = false;
+      _hPendingEnd = null;
+      _hFlipGen++;
+      _axis = Axis.vertical;
       _items
         ..clear()
         ..addAll(kept);
@@ -305,25 +320,38 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     unawaited(_snapTo(target, protect: true));
   }
 
-  void _goHorizontal(int delta) {
-    if (_axis != Axis.vertical) return;
-    final target = _index + delta;
-    if (target < 0 || target >= _items.length || !_page.hasClients) return;
-    _drag?.cancel();
-    _drag = null;
-    _dragPosition = null;
-    _dragOnPage = false;
-    _wheelBurstEdgeDown = false;
-    _wheelBurstEdgeUp = false;
-    _wheelEdgeAccum = 0;
-    _wheelAccumSign = 0;
-    setState(() => _axis = Axis.horizontal);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted || _axis != Axis.horizontal) return;
-      await _snapTo(target, protect: true);
-      if (!mounted) return;
-      setState(() => _axis = Axis.vertical);
-    });
+  Future<void> _finishHorizontalDrag(DragEndDetails details, int gen) async {
+    final position = _page.position;
+    final viewport = position.viewportDimension;
+    final offset = position.pixels - _hDragStartPixels;
+    _hDrag?.end(DragEndDetails(velocity: Velocity.zero, primaryVelocity: 0));
+    _hDrag = null;
+    if (viewport <= 0 || _items.isEmpty) {
+      if (mounted && gen == _hFlipGen) {
+        setState(() => _axis = Axis.vertical);
+      }
+      return;
+    }
+    final velocity = details.primaryVelocity ?? 0;
+    final flung = velocity.abs() >= _flingVelocity;
+    final dragged = offset.abs() >= viewport * _commitFraction;
+    final origin = (_hDragStartPixels / viewport).round().clamp(
+      0,
+      _items.length - 1,
+    );
+    var target = origin;
+    if ((flung || dragged) && !_protected) {
+      final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
+      target = (origin + dir).clamp(0, _items.length - 1);
+    }
+    await _snapTo(target, protect: target != origin);
+    if (!mounted || gen != _hFlipGen) return;
+    setState(() => _axis = Axis.vertical);
+  }
+
+  void _restoreHorizontalAxis(int gen) {
+    if (!mounted || gen != _hFlipGen || _axis != Axis.horizontal) return;
+    setState(() => _axis = Axis.vertical);
   }
 
   ScrollPosition? get _innerPosition {
@@ -455,33 +483,105 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   void _onHorizontalStart(DragStartDetails details) {
     _hDragDx = 0;
+    _hPendingEnd = null;
+    _hCancelled = false;
+    _hStartDetails = details;
+    if (!_page.hasClients || _items.isEmpty || _axis != Axis.vertical) return;
+    _drag?.cancel();
+    _drag = null;
+    _dragPosition = null;
+    _dragOnPage = false;
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
+    _hStarting = true;
+    final gen = ++_hFlipGen;
+    setState(() => _axis = Axis.horizontal);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || gen != _hFlipGen || _axis != Axis.horizontal) return;
+      _hStarting = false;
+      if (_hCancelled) {
+        _hCancelled = false;
+        setState(() => _axis = Axis.vertical);
+        return;
+      }
+      _hDragStartPixels = _page.position.pixels;
+      final buffered = _hDragDx;
+      _hDragDx = 0;
+      _hDrag = _page.position.drag(_hStartDetails!, () {
+        _hDrag = null;
+      });
+      if (buffered != 0) {
+        final last = _hLastUpdate;
+        _hDrag?.update(
+          DragUpdateDetails(
+            delta: Offset(buffered, 0),
+            primaryDelta: buffered,
+            globalPosition: last?.globalPosition ?? _hStartDetails!.globalPosition,
+            localPosition: last?.localPosition ?? _hStartDetails!.localPosition,
+            sourceTimeStamp: last?.sourceTimeStamp,
+          ),
+        );
+      }
+      final end = _hPendingEnd;
+      _hPendingEnd = null;
+      if (end != null) unawaited(_finishHorizontalDrag(end, gen));
+    });
   }
 
   void _onHorizontalUpdate(DragUpdateDetails details) {
-    _hDragDx += details.delta.dx;
+    final dx = details.delta.dx;
+    if (dx == 0) return;
+    final drag = _hDrag;
+    if (drag != null) {
+      drag.update(
+        DragUpdateDetails(
+          delta: Offset(dx, 0),
+          primaryDelta: dx,
+          globalPosition: details.globalPosition,
+          localPosition: details.localPosition,
+          sourceTimeStamp: details.sourceTimeStamp,
+        ),
+      );
+      return;
+    }
+    if (_hStarting) {
+      _hDragDx += dx;
+      _hLastUpdate = details;
+    }
   }
 
   void _onHorizontalEnd(DragEndDetails details) {
-    final dx = _hDragDx;
-    _hDragDx = 0;
-    if (!_page.hasClients ||
-        _items.isEmpty ||
-        _protected ||
-        _axis != Axis.vertical) {
+    if (_hDrag != null) {
+      unawaited(_finishHorizontalDrag(details, _hFlipGen));
       return;
     }
-    final width = MediaQuery.sizeOf(context).width;
-    if (width <= 0) return;
-    final velocity = details.primaryVelocity ?? 0;
-    final flung = velocity.abs() >= _flingVelocity;
-    final dragged = dx.abs() >= width * _commitFraction;
-    if (!flung && !dragged) return;
-    final dir = flung ? (velocity < 0 ? 1 : -1) : (dx < 0 ? 1 : -1);
-    _goHorizontal(dir);
+    if (_hStarting) {
+      _hPendingEnd = details;
+      return;
+    }
+    _hDragDx = 0;
   }
 
   void _onHorizontalCancel() {
     _hDragDx = 0;
+    final drag = _hDrag;
+    if (drag != null) {
+      drag.cancel();
+      _hDrag = null;
+      final viewport = _page.position.viewportDimension;
+      final origin = viewport <= 0
+          ? _index
+          : (_hDragStartPixels / viewport).round().clamp(0, _items.length - 1);
+      final gen = _hFlipGen;
+      unawaited(_snapTo(origin).then((_) => _restoreHorizontalAxis(gen)));
+      return;
+    }
+    if (_hStarting) {
+      _hCancelled = true;
+      _hPendingEnd = null;
+    }
   }
 
   GestureRecognizerFactoryWithHandlers<_HorizontalFlipRecognizer>
@@ -494,6 +594,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         },
       ),
       (r) => r
+        ..dragStartBehavior = DragStartBehavior.down
         ..onStart = _onHorizontalStart
         ..onUpdate = _onHorizontalUpdate
         ..onEnd = _onHorizontalEnd

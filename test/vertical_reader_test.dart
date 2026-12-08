@@ -1523,7 +1523,7 @@ void main() {
     await gesture.moveBy(const Offset(-60, 0));
     await gesture.moveBy(const Offset(-200, 0));
     await tester.pump();
-    expect(page.position.pixels, 0);
+    expect(page.position.pixels, moreOrLessEquals(260, epsilon: 0.5));
     expect(inner().position.pixels, mid);
     await gesture.up();
     await tester.pump();
@@ -1558,10 +1558,24 @@ void main() {
     );
     await gesture.moveBy(const Offset(-60, 0));
     await gesture.moveBy(const Offset(-90, 0));
+    await tester.pump();
+    expect(
+      tester.widget<PageView>(find.byType(PageView)).scrollDirection,
+      Axis.horizontal,
+    );
+    expect(
+      tester.widget<PageView>(find.byType(PageView)).controller!.position.pixels,
+      moreOrLessEquals(150, epsilon: 0.5),
+    );
     await gesture.up();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     expect(store.selectedArticleId, 'mf-1');
+    expect(
+      tester.widget<PageView>(find.byType(PageView)).scrollDirection,
+      Axis.vertical,
+    );
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
@@ -1578,7 +1592,12 @@ void main() {
     await tester.fling(find.byType(PageView), const Offset(-100, 0), 1000);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
     expect(store.selectedArticleId, 'mf-1');
+    expect(
+      tester.widget<PageView>(find.byType(PageView)).scrollDirection,
+      Axis.vertical,
+    );
 
     await tester.fling(find.byType(PageView), const Offset(-100, 0), 1300);
     await tester.pump();
@@ -1688,6 +1707,17 @@ void main() {
     final gesture = await tester.startGesture(tester.getCenter(pvFinder));
     await gesture.moveBy(const Offset(-60, 0));
     await gesture.moveBy(const Offset(-200, 0));
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<PageView>(pvFinder).scrollDirection, Axis.horizontal);
+    expect(
+      tester.getTopLeft(paneKey('mf-1')).dx,
+      moreOrLessEquals(-260, epsilon: 0.5),
+    );
+    expect(
+      tester.getTopLeft(paneKey('mf-2')).dx,
+      moreOrLessEquals(size.width - 260, epsilon: 0.5),
+    );
     await gesture.up();
     await tester.pump();
     await tester.pump();
