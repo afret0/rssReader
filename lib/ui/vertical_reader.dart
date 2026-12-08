@@ -83,6 +83,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   final Map<String, ScrollController> _pageScrolls = {};
   late final PageController _page;
   late int _index;
+  Axis _axis = Axis.vertical;
   Drag? _drag;
   ScrollPosition? _dragPosition;
   bool _dragOnPage = false;
@@ -271,38 +272,58 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   bool get _protected => clock.now().isBefore(_protectUntil);
 
-  void _snapTo(int target, {bool protect = false}) {
+  Future<void> _snapTo(int target, {bool protect = false}) {
     final position = _page.position;
     final viewport = position.viewportDimension;
-    if (viewport <= 0) return;
+    if (viewport <= 0) return Future.value();
     final distance = (target * viewport - position.pixels).abs();
-    if (distance < 0.5) return;
+    if (distance < 0.5) return Future.value();
     final ms = (distance / viewport * _snapFullPageMs).ceil();
-    unawaited(
-      _page
-          .animateToPage(
-            target,
-            duration: Duration(milliseconds: ms),
-            curve: Curves.linear,
-          )
-          .then((_) {
-            if (mounted && protect) {
-              _protectUntil = clock.now().add(
-                const Duration(milliseconds: _protectMs),
-              );
-            }
-          }),
-    );
+    return _page
+        .animateToPage(
+          target,
+          duration: Duration(milliseconds: ms),
+          curve: Curves.linear,
+        )
+        .then((_) {
+          if (mounted && protect) {
+            _protectUntil = clock.now().add(
+              const Duration(milliseconds: _protectMs),
+            );
+          }
+        });
   }
 
   void _go(int delta) {
+    if (_axis != Axis.vertical) return;
     _wheelBurstEdgeDown = false;
     _wheelBurstEdgeUp = false;
     _wheelEdgeAccum = 0;
     _wheelAccumSign = 0;
     final target = _index + delta;
     if (target < 0 || target >= _items.length || !_page.hasClients) return;
-    _snapTo(target, protect: true);
+    unawaited(_snapTo(target, protect: true));
+  }
+
+  void _goHorizontal(int delta) {
+    if (_axis != Axis.vertical) return;
+    final target = _index + delta;
+    if (target < 0 || target >= _items.length || !_page.hasClients) return;
+    _drag?.cancel();
+    _drag = null;
+    _dragPosition = null;
+    _dragOnPage = false;
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
+    setState(() => _axis = Axis.horizontal);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || _axis != Axis.horizontal) return;
+      await _snapTo(target, protect: true);
+      if (!mounted) return;
+      setState(() => _axis = Axis.vertical);
+    });
   }
 
   ScrollPosition? get _innerPosition {
@@ -327,7 +348,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   }
 
   void _onDragStart(DragStartDetails details) {
-    if (!_page.hasClients) return;
+    if (!_page.hasClients || _axis != Axis.vertical) return;
     final inner = _innerPosition;
     _startEdgeDown = inner == null || inner.pixels >= inner.maxScrollExtent - 1;
     _startEdgeUp = inner == null || inner.pixels <= inner.minScrollExtent + 1;
@@ -422,7 +443,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
       target = (origin + dir).clamp(0, _items.length - 1);
     }
-    _snapTo(target, protect: target != origin);
+    unawaited(_snapTo(target, protect: target != origin));
   }
 
   void _onDragCancel() {
@@ -443,7 +464,12 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   void _onHorizontalEnd(DragEndDetails details) {
     final dx = _hDragDx;
     _hDragDx = 0;
-    if (!_page.hasClients || _items.isEmpty || _protected) return;
+    if (!_page.hasClients ||
+        _items.isEmpty ||
+        _protected ||
+        _axis != Axis.vertical) {
+      return;
+    }
     final width = MediaQuery.sizeOf(context).width;
     if (width <= 0) return;
     final velocity = details.primaryVelocity ?? 0;
@@ -451,7 +477,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final dragged = dx.abs() >= width * _commitFraction;
     if (!flung && !dragged) return;
     final dir = flung ? (velocity < 0 ? 1 : -1) : (dx < 0 ? 1 : -1);
-    _go(dir);
+    _goHorizontal(dir);
   }
 
   void _onHorizontalCancel() {
@@ -562,7 +588,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                   },
                   child: PageView.builder(
                     controller: _page,
-                    scrollDirection: Axis.vertical,
+                    scrollDirection: _axis,
                     allowImplicitScrolling: true,
                     physics: const _PagerPhysics(),
                     itemCount: _items.length,

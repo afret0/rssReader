@@ -1527,6 +1527,7 @@ void main() {
     expect(inner().position.pixels, mid);
     await gesture.up();
     await tester.pump();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(store.selectedArticleId, 'mf-2');
 
@@ -1537,6 +1538,7 @@ void main() {
     await back.moveBy(const Offset(60, 0));
     await back.moveBy(const Offset(200, 0));
     await back.up();
+    await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(store.selectedArticleId, 'mf-1');
@@ -1579,6 +1581,7 @@ void main() {
     expect(store.selectedArticleId, 'mf-1');
 
     await tester.fling(find.byType(PageView), const Offset(-100, 0), 1300);
+    await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(store.selectedArticleId, 'mf-2');
@@ -1649,7 +1652,76 @@ void main() {
     await allowed.moveBy(const Offset(-200, 0));
     await allowed.up();
     await tester.pump();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    expect(store.selectedArticleId, 'mf-3');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('horizontal swipe slides horizontally, not vertically', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80, longSecond: 80);
+    await _openPager(tester, store);
+
+    final pvFinder = find.descendant(
+      of: find.byType(VerticalReaderPage),
+      matching: find.byType(PageView),
+    );
+    final page = tester.widget<PageView>(pvFinder).controller!;
+    final size = tester.getSize(pvFinder);
+    Finder paneKey(String id) => find.descendant(
+      of: pvFinder,
+      matching: find.byKey(ValueKey(id)),
+      skipOffstage: false,
+    );
+
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(VerticalReaderPage)),
+      Offset.zero,
+    );
+    final gesture = await tester.startGesture(tester.getCenter(pvFinder));
+    await gesture.moveBy(const Offset(-60, 0));
+    await gesture.moveBy(const Offset(-200, 0));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<PageView>(pvFinder).scrollDirection, Axis.horizontal);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    final outgoing = tester.getTopLeft(paneKey('mf-1'));
+    final incoming = tester.getTopLeft(paneKey('mf-2'));
+    expect(outgoing.dx, lessThan(-size.width * 0.25));
+    expect(outgoing.dx, greaterThan(-size.width));
+    expect(outgoing.dy, 0);
+    expect(
+      incoming.dx,
+      moreOrLessEquals(outgoing.dx + size.width, epsilon: 0.5),
+    );
+    expect(incoming.dy, 0);
+
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(tester.widget<PageView>(pvFinder).scrollDirection, Axis.vertical);
+    expect(page.page, 1);
+    expect(store.selectedArticleId, 'mf-2');
+    expect(tester.getTopLeft(paneKey('mf-2')), Offset.zero);
+
+    await tester.pump(const Duration(milliseconds: 600));
+    final innerFinder = find.descendant(
+      of: paneKey('mf-2'),
+      matching: find.byType(SingleChildScrollView),
+    );
+    final inner = tester.widget<SingleChildScrollView>(innerFinder).controller!;
+    inner.jumpTo(inner.position.maxScrollExtent);
+    await tester.pump();
+    await tester.drag(pvFinder, const Offset(0, -450));
+    await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-3');
 
     store.dispose();
