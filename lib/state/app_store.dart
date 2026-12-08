@@ -64,6 +64,7 @@ class AppStore extends ChangeNotifier {
   static const pagerEnabledKey = 'pager.enabled';
   static const videoAutoplayKey = 'video.autoplay';
   static const videoWidthsKey = 'video.widths';
+  static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
   static const videoLastVolumeKey = 'video.lastVolume';
   static const biliSessdataKey = 'bili.sessdata';
@@ -96,6 +97,7 @@ class AppStore extends ChangeNotifier {
   bool pagerEnabled = true;
   bool videoAutoplay = false;
   Map<String, double> videoWidths = {};
+  Set<String> videoGone = {};
   double videoVolume = 1;
   double _videoLastVolume = 1;
   double get videoLastVolume => _videoLastVolume;
@@ -230,6 +232,7 @@ class AppStore extends ChangeNotifier {
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
+    videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
     videoVolume = _clampScale(
       double.tryParse(await db.readSetting(videoVolumeKey) ?? ''),
       0,
@@ -326,6 +329,16 @@ class AppStore extends ChangeNotifier {
           if (e.key is String && e.value is num && e.value > 0)
             e.key as String: (e.value as num).toDouble(),
       };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Set<String> _decodeVideoGone(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final list = jsonDecode(raw);
+      return list is List ? list.whereType<String>().toSet() : {};
     } catch (_) {
       return {};
     }
@@ -1207,6 +1220,20 @@ class AppStore extends ChangeNotifier {
   Future<void> setVideoWidth(String videoKey, double width) async {
     videoWidths[videoKey] = width;
     await db.writeSetting(videoWidthsKey, jsonEncode(videoWidths));
+    _safeNotify();
+  }
+
+  bool isVideoGone(String videoKey) => videoGone.contains(videoKey);
+
+  Future<void> markVideoGone(String videoKey) async {
+    if (!videoGone.add(videoKey)) return;
+    await db.writeSetting(videoGoneKey, jsonEncode(videoGone.toList()));
+    _safeNotify();
+  }
+
+  Future<void> clearVideoGone(String videoKey) async {
+    if (!videoGone.remove(videoKey)) return;
+    await db.writeSetting(videoGoneKey, jsonEncode(videoGone.toList()));
     _safeNotify();
   }
 

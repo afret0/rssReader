@@ -159,6 +159,7 @@ class VideoSession extends ChangeNotifier {
       }
       deleteBiliManifest(oldManifest);
       claimPlayback();
+      unawaited(store.clearVideoGone('${ref.provider.name}:${ref.id}'));
       notifyListeners();
       debugPrint(
         'done, 视频起播, provider: ${ref.provider.name}, id: ${ref.id}, '
@@ -262,6 +263,7 @@ class _VideoBlockState extends State<VideoBlock>
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
+  bool _goneShown = false;
   Ticker? _visibilityTicker;
   Timer? _hideTimer;
   VideoPlayerController? _listened;
@@ -271,12 +273,14 @@ class _VideoBlockState extends State<VideoBlock>
 
   AppStore get store => widget.store;
   RssVideoRef get ref => widget.ref;
+  String get _videoKey => '${ref.provider.name}:${ref.id}';
   bool get _playableHere => !kIsWeb && ref.playable;
   VideoPlayerController? get _controller => _session.controller;
 
   @override
   void initState() {
     super.initState();
+    _goneShown = store.isVideoGone(_videoKey);
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
     _queueAutoplayCheck();
@@ -363,12 +367,17 @@ class _VideoBlockState extends State<VideoBlock>
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();
-    } catch (_) {
+    } catch (e) {
       if (!mounted) return;
       _bootFailed = true;
+      final gone = e is VideoResolveException && e.sourceGone;
+      if (gone) unawaited(store.markVideoGone(_videoKey));
       setState(() {});
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
+        ),
+      );
     }
   }
 
@@ -449,7 +458,12 @@ class _VideoBlockState extends State<VideoBlock>
   }
 
   void _onStoreNotice() {
-    if (mounted) _queueAutoplayCheck();
+    if (!mounted) return;
+    final gone = store.isVideoGone(_videoKey);
+    if (gone != _goneShown) {
+      setState(() => _goneShown = gone);
+    }
+    _queueAutoplayCheck();
   }
 
   void _onScrollActivity() {
@@ -471,7 +485,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (!TickerMode.valuesOf(context).enabled) return;
     if (_session.starting || _session.switching) return;
     final c = _controller;
-    if (c == null && _bootFailed) return;
+    if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
     if (c != null &&
         (!c.value.isInitialized ||
             c.value.isPlaying ||
@@ -552,7 +566,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   @override
   Widget build(BuildContext context) {
-    final videoKey = '${ref.provider.name}:${ref.id}';
+    final videoKey = _videoKey;
     return LayoutBuilder(
       builder: (context, constraints) {
         final c = _controller;
@@ -720,7 +734,12 @@ class _VideoBlockState extends State<VideoBlock>
                         Positioned(
                           top: RssSpacing.sm,
                           right: RssSpacing.sm,
-                          child: _VideoBadge(label: ref.label),
+                          child: _goneShown
+                              ? _VideoBadge(
+                                  label: '已删除',
+                                  background: t.danger,
+                                )
+                              : _VideoBadge(label: ref.label),
                         ),
                       ],
                     ),
@@ -924,7 +943,8 @@ class _PlayGlyph extends StatelessWidget {
 
 class _VideoBadge extends StatelessWidget {
   final String label;
-  const _VideoBadge({required this.label});
+  final Color? background;
+  const _VideoBadge({required this.label, this.background});
 
   @override
   Widget build(BuildContext context) {
@@ -934,7 +954,7 @@ class _VideoBadge extends StatelessWidget {
         vertical: 2,
       ),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.55),
+        color: background ?? Colors.black.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -998,8 +1018,19 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('视频加载失败')));
+      final gone = e is VideoResolveException && e.sourceGone;
+      if (gone) {
+        unawaited(
+          widget.store.markVideoGone(
+            '${widget.ref.provider.name}:${widget.ref.id}',
+          ),
+        );
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
+        ),
+      );
       Navigator.of(context).maybePop();
     }
   }

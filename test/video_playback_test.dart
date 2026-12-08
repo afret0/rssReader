@@ -601,10 +601,72 @@ void main() {
             streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
           ),
         ),
-        throwsA(isA<VideoResolveException>()),
+        throwsA(
+          isA<VideoResolveException>().having(
+            (e) => e.sourceGone,
+            'gone',
+            false,
+          ),
+        ),
       );
       expect(hits.values.every((n) => n == 1), isTrue);
       expect(hits, hasLength(4));
+    });
+
+    test('douyin all play 404 marks source gone', () async {
+      final resolver = VideoResolver(
+        MockClient((req) async => http.Response('', 404)),
+      );
+      await expectLater(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.douyin,
+            id: '1',
+            pageUrl: 'https://www.douyin.com/video/1',
+            streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+            streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
+          ),
+        ),
+        throwsA(
+          isA<VideoResolveException>().having(
+            (e) => e.sourceGone,
+            'gone',
+            true,
+          ),
+        ),
+      );
+    });
+
+    test('douyin mixed 404 and cdn 403 stays generic failure', () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.queryParameters['file_id'] == 'a') {
+          return http.Response('', 404);
+        }
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://badcdn.example/b.mp4',
+          });
+        }
+        return http.Response('', 403);
+      }));
+      await expectLater(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.douyin,
+            id: '1',
+            pageUrl: 'https://www.douyin.com/video/1',
+            streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+            streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
+          ),
+        ),
+        throwsA(
+          isA<VideoResolveException>().having(
+            (e) => e.sourceGone,
+            'gone',
+            false,
+          ),
+        ),
+      );
     });
 
     test('douyin without stored url throws', () async {
@@ -1049,6 +1111,53 @@ void main() {
       await store.db.close();
       await fakePlatform.closeAll();
       await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('deleted douyin video hints cause and keeps badge', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fake = _FakeLauncher();
+      UrlLauncherPlatform.instance = fake;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 404)),
+        '<video controls poster="https://p3.example/cover.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?video_id=dead"></source>'
+        '</video>',
+        'https://www.douyin.com/video/7716611802474519013',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.text('视频已被作者删除或设为私密'), findsOneWidget);
+      expect(find.text('视频加载失败'), findsNothing);
+      expect(find.text('已删除'), findsOneWidget);
+      expect(find.text('抖音视频'), findsNothing);
+      expect(fake.launched, isEmpty);
+      expect(store.isVideoGone('douyin:7716611802474519013'), isTrue);
+      final store2 = AppStore(
+        store.db,
+        httpClient: MockClient((req) async => http.Response('', 404)),
+      );
+      await store2.init();
+      expect(store2.isVideoGone('douyin:7716611802474519013'), isTrue);
+      store2.dispose();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('已删除'), findsOneWidget);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
       debugDefaultTargetPlatformOverride = null;
     });
 

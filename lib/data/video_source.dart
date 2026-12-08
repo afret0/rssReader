@@ -66,7 +66,8 @@ class VideoStream {
 
 class VideoResolveException implements Exception {
   final String message;
-  VideoResolveException(this.message);
+  final bool sourceGone;
+  VideoResolveException(this.message, {this.sourceGone = false});
   @override
   String toString() => message;
 }
@@ -222,8 +223,10 @@ class VideoResolver {
       for (final url in lines) _probeDouyinLine(url, headers),
     ];
     final failures = <String>[];
+    var goneCount = 0;
     for (var i = 0; i < lines.length; i++) {
       final r = await probes[i];
+      if (r.err == 'play 404') goneCount++;
       final verified = r.url;
       if (verified != null) {
         debugPrint(
@@ -235,11 +238,15 @@ class VideoResolver {
       }
       failures.add('line$i ${r.err}');
     }
+    final gone = goneCount == lines.length;
     debugPrint(
       'fail, 抖音全部线路探测失败, count: ${lines.length}, '
-      'cost: ${sw.elapsedMilliseconds}ms, 明细: ${failures.join('; ')}',
+      'cost: ${sw.elapsedMilliseconds}ms, gone: $gone, 明细: ${failures.join('; ')}',
     );
-    throw VideoResolveException('douyin all lines failed: ${failures.join('; ')}');
+    throw VideoResolveException(
+      'douyin all lines failed: ${failures.join('; ')}',
+      sourceGone: gone,
+    );
   }
 
   Future<({String? url, String? err})> _probeDouyinLine(
