@@ -194,6 +194,7 @@ class VideoResolver {
   final http.Client client;
   static const requestTimeout = Duration(seconds: 15);
   static const douyinProbeTimeout = Duration(seconds: 5);
+  static const douyinProbeMaxHops = 5;
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -253,47 +254,45 @@ class VideoResolver {
     String url,
     Map<String, String> headers,
   ) async {
-    var hop = 'play';
-    var cdnHost = '';
+    var current = Uri.parse(url);
+    var hop = 0;
     try {
-      final req = http.Request('GET', Uri.parse(url))
-        ..headers.addAll(headers)
-        ..headers['Range'] = 'bytes=0-1'
-        ..followRedirects = false;
-      var resp = await client.send(req).timeout(douyinProbeTimeout);
-      if (resp.statusCode >= 300 && resp.statusCode < 400) {
-        final loc = resp.headers['location'];
-        await resp.stream.drain<void>();
-        if (loc == null || loc.isEmpty) {
-          return (url: null, err: 'play ${resp.statusCode} no location');
-        }
-        final cdnUri = Uri.parse(url).resolve(loc);
-        cdnHost = cdnUri.host;
-        hop = 'cdn';
-        final cdn = http.Request('GET', cdnUri)
+      while (true) {
+        final req = http.Request('GET', current)
           ..headers.addAll(headers)
-          ..headers['Range'] = 'bytes=0-1';
-        resp = await client.send(cdn).timeout(douyinProbeTimeout);
+          ..headers['Range'] = 'bytes=0-1'
+          ..followRedirects = false;
+        final resp = await client.send(req).timeout(douyinProbeTimeout);
+        if (resp.statusCode >= 300 && resp.statusCode < 400) {
+          final loc = resp.headers['location'];
+          await resp.stream.drain<void>();
+          final stage = hop == 0 ? 'play' : 'cdn';
+          if (loc == null || loc.isEmpty) {
+            return (url: null, err: '$stage ${resp.statusCode} no location');
+          }
+          hop++;
+          if (hop >= douyinProbeMaxHops) {
+            return (url: null, err: 'too many redirects @${current.host}');
+          }
+          current = current.resolve(loc);
+          continue;
+        }
         final ok = resp.statusCode == 200 || resp.statusCode == 206;
         await resp.stream.drain<void>();
-        return ok
-            ? (url: cdnUri.toString(), err: null)
-            : (url: null, err: 'cdn ${resp.statusCode} @$cdnHost');
+        if (ok) return (url: current.toString(), err: null);
+        return hop == 0
+            ? (url: null, err: 'play ${resp.statusCode}')
+            : (url: null, err: 'cdn ${resp.statusCode} @${current.host}');
       }
-      final ok = resp.statusCode == 200 || resp.statusCode == 206;
-      await resp.stream.drain<void>();
-      return ok
-          ? (url: url, err: null)
-          : (url: null, err: 'play ${resp.statusCode}');
     } on TimeoutException {
       return (
         url: null,
-        err: hop == 'cdn' ? 'cdn timeout @$cdnHost' : 'play timeout',
+        err: hop == 0 ? 'play timeout' : 'cdn timeout @${current.host}',
       );
     } catch (e) {
       return (
         url: null,
-        err: hop == 'cdn' ? 'cdn @$cdnHost $e' : 'play $e',
+        err: hop == 0 ? 'play $e' : 'cdn @${current.host} $e',
       );
     }
   }

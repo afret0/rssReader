@@ -512,6 +512,60 @@ void main() {
       expect(stream.url, 'https://www.douyin.com/cdn/v.mp4?token=x');
     });
 
+    test('douyin follows multi-hop redirect chain to final cdn', () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        final u = req.url.toString();
+        if (u == 'https://www.douyin.com/aweme/v1/play/?file_id=a') {
+          return http.Response('', 302, headers: {
+            'location': 'https://v5-e.douyinvod.com/x.mp4',
+          });
+        }
+        if (u == 'https://v5-e.douyinvod.com/x.mp4') {
+          return http.Response('', 302, headers: {
+            'location': 'https://gslb.example/y.mp4',
+          });
+        }
+        if (u == 'https://gslb.example/y.mp4') {
+          return http.Response('', 302, headers: {'location': '/final.mp4'});
+        }
+        return http.Response('', u == 'https://gslb.example/final.mp4' ? 206 : 404);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.url, 'https://gslb.example/final.mp4');
+    });
+
+    test('douyin redirect loop beyond max hops fails', () async {
+      final resolver = VideoResolver(
+        MockClient((req) async => http.Response('', 302, headers: {
+          'location': 'https://loop.example/next',
+        })),
+      );
+      await expectLater(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.douyin,
+            id: '1',
+            pageUrl: 'https://www.douyin.com/video/1',
+            streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+          ),
+        ),
+        throwsA(
+          isA<VideoResolveException>().having(
+            (e) => e.sourceGone,
+            'gone',
+            false,
+          ),
+        ),
+      );
+    });
+
     test('douyin parallel probes keep feed order over speed', () async {
       final resolver = VideoResolver(MockClient((req) async {
         if (req.url.toString().contains('file_id=slow')) {
