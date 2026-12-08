@@ -165,6 +165,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `https://feeds.bbci.co.uk/zhongwen/trad/rss.xml` | BBC 中文（官方仅剩繁体：simp RSS 已 301 到 trad，`?variant=`/`?edition=`/`index.xml` 变体全部同样重定向，2026-12-08 实测；订阅走服务器转简的 238 号源，见「BBC 中文简体」节） |
 | `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
 | `https://www.rfi.fr/cn/rss` | 法广 RFI 中文（239 号源，news，2026-12-08）。官方 feed 30 条**只给 60~210 字导语摘要**（无「阅读全文」截断标记，App 取全文按钮不会显示），已开 per-feed `crawler:true`（210 号先例）刮原页全文——30/30 全文 342~3123 字、全带图，尾部「订阅/下载App」模板噪音同 210 属可接受；图片走 Miniflux 代理+imgcache 公网 200 实测（s.rfi.fr 国内直连不通）。探测坑：rfi.fr 国内直连不通，家里服务器裸 curl 不带代理必 `http:000`，测源要 `-x http://127.0.0.1:1087`（Miniflux 抓取本身走 Clash env 不受影响） |
+| `https://www.foreverblog.cn/daily.xml` | 十年之约·今天读什么（240 号源，杂货铺，2026-12-08）。对应 `daily.html` 编辑精选栏目：每天凌晨从成员博客新文里挑几篇，正文 = 编辑推荐摘要 + 原文引句（栏目固有形态，非截断，无需 crawler/取全文）。条目链接是 `daily/read/<期>/<条目>/rss` 302 跳原博客（实测），guid = 原博客 URL（isPermaLink=true）。首拉 64 条。全部最新文章页 `feeds.html` 无 RSS，RSSHub 也无 foreverblog 路由，官方 feed 仅此一个 |
 | `https://36kr.com/feed` | 36氪 |
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
