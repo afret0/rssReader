@@ -153,12 +153,14 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `gelonghui/live` | 格隆汇·直播 | 量大 |
 | `sspai/index` | 少数派·首页推荐 | 官方 `https://sspai.com/feed` 只给 TL;DR 摘要+「查看全文」链接（2026-12-07 实测 171~318 字符），此路由同源全文（条目 10/10 重合、频道名同为「少数派」），213 号源已换此路由。坑①：官方 feed 部分文章 URL 是 `prime/story/<slug>`、RSSHub 是 `post/<id>`，无 guid 时 Miniflux 哈希回退不同 → 换源刷新产生重复条目（已在服务器合并到旧已读条目）；坑②：**Miniflux 刷新原位更新内容不抬 changed_at**（只有 status/starred 操作抬），已拉过旧内容的设备增量同步永远看不到新内容——换源后需 `UPDATE entries SET changed_at=now() WHERE feed_id=<id> AND length(content)>1000` 抬一遍（2026-12-07 已对 213 执行）；窗口外旧摘要用 App 阅读页「获取全文」按钮补 |
 | `sspai/tag/本周看什么` | 少数派·本周看什么（每周影视推荐栏目） | 该栏目在少数派**无 column/series 实体**（文章 API `article_column`/`series` 均空），官方往期入口就是标签页，走 tag 路由订阅。与 index 同款逐篇取 body 全文管线（50 条冷缓存首拉 ~19s，Miniflux 60s 超时内）；50 条里混 4 篇同标签关联文章（书单/影科普及），标签页本身含这些、无法精确剔除。2026-12-08 加为 230 号源（杂货铺）；旧 213 号首页推荐源此时已不在 feed 列表（已被删），无跨源重复顾虑 |
+| `ithome/tag/xiaomi` | IT之家·小米标签 | 2026-12-08 加为 234 号源（news）。**app「小米」tab 是多标签聚合**：只挂「小米汽车」标签的文章（如高管入职、Ultra 年度之夜）不在 xiaomi 标签页里，需配 `ithome/tag/xiaomiqiche`（235 号源）补齐，两标签实测零重叠。**部署版 RSSHub 路由参数含非 ASCII（中文标签名/空格）直接回欢迎页**（`/ithome/tag/小米汽车` 与 `%E5…` 编码都试过，本机 1200 同样），必须用官网英文 slug：`www.ithome.com/tag/<slug>` 301 到 `/tags/<中文>/` 即存在（xiaomi→小米、xiaomiqiche→小米汽车、su7→SU7，逐个探测），路由 handler 的 got 跟随 301 正常取页 |
 
 原生 Feed（任何客户端可直接抓）：
 
 | URL | 内容 |
 | --- | --- |
 | `https://feeds.bbci.co.uk/zhongwen/simp/rss.xml` | BBC 中文（已订） |
+| `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
 | `https://36kr.com/feed` | 36氪 |
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
 | `https://hnrss.org/frontpage` | Hacker News 头版 |
