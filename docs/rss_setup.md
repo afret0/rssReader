@@ -114,7 +114,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | b站 UP 主视频 | `http://127.0.0.1:1200/bilibili/user/video/<uid>` |
 | b站 UP 主动态 | `http://127.0.0.1:1200/bilibili/user/dynamic/<uid>` |
 | 微博博主 | `http://127.0.0.1:1200/weibo/user/<uid>` |
-| YouTube 频道 | `http://127.0.0.1:1200/youtube/channel/<channelId>` |
+| YouTube 频道 | `http://127.0.0.1:1200/youtube/channel/<channelId>/embed=0`（**必须关 embed**，见下「YouTube 频道」节） |
 
 b站/微博新源自动带上 `bili_cookie.env` 里的 Cookie，无需其它配置。
 
@@ -196,6 +196,14 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 语义：去重键 = 条目 ss 链接（Atom id）；**发布时间 = 开播日期**（2026-12-07 用户拍板改，替代旧「首次发现时刻」——旧语义下整批都显示同一相对时间，上个月开播的也显示「12 小时前」）：解析 `order` 文本三种格式 `2026年12月12日开播`/`2026-12-05开播`/`12月4日开播` 与 `今天0:00开播`，无年份按「不晚于今天」推年（12月20日在 12月7日看到 → 去年），时区 +08 零点；**未来日期保留原值**（即将开播条目自然置顶，与 B 站频道一致），过去日期取当日 00:00 后 `(60-idx)` 秒——保同日 API 顺序且**不跨日**（从零点减秒会落到前一日 23:59，≥7 天文章显示绝对日期比标题开播日期少一天，实测踩坑）；`敬请期待` 等解析不出日期的退回发现时刻（state 首见秒，首批回填 12h 前的旧值仅剩这类条目还在用）并打 skip 日志。标题 = 片名（开播时间文本，入库时快照）；正文 = 角标/更新状态/开播时间/评分 + 简介 + 封面 img（Miniflux `MEDIA_PROXY_MODE=all` 自动改写成 proxy URL，进图片磁盘缓存与预热链路）。XML 无变化不重写文件，保 Last-Modified/ETag 让 Miniflux 条件 GET 拿 304。
 - **改published 不会自动更新已入库条目**（Miniflux 按 title+content hash 判重，日期不在 hash 里）：改脚本日期语义后必须 SQL 回填 `UPDATE entries SET published_at=..., changed_at=now() WHERE feed_id=222 AND url=...`（2026-12-07 已对 20 篇执行 17 篇改日期，3 篇敬请期待无日期可改）；列名是 **`published_at`** 不是老文档里的 `date`（新版 schema 实测）。改完强制单源刷新验证日期不被回写。
 - 局限：order=5 按**开播时间**排序，老片补充上架不会出现在头部（B站索引没有上架时间排序）。补充手段：盯单部剧更新用 `/bilibili/bangumi/media/<mediaid>`；官方号「哔哩哔哩纪录片」uid=**7584632** 的视频源 `/bilibili/user/video/7584632` 已实测可用（含定档预告，花絮/推广噪音多，未订阅）。
+
+### YouTube 频道：必须关 embed（2026-12-08，167 号源先例）
+
+用户报「青曲社 Youtube 视频」源文章正文空白（只剩标题+文末标记线）。根因双层：①RSSHub `youtube/channel` 默认 embed 模式的正文**只有 YouTube 内嵌 iframe**（无文字无图）；②App `parseHtmlBlocks` 只把 b站 iframe 转视频卡，其它 iframe 一律丢弃 → 正文 0 块。用户拍板：**服务器侧关 embed**（零代码、全设备生效；YouTube 不做 App 内就地播放，点标题开原网页）。
+
+- URL 必须带 routeParams `embed=0`：`http://127.0.0.1:1200/youtube/channel/<channelId>/embed=0`。路由是 `/channel/:id/:routeParams?`（URLSearchParams 解析），**embed 参数填任意值即关闭内嵌**（与抖音 `embed=1` 语义相反）。关闭后正文 = 缩略图 `<img src="https://i.ytimg.com/vi/<id>/maxresdefault.jpg">`；部署走 youtubei 回落路径（未配 YOUTUBE_KEY），channel 路由不取每视频简介、author 也缺 → 日期行兜底 `contact@rsshub.app (RSSHub)`。缩略图经 Miniflux 代理 + 家里 imgcache，国内网络可看（167 号源 30 张 maxresdefault 全 200、公网代理链 GET 200 实测）。
+- **Miniflux 默认按域名给 youtube.com 条目自动 prepend 一个自家 YouTube iframe**（内置域名规则表 `youtube.com → add_youtube_video`，650×350、youtube-nocookie，非 feed 配置、关不掉）：旧 embed 模式正文因此是**两个** iframe（Miniflux 的 + RSSHub 640×360 的），关 embed 后仍剩 Miniflux 那一个 + 缩略图。App 丢弃该 iframe 不影响显示；**验证 YouTube 正文别用 `LIKE '%<iframe%'` 判旧内容**（恒真，本次排查被它误导多轮），用 `<img` 或 RSSHub 的 640×360 iframe 做判据。
+- 换源步骤（2026-12-08 已对 167 执行，30 条）：`PUT /v1/feeds/<id>` 改 feed_url（201）→ `PUT /v1/feeds/<id>/refresh?force=true`（force 绕过 HTTP 缓存并强制重处理存量条目；条目 guid=watch 链接、换源 URL 不变 → 无 sspai 坑①的重复条目）→ `UPDATE entries SET changed_at=now() WHERE feed_id=<id>`（原位更新内容不抬 changed_at，同 sspai 坑②）。设备增量同步自动带回。
 
 ### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
 
