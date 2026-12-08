@@ -344,6 +344,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       final dir = flung ? (velocity < 0 ? 1 : -1) : (offset > 0 ? 1 : -1);
       target = (origin + dir).clamp(0, _items.length - 1);
     }
+    if (target != origin) {
+      unawaited(store.markRead(_items[origin].article.id));
+    }
     await _snapTo(target, protect: target != origin);
     if (!mounted || gen != _hFlipGen) return;
     setState(() => _axis = Axis.vertical);

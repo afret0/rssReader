@@ -1610,6 +1610,74 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('horizontal flip marks the swiped-away article read', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 80, longSecond: 80);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(-60, 0));
+    await gesture.moveBy(const Offset(-200, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
+
+    await tester.pump(const Duration(milliseconds: 600));
+    final back = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await back.moveBy(const Offset(60, 0));
+    await back.moveBy(const Offset(200, 0));
+    await back.up();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    expect((await store.db.articleById('mf-2'))!.isRead, isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('bounced horizontal swipe keeps article unread', (tester) async {
+    final store = await _store();
+    await _seed(store, longSecond: 80);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    await gesture.moveBy(const Offset(-60, 0));
+    await gesture.moveBy(const Offset(-90, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('vertical swipe with horizontal drift keeps scrolling', (
     tester,
   ) async {
