@@ -57,6 +57,8 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `img_warm.state` / `img_warm.log` | 预热游标（unix 秒）与运行日志 |
 | `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
 | `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
+| `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.cron` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本、crontab（每 10 分钟，238 号源）与运行日志 |
+| `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 | `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）；镜像升级 hash 变要重打 |
 
@@ -160,7 +162,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 
 | URL | 内容 |
 | --- | --- |
-| `https://feeds.bbci.co.uk/zhongwen/simp/rss.xml` | BBC 中文（已订） |
+| `https://feeds.bbci.co.uk/zhongwen/trad/rss.xml` | BBC 中文（官方仅剩繁体：simp RSS 已 301 到 trad，`?variant=`/`?edition=`/`index.xml` 变体全部同样重定向，2026-12-08 实测；订阅走服务器转简的 238 号源，见「BBC 中文简体」节） |
 | `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
 | `https://36kr.com/feed` | 36氪 |
 | `https://www.ftchinese.com/rss/news` | FT 中文网 |
@@ -200,6 +202,16 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 语义：去重键 = 条目 ss 链接（Atom id）；**发布时间 = 开播日期**（2026-12-07 用户拍板改，替代旧「首次发现时刻」——旧语义下整批都显示同一相对时间，上个月开播的也显示「12 小时前」）：解析 `order` 文本三种格式 `2026年12月12日开播`/`2026-12-05开播`/`12月4日开播` 与 `今天0:00开播`，无年份按「不晚于今天」推年（12月20日在 12月7日看到 → 去年），时区 +08 零点；**未来日期保留原值**（即将开播条目自然置顶，与 B 站频道一致），过去日期取当日 00:00 后 `(60-idx)` 秒——保同日 API 顺序且**不跨日**（从零点减秒会落到前一日 23:59，≥7 天文章显示绝对日期比标题开播日期少一天，实测踩坑）；`敬请期待` 等解析不出日期的退回发现时刻（state 首见秒，首批回填 12h 前的旧值仅剩这类条目还在用）并打 skip 日志。标题 = 片名（开播时间文本，入库时快照）；正文 = 角标/更新状态/开播时间/评分 + 简介 + 封面 img（Miniflux `MEDIA_PROXY_MODE=all` 自动改写成 proxy URL，进图片磁盘缓存与预热链路）。XML 无变化不重写文件，保 Last-Modified/ETag 让 Miniflux 条件 GET 拿 304。
 - **改published 不会自动更新已入库条目**（Miniflux 按 title+content hash 判重，日期不在 hash 里）：改脚本日期语义后必须 SQL 回填 `UPDATE entries SET published_at=..., changed_at=now() WHERE feed_id=222 AND url=...`（2026-12-07 已对 20 篇执行 17 篇改日期，3 篇敬请期待无日期可改）；列名是 **`published_at`** 不是老文档里的 `date`（新版 schema 实测）。改完强制单源刷新验证日期不被回写。
 - 局限：order=5 按**开播时间**排序，老片补充上架不会出现在头部（B站索引没有上架时间排序）。补充手段：盯单部剧更新用 `/bilibili/bangumi/media/<mediaid>`；官方号「哔哩哔哩纪录片」uid=**7584632** 的视频源 `/bilibili/user/video/7584632` 已实测可用（含定档预告，花絮/推广噪音多，未订阅）。
+
+### BBC 中文简体：服务器繁转简（2026-12-08，238 号源，脚本生成 feed）
+
+用户要订 `https://www.bbc.com/zhongwen/simp`，但 BBC 官方已停发简体 RSS：`feeds.bbci.co.uk/zhongwen/simp/rss.xml` 301 → trad（`?variant=simp`/`?edition=simp`/`www.bbc.com/zhongwen/simp/index.xml` 全试过，同样落到 trad），简体网页版仍在（文章 URL 把 `/trad` 换 `/simp` 即 200）。用户拍板：**服务器脚本转简**（沿用 bili_doc_new 脚本+cron 先例）。
+
+- 链路：cron */10 `flock + docker run python:3-alpine` 跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 写 `feeds/bbc_zhongwen_simp.xml` → nginx `/feeds/` 静态出服 → Miniflux 订阅 `http://127.0.0.1:8080/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）。首跑 38 条 1.8s。
+- 依赖：服务器无 pip，OpenCC 用纯 Python 的 `opencc-python-reimplemented`（mac 上 `pip3 download --no-deps` 拿 wheel → tar 传服务器解包到 `/opt/rss/vendor/opencc`，脚本 `sys.path.insert` 引用；含词典全量 ~1MB，docker 容器无需装任何东西）。
+- 去重键 = `urn:bbc:zhongwen:simp:<articleId>`：从 guid 提取 `/articles/<id>`，**剥掉 `#N` 版本后缀**（BBC 修订文章会抬 guid 的 `#0`→`#1`，不剥会当新文章重复入库）。正文 = 缩略图 `<img>` + 摘要段（`MEDIA_PROXY_MODE=all` 自动改写 proxy URL，进磁盘缓存与预热链路）。
+- 无 state：上游 feed 窗口 38 条 ≈ 一个月，cron 10 分钟 ≪ 窗口，不需要 bili_doc_new 式首见状态；上游 0 条/抓取失败时不覆盖旧文件。脚本失败只影响新文章入库，Miniflux 侧照常读旧静态文件。
+- 换源坑：先按官方 simp URL 直接订阅（236 号）落成繁体 feed，转简版就绪后**删 236 重订 238**——若原地 PUT 改 feed_url，新 guid（urn 形态）与旧条目（trad URL 形态）不同会产生 38 条重复（sspai 坑①同族）；删除时入库仅几分钟且全未读，无损失。
 
 ### YouTube 频道：必须关 embed（2026-12-08，167 号源先例）
 
