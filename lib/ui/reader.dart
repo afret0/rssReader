@@ -267,6 +267,20 @@ List<RssBlock> parseHtmlBlocks(
     );
   }
 
+  void addYoutubeCard(String id) {
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.video,
+        ordinal: blocks.length,
+        video: RssVideoRef(
+          provider: VideoProvider.youtube,
+          id: id,
+          pageUrl: youtubeWatchUrl(id),
+        ),
+      ),
+    );
+  }
+
   void addInline(
     List<InlineSpan> spans,
     BlockKind kind, {
@@ -413,8 +427,14 @@ List<RssBlock> parseHtmlBlocks(
       return;
     }
     if (tag == 'iframe') {
-      final ids = bilibiliVideoIdFromUrl(node.attributes['src'] ?? '');
-      if (ids != null) addBilibiliCard(ids);
+      final src = node.attributes['src'] ?? '';
+      final ids = bilibiliVideoIdFromUrl(src);
+      if (ids != null) {
+        addBilibiliCard(ids);
+      } else {
+        final ytId = youtubeVideoIdFromUrl(src);
+        if (ytId != null) addYoutubeCard(ytId);
+      }
       return;
     }
     if (tag == 'a') {
@@ -468,8 +488,14 @@ List<RssBlock> parseHtmlBlocks(
           } else if (child.localName == 'video') {
             addVideoCard(child);
           } else if (child.localName == 'iframe') {
-            final ids = bilibiliVideoIdFromUrl(child.attributes['src'] ?? '');
-            if (ids != null) addBilibiliCard(ids);
+            final src = child.attributes['src'] ?? '';
+            final ids = bilibiliVideoIdFromUrl(src);
+            if (ids != null) {
+              addBilibiliCard(ids);
+            } else {
+              final ytId = youtubeVideoIdFromUrl(src);
+              if (ytId != null) addYoutubeCard(ytId);
+            }
           }
         }
         return;
@@ -587,17 +613,34 @@ List<RssBlock> parseHtmlBlocks(
   while (i < blocks.length) {
     final block = blocks[i];
     final video = block.video;
-    if (block.kind != BlockKind.video ||
-        video == null ||
-        video.provider != VideoProvider.bilibili ||
-        video.posterUrl.isNotEmpty) {
+    if (block.kind != BlockKind.video || video == null) {
       i++;
       continue;
+    }
+    final isBili = video.provider == VideoProvider.bilibili;
+    final isYt = video.provider == VideoProvider.youtube;
+    if ((!isBili && !isYt) || video.posterUrl.isNotEmpty) {
+      i++;
+      continue;
+    }
+    if (isYt) {
+      while (i + 1 < blocks.length) {
+        final next = blocks[i + 1];
+        final nv = next.video;
+        if (next.kind != BlockKind.video ||
+            nv == null ||
+            nv.provider != VideoProvider.youtube ||
+            nv.id != video.id) {
+          break;
+        }
+        blocks.removeAt(i + 1);
+      }
     }
     var posterIndex = -1;
     var labelIndex = -1;
     final prev = i > 0 ? blocks[i - 1] : null;
-    if (prev != null &&
+    if (isBili &&
+        prev != null &&
         prev.kind == BlockKind.paragraph &&
         prev.plainText == '视频地址：') {
       labelIndex = i - 1;

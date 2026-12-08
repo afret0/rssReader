@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'bili_manifest.dart';
 import 'bili_relay.dart';
 
-enum VideoProvider { weibo, bilibili, douyin }
+enum VideoProvider { weibo, bilibili, douyin, youtube }
 
 class RssVideoRef {
   final VideoProvider provider;
@@ -25,11 +25,12 @@ class RssVideoRef {
     this.streamUrlL = const [],
   });
 
-  bool get playable => id.isNotEmpty;
+  bool get playable => id.isNotEmpty && provider != VideoProvider.youtube;
   String get label => switch (provider) {
     VideoProvider.weibo => '微博视频',
     VideoProvider.bilibili => 'b站视频',
     VideoProvider.douyin => '抖音视频',
+    VideoProvider.youtube => 'YouTube 视频',
   };
 
   RssVideoRef copyWith({String? posterUrl}) => RssVideoRef(
@@ -159,6 +160,35 @@ String bilibiliPageUrl(String bvid, String aid) => bvid.isNotEmpty
     ? 'https://www.bilibili.com/video/$bvid'
     : 'https://www.bilibili.com/video/av$aid';
 
+const _youtubeIdRe = r'^[A-Za-z0-9_-]{11}$';
+
+String? youtubeVideoIdFromUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  final host = uri.host;
+  if (host == 'youtu.be') {
+    final id = uri.pathSegments.isEmpty ? '' : uri.pathSegments.first;
+    return RegExp(_youtubeIdRe).hasMatch(id) ? id : null;
+  }
+  if (host == 'youtube.com' ||
+      host == 'www.youtube.com' ||
+      host == 'm.youtube.com' ||
+      host == 'youtube-nocookie.com' ||
+      host == 'www.youtube-nocookie.com') {
+    final seg = uri.pathSegments;
+    if (seg.length >= 2 && (seg[0] == 'embed' || seg[0] == 'shorts')) {
+      return RegExp(_youtubeIdRe).hasMatch(seg[1]) ? seg[1] : null;
+    }
+    if (seg.isNotEmpty && seg[0] == 'watch') {
+      final id = uri.queryParameters['v'] ?? '';
+      return RegExp(_youtubeIdRe).hasMatch(id) ? id : null;
+    }
+  }
+  return null;
+}
+
+String youtubeWatchUrl(String id) => 'https://www.youtube.com/watch?v=$id';
+
 class VideoResolver {
   final http.Client client;
   static const requestTimeout = Duration(seconds: 15);
@@ -173,6 +203,9 @@ class VideoResolver {
     VideoProvider.weibo => _resolveWeibo(ref.id, quality),
     VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
     VideoProvider.douyin => _resolveDouyin(ref),
+    VideoProvider.youtube => throw VideoResolveException(
+      'youtube playback unsupported',
+    ),
   };
 
   Future<VideoStream> _resolveDouyin(RssVideoRef ref) async {

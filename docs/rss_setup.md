@@ -204,6 +204,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - URL 必须带 routeParams `embed=0`：`http://127.0.0.1:1200/youtube/channel/<channelId>/embed=0`。路由是 `/channel/:id/:routeParams?`（URLSearchParams 解析），**embed 参数填任意值即关闭内嵌**（与抖音 `embed=1` 语义相反）。关闭后正文 = 缩略图 `<img src="https://i.ytimg.com/vi/<id>/maxresdefault.jpg">`；部署走 youtubei 回落路径（未配 YOUTUBE_KEY），channel 路由不取每视频简介、author 也缺 → 日期行兜底 `contact@rsshub.app (RSSHub)`。缩略图经 Miniflux 代理 + 家里 imgcache，国内网络可看（167 号源 30 张 maxresdefault 全 200、公网代理链 GET 200 实测）。
 - **Miniflux 默认按域名给 youtube.com 条目自动 prepend 一个自家 YouTube iframe**（内置域名规则表 `youtube.com → add_youtube_video`，650×350、youtube-nocookie，非 feed 配置、关不掉）：旧 embed 模式正文因此是**两个** iframe（Miniflux 的 + RSSHub 640×360 的），关 embed 后仍剩 Miniflux 那一个 + 缩略图。App 丢弃该 iframe 不影响显示；**验证 YouTube 正文别用 `LIKE '%<iframe%'` 判旧内容**（恒真，本次排查被它误导多轮），用 `<img` 或 RSSHub 的 640×360 iframe 做判据。
 - 换源步骤（2026-12-08 已对 167 执行，30 条）：`PUT /v1/feeds/<id>` 改 feed_url（201）→ `PUT /v1/feeds/<id>/refresh?force=true`（force 绕过 HTTP 缓存并强制重处理存量条目；条目 guid=watch 链接、换源 URL 不变 → 无 sspai 坑①的重复条目）→ `UPDATE entries SET changed_at=now() WHERE feed_id=<id>`（原位更新内容不抬 changed_at，同 sspai 坑②）。设备增量同步自动带回。
+- **2026-12-08 补**：161/162/163/164/166 五源同步骤换 embed=0 + force 刷新 + 抬 changed_at（141 条全带缩略图）。App 1.0.85 起 `parseHtmlBlocks` 识别 YouTube iframe（nocookie/embed/watch/shorts/youtu.be）转视频卡：同 id 相邻双 iframe（Miniflux 自带 + RSSHub）去重、紧邻缩略图并入 poster；YouTube 不做就地播放（`playable=false`），点卡走既有不可播出口 openRssLink 开 watch 原页。此后即使漏配 embed=0 的 YouTube 源也显示视频卡而非空白。
 
 ### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
 

@@ -238,6 +238,37 @@ void main() {
       );
       expect(isWeiboVideoPageUrl('https://weibo.com/1/abc'), isFalse);
     });
+
+    test('youtube ids from nocookie, watch and short links', () {
+      expect(
+        youtubeVideoIdFromUrl(
+          'https://www.youtube-nocookie.com/embed/eMlx5fFNoYc',
+        ),
+        'eMlx5fFNoYc',
+      );
+      expect(
+        youtubeVideoIdFromUrl('https://www.youtube.com/embed/hnK2hHmoE88'),
+        'hnK2hHmoE88',
+      );
+      expect(
+        youtubeVideoIdFromUrl('https://www.youtube.com/watch?v=eMlx5fFNoYc'),
+        'eMlx5fFNoYc',
+      );
+      expect(
+        youtubeVideoIdFromUrl('https://youtu.be/eMlx5fFNoYc'),
+        'eMlx5fFNoYc',
+      );
+      expect(
+        youtubeVideoIdFromUrl('https://www.youtube.com/shorts/eMlx5fFNoYc'),
+        'eMlx5fFNoYc',
+      );
+      expect(
+        youtubeVideoIdFromUrl('https://www.youtube.com/watch?v=short'),
+        isNull,
+      );
+      expect(youtubeVideoIdFromUrl('https://example.com/embed/eMlx5fFNoYc'), isNull);
+      expect(youtubeVideoIdFromUrl(''), isNull);
+    });
   });
 
     test('douyin aweme id from video and share links', () {
@@ -589,6 +620,25 @@ void main() {
         throwsA(isA<VideoResolveException>()),
       );
     });
+
+    test('youtube resolve throws without network', () async {
+      var hits = 0;
+      final resolver = VideoResolver(MockClient((req) async {
+        hits++;
+        return http.Response('', 200);
+      }));
+      await expectLater(
+        () => resolver.resolve(
+          const RssVideoRef(
+            provider: VideoProvider.youtube,
+            id: 'eMlx5fFNoYc',
+            pageUrl: 'https://www.youtube.com/watch?v=eMlx5fFNoYc',
+          ),
+        ),
+        throwsA(isA<VideoResolveException>()),
+      );
+      expect(hits, 0);
+    });
   });
 
   group('parse', () {
@@ -825,6 +875,55 @@ void main() {
         articleLink: 'https://weibo.com/1835110811/Ru4TwcDrj',
       );
       expect(blocks.single.video!.provider, VideoProvider.weibo);
+      holder.dispose();
+    });
+
+    test('youtube double iframe dedups into one unplayable card', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<iframe width="650" height="350" src="https://www.youtube-nocookie.com/embed/eMlx5fFNoYc"></iframe><br/>'
+        '<iframe width="640" height="360" src="https://www.youtube-nocookie.com/embed/eMlx5fFNoYc"></iframe><br/>',
+        holder,
+        articleLink: 'https://www.youtube.com/watch?v=eMlx5fFNoYc',
+      );
+      expect(blocks, hasLength(1));
+      final ref = blocks.single.video!;
+      expect(ref.provider, VideoProvider.youtube);
+      expect(ref.id, 'eMlx5fFNoYc');
+      expect(ref.playable, isFalse);
+      expect(ref.pageUrl, 'https://www.youtube.com/watch?v=eMlx5fFNoYc');
+      expect(ref.posterUrl, isEmpty);
+      holder.dispose();
+    });
+
+    test('youtube thumbnail merges into card poster', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<iframe src="https://www.youtube-nocookie.com/embed/hnK2hHmoE88"></iframe><br/>'
+        '<img src="https://i.ytimg.com/vi/hnK2hHmoE88/maxresdefault.jpg"/><br/>',
+        holder,
+        articleLink: 'https://www.youtube.com/watch?v=hnK2hHmoE88',
+      );
+      expect(blocks, hasLength(1));
+      final ref = blocks.single.video!;
+      expect(ref.provider, VideoProvider.youtube);
+      expect(
+        ref.posterUrl,
+        'https://i.ytimg.com/vi/hnK2hHmoE88/maxresdefault.jpg',
+      );
+      expect(blocks.where((b) => b.kind == BlockKind.image), isEmpty);
+      holder.dispose();
+    });
+
+    test('youtube card inside paragraph becomes video block', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<p><iframe src="https://www.youtube.com/embed/eMlx5fFNoYc"></iframe></p>',
+        holder,
+      );
+      expect(blocks, hasLength(1));
+      expect(blocks.single.kind, BlockKind.video);
+      expect(blocks.single.video!.id, 'eMlx5fFNoYc');
       holder.dispose();
     });
   });
@@ -1126,6 +1225,43 @@ void main() {
       expect(
         fake.launched,
         contains('https://video.weibo.com/show?fid=1034%3A5371686376374334'),
+      );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('youtube card tap opens watch page without playing', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fake = _FakeLauncher();
+      UrlLauncherPlatform.instance = fake;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 200)),
+        '<iframe src="https://www.youtube-nocookie.com/embed/eMlx5fFNoYc"></iframe><br/>'
+        '<iframe src="https://www.youtube-nocookie.com/embed/eMlx5fFNoYc"></iframe>',
+        'https://www.youtube.com/watch?v=eMlx5fFNoYc',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('播放视频 · YouTube 视频'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      expect(find.byType(VideoPlayer), findsNothing);
+      expect(
+        fake.launched,
+        contains('https://www.youtube.com/watch?v=eMlx5fFNoYc'),
       );
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
