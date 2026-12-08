@@ -15,6 +15,7 @@ import '../window_setup.dart';
 import 'article_list.dart';
 import 'feed_manage_page.dart';
 import 'floating_pager.dart';
+import 'group_manage_page.dart';
 import 'reader.dart';
 import 'rss_widgets.dart';
 import 'settings.dart';
@@ -524,8 +525,15 @@ class _HomeShellState extends State<HomeShell> {
       onEditFeed: (feed) => _feedDialog(feed: feed),
       onDeleteFeed: _deleteFeed,
       onRenameGroup: _renameGroup,
+      onManageGroups: _openGroupManage,
       onNavigated: onNavigated,
       onHide: onHide,
+    );
+  }
+
+  Future<void> _openGroupManage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => GroupManagePage(store: store)),
     );
   }
 

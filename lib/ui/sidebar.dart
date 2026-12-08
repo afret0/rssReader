@@ -13,6 +13,7 @@ class SidebarPane extends StatelessWidget {
   final void Function(Feed feed) onEditFeed;
   final void Function(Feed feed) onDeleteFeed;
   final void Function(String group) onRenameGroup;
+  final VoidCallback onManageGroups;
   final VoidCallback? onNavigated;
   final VoidCallback? onHide;
 
@@ -24,6 +25,7 @@ class SidebarPane extends StatelessWidget {
     required this.onEditFeed,
     required this.onDeleteFeed,
     required this.onRenameGroup,
+    required this.onManageGroups,
     this.onNavigated,
     this.onHide,
   });
@@ -281,8 +283,10 @@ class SidebarPane extends StatelessWidget {
   ) async {
     final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('rename', '重命名分组'),
+      rowMenuItem('manage', '分组管理'),
     ]);
     if (action == 'rename') onRenameGroup(group);
+    if (action == 'manage') onManageGroups();
   }
 
   Widget _feedTile(BuildContext context, Feed feed, {bool indent = false}) {

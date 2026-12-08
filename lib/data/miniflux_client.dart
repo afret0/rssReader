@@ -296,6 +296,11 @@ class MinifluxClient {
     _ensure(resp, const {200, 201});
   }
 
+  Future<void> deleteCategory(int id) async {
+    final resp = await _send('DELETE', '/v1/categories/$id');
+    _ensure(resp, const {204});
+  }
+
   Future<int> createFeed(String feedUrl, int categoryId) async {
     final resp = await _send(
       'POST',

@@ -249,6 +249,21 @@ class FakeMinifluxServer {
       }
       return _json(category, 201);
     }
+    if (method == 'DELETE' && path.startsWith('/v1/categories/')) {
+      final cid = int.parse(path.split('/')[3]);
+      final removed = categories.length;
+      categories.removeWhere((c) => c['id'] == cid);
+      if (categories.length == removed) {
+        return _json({'error_message': 'not found'}, 404);
+      }
+      final deadFeeds = feeds.values
+          .where((f) => (f['category'] as Map)['id'] == cid)
+          .map((f) => f['id'] as int)
+          .toSet();
+      feeds.removeWhere((id, _) => deadFeeds.contains(id));
+      entries.removeWhere((_, e) => deadFeeds.contains(e['feed_id']));
+      return http.Response('', 204);
+    }
     if (method == 'PUT' &&
         path == '/v1/users/$userIdValue/mark-all-as-read') {
       for (final e in entries.values) {

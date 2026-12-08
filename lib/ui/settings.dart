@@ -14,6 +14,7 @@ import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
 import 'bili_login_dialog.dart';
 import 'feed_manage_page.dart';
+import 'group_manage_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
@@ -427,6 +428,22 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         Text(
           '管理服务器上的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅，查看抓取失败的源。改动对所有设备生效。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+        _row(
+          context,
+          '分组管理',
+          Row(
+            children: [
+              TextButton(
+                onPressed: _openGroupManage,
+                child: const Text('管理分组'),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          '新增、重命名、删除分组，把订阅拖入其它分组（对所有设备生效）；拖动分组顺序仅本机保存。',
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
@@ -895,6 +912,13 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _openFeedManage() async {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => FeedManagePage(store: store)),
+    );
+    if (mounted) _focus.requestFocus();
+  }
+
+  Future<void> _openGroupManage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => GroupManagePage(store: store)),
     );
     if (mounted) _focus.requestFocus();
   }

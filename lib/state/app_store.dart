@@ -58,6 +58,7 @@ class AppStore extends ChangeNotifier {
   static const sidebarWidthKey = 'pane.sidebar';
   static const sidebarHiddenKey = 'pane.sidebarHidden';
   static const collapsedGroupsKey = 'pane.collapsedGroups';
+  static const groupOrderKey = 'pane.groupOrder';
   static const listWidthKey = 'pane.list';
   static const readerPagerKey = 'pager.reader';
   static const verticalPagerKey = 'pager.vertical';
@@ -89,6 +90,7 @@ class AppStore extends ChangeNotifier {
   double sidebarWidth = 248;
   bool sidebarHidden = false;
   Set<String> collapsedGroups = {};
+  List<String> groupOrder = [];
   double listWidth = 380;
   double readerPagerX = 1;
   double readerPagerY = 1;
@@ -217,6 +219,7 @@ class AppStore extends ChangeNotifier {
     );
     sidebarHidden = (await db.readSetting(sidebarHiddenKey)) == 'true';
     collapsedGroups = _decodeGroups(await db.readSetting(collapsedGroupsKey));
+    groupOrder = _decodeGroupOrder(await db.readSetting(groupOrderKey));
     listWidth = _clampScale(
       double.tryParse(await db.readSetting(listWidthKey) ?? ''),
       280,
@@ -316,6 +319,21 @@ class AppStore extends ChangeNotifier {
       return list is List ? list.whereType<String>().toSet() : {};
     } catch (_) {
       return {};
+    }
+  }
+
+  static List<String> _decodeGroupOrder(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return [];
+      final seen = <String>{};
+      return list
+          .whereType<String>()
+          .where((g) => g.isNotEmpty && seen.add(g))
+          .toList();
+    } catch (_) {
+      return [];
     }
   }
 
@@ -1028,9 +1046,18 @@ class AppStore extends ChangeNotifier {
     if (target.isEmpty || target == from) return;
     _requireServer();
     final feed = feeds.where((f) => f.groupName == from).firstOrNull;
-    if (feed == null) return;
     await _serialized(() async {
-      await minifluxClient().renameCategory(feed.categoryId, target);
+      final client = minifluxClient();
+      var categoryId = feed?.categoryId;
+      if (categoryId == null) {
+        final categories = await client.listCategories();
+        categoryId = categories.where((c) => c.title == from).firstOrNull?.id;
+      }
+      if (categoryId == null) {
+        debugPrint('skip, 服务器上已无该分组, group: $from');
+        return;
+      }
+      await client.renameCategory(categoryId, target);
       await db.renameGroup(from, target);
     });
     if (scope.kind == ScopeKind.group && scope.groupName == from) {
@@ -1044,18 +1071,110 @@ class AppStore extends ChangeNotifier {
         jsonEncode(collapsedGroups.toList()),
       );
     }
+    final orderIdx = groupOrder.indexOf(from);
+    if (orderIdx >= 0) {
+      groupOrder[orderIdx] = target;
+      await db.writeSetting(groupOrderKey, jsonEncode(groupOrder));
+    }
     _safeNotify();
   }
 
-  List<String> get groupNames {
-    final names =
-        feeds
-            .map((f) => f.groupName)
-            .where((g) => g.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
-    return names;
+  List<String> get groupNames =>
+      orderGroupTitles(feeds.map((f) => f.groupName));
+
+  List<String> orderGroupTitles(Iterable<String> titles) {
+    final present = titles.where((g) => g.isNotEmpty).toSet();
+    final known = groupOrder.where(present.contains).toList();
+    final rest = present.where((g) => !groupOrder.contains(g)).toList()..sort();
+    return [...known, ...rest];
+  }
+
+  Future<void> reorderGroups(List<String> order) async {
+    final seen = <String>{};
+    groupOrder = order.where((g) => g.isNotEmpty && seen.add(g)).toList();
+    debugPrint('done, 分组顺序本机保存, order: $groupOrder');
+    await db.writeSetting(groupOrderKey, jsonEncode(groupOrder));
+    _safeNotify();
+  }
+
+  Future<List<MinifluxCategory>> loadServerCategories() async {
+    _requireServer();
+    return _serialized(() => minifluxClient().listCategories());
+  }
+
+  Future<void> createGroup(String name) async {
+    _requireServer();
+    final title = name.trim();
+    if (title.isEmpty) return;
+    await _serialized(() async {
+      final client = minifluxClient();
+      final categories = await client.listCategories();
+      if (categories.any((c) => c.title == title)) {
+        throw Exception('group already exists');
+      }
+      await client.createCategory(title);
+    });
+    debugPrint('done, 新增分组写服务器, group: $title');
+    _safeNotify();
+  }
+
+  Future<void> deleteGroup(String name, {required String moveTo}) async {
+    _requireServer();
+    final target = moveTo.trim();
+    if (target == name) throw Exception('cannot move feeds into the same group');
+    var moved = 0;
+    await _serialized(() async {
+      final client = minifluxClient();
+      final categories = await client.listCategories();
+      final from = categories.where((c) => c.title == name).firstOrNull;
+      if (from == null) {
+        debugPrint('skip, 服务器上已无该分组仅对账镜像, group: $name');
+        await puller.pull(client);
+        return;
+      }
+      final members = (await client.listFeeds())
+          .where((f) => f.categoryId == from.id)
+          .toList();
+      if (members.isNotEmpty) {
+        if (target.isNotEmpty && !categories.any((c) => c.title == target)) {
+          throw Exception('target group not found on server');
+        }
+        final toId = target.isEmpty
+            ? categories.first.id
+            : categories.firstWhere((c) => c.title == target).id;
+        if (toId == from.id) {
+          throw Exception('cannot move feeds into the same group');
+        }
+        for (final f in members) {
+          await client.updateFeed(f.id, categoryId: toId);
+          debugPrint(
+              'done, 删组前移源, serverId: ${f.id}, from: $name, to: $target, toId: $toId');
+        }
+        moved = members.length;
+      }
+      try {
+        await client.deleteCategory(from.id);
+      } on MinifluxException catch (e) {
+        if (e.statusCode != 404) rethrow;
+        debugPrint('hit, 分组服务器上已不存在, group: $name');
+      }
+      await puller.pull(client);
+    });
+    debugPrint('done, 删除分组, group: $name, moveTo: $target, movedFeeds: $moved');
+    if (scope.kind == ScopeKind.group && scope.groupName == name) {
+      await setScope(ViewScope.all);
+    }
+    if (collapsedGroups.remove(name)) {
+      await db.writeSetting(
+        collapsedGroupsKey,
+        jsonEncode(collapsedGroups.toList()),
+      );
+    }
+    if (groupOrder.remove(name)) {
+      await db.writeSetting(groupOrderKey, jsonEncode(groupOrder));
+    }
+    await reloadArticles();
+    _safeNotify();
   }
 
   bool get sidebarGroupsCollapsed {
