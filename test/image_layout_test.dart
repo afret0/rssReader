@@ -539,6 +539,108 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('article ending with video scrolls it to viewport center', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _pumpReader(tester, store);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('reader-center-spacer')),
+      findsOneWidget,
+    );
+    final scrollView = find.byType(SingleChildScrollView).first;
+    final controller = tester
+        .widget<SingleChildScrollView>(scrollView)
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final viewport = tester.getRect(scrollView);
+    final video = tester.getRect(find.byType(VideoBlock));
+    expect(video.center.dy, closeTo(viewport.center.dy, 1));
+    await _teardown(tester, store);
+  });
+
+  testWidgets('article ending with image scrolls it to viewport center', (
+    tester,
+  ) async {
+    final png = await _png(tester, 400, 300);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
+      '<img src="https://x.example/a.jpg"/>',
+    );
+    await _warm(tester, 'https://x.example/a.jpg');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      find.byKey(const ValueKey('reader-center-spacer')),
+      findsOneWidget,
+    );
+    final scrollView = find.byType(SingleChildScrollView).first;
+    final controller = tester
+        .widget<SingleChildScrollView>(scrollView)
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final viewport = tester.getRect(scrollView);
+    final image = tester.getRect(find.byType(RssFallbackImage));
+    expect(image.center.dy, closeTo(viewport.center.dy, 1));
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('text-ending and fitting articles get no centering spacer', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>'
+      '<p>trailing text after the video</p>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _pumpReader(tester, store);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('reader-center-spacer')),
+      findsNothing,
+    );
+    await _teardown(tester, store);
+
+    final shortStore = await _store();
+    await _seed(
+      shortStore,
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _pumpReader(tester, shortStore);
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('reader-center-spacer')),
+      findsNothing,
+    );
+    await _teardown(tester, shortStore);
+  });
+
   testWidgets('tall video poster shows complete within cap height', (
     tester,
   ) async {

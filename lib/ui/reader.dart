@@ -692,6 +692,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   _PaneSnapshot? _rendered;
   final GlobalKey _titleKey = GlobalKey();
   bool _readFired = false;
+  double _centerSpacer = 0;
   List<Widget>? _bodyCache;
   ({String articleId, String query, double cap, RssTokens tokens})?
   _bodyCacheKey;
@@ -847,6 +848,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     _parsedContentHtml = selected.article.contentHtml;
     _bodyCache = null;
     _bodyCacheKey = null;
+    _centerSpacer = 0;
     _blocks = parseHtmlBlocks(
       selected.article.contentHtml,
       _holder,
@@ -873,6 +875,56 @@ class _ReaderPaneState extends State<ReaderPane> {
   void _scheduleAnchor() {
     WidgetsBinding.instance.addPostFrameCallback((_) => _anchorToFirstHit());
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  int? _lastMediaIndex() {
+    var i = _blocks.length - 1;
+    while (i >= 0 &&
+        _blocks[i].kind == BlockKind.paragraph &&
+        _blocks[i].plainText.trim().isEmpty) {
+      i--;
+    }
+    if (i < 0) return null;
+    final kind = _blocks[i].kind;
+    if (kind != BlockKind.video && kind != BlockKind.image) return null;
+    if (kind == BlockKind.image) {
+      while (i > 0 && _blocks[i - 1].kind == BlockKind.image) {
+        i--;
+      }
+    }
+    return i;
+  }
+
+  void _scheduleCenterSpacer() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateCenterSpacer());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _updateCenterSpacer() {
+    if (!mounted || !_scroll.hasClients || _scroll.positions.length != 1) {
+      return;
+    }
+    final position = _scroll.position;
+    final idx = _lastMediaIndex();
+    var next = 0.0;
+    if (idx != null && position.maxScrollExtent - _centerSpacer > 0) {
+      final box =
+          _paragraphKeys[idx].currentContext?.findRenderObject() as RenderBox?;
+      final viewport = box != null && box.attached && box.hasSize
+          ? RenderAbstractViewport.maybeOf(box)
+          : null;
+      if (viewport != null) {
+        final centered = viewport.getOffsetToReveal(box!, 0.5).offset;
+        next = clampDouble(
+          _centerSpacer + centered - position.maxScrollExtent,
+          0,
+          double.infinity,
+        );
+      }
+    }
+    if ((next - _centerSpacer).abs() > 0.5) {
+      setState(() => _centerSpacer = next);
+    }
   }
 
   void _anchorToFirstHit() {
@@ -1148,105 +1200,120 @@ class _ReaderPaneState extends State<ReaderPane> {
             ),
           ),
           Expanded(
-            child: _maybeScrollbar(
-              SingleChildScrollView(
-                controller: _scroll,
-                physics: widget.pagerMode
-                    ? const NeverScrollableScrollPhysics()
-                    : null,
-                padding: const EdgeInsets.fromLTRB(
-                  RssSpacing.lg,
-                  0,
-                  RssSpacing.lg,
-                  RssSpacing.xxl,
-                ),
-                child: SelectionArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _measure(
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            KeyedSubtree(
-                              key: _titleKey,
-                              child: _titleWidget(article.title, article.link),
-                            ),
-                            const SizedBox(height: RssSpacing.sm),
-                            Row(
-                              children: [
-                                Text(
-                                  fullTime(article.publishedAt),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: t.inkFaint,
-                                  ),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: (_) {
+                _scheduleCenterSpacer();
+                return false;
+              },
+              child: _maybeScrollbar(
+                SingleChildScrollView(
+                  controller: _scroll,
+                  physics: widget.pagerMode
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  padding: const EdgeInsets.fromLTRB(
+                    RssSpacing.lg,
+                    0,
+                    RssSpacing.lg,
+                    RssSpacing.xxl,
+                  ),
+                  child: SelectionArea(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _measure(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              KeyedSubtree(
+                                key: _titleKey,
+                                child: _titleWidget(
+                                  article.title,
+                                  article.link,
                                 ),
-                                if (metaName.isNotEmpty) ...[
+                              ),
+                              const SizedBox(height: RssSpacing.sm),
+                              Row(
+                                children: [
                                   Text(
-                                    ' · ',
+                                    fullTime(article.publishedAt),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: t.inkFaint,
                                     ),
                                   ),
-                                  Flexible(
-                                    child: _FeedNameLink(
-                                      store: store,
-                                      feedId: selected.feed.id,
-                                      name: metaName,
+                                  if (metaName.isNotEmpty) ...[
+                                    Text(
+                                      ' · ',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: t.inkFaint,
+                                      ),
                                     ),
-                                  ),
+                                    Flexible(
+                                      child: _FeedNameLink(
+                                        store: store,
+                                        feedId: selected.feed.id,
+                                        name: metaName,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
-                            ),
-                            const SizedBox(height: RssSpacing.xl),
-                          ],
-                        ),
-                      ),
-                      Listener(
-                        onPointerUp: _onPointerUp,
-                        child: RawGestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          gestures: {
-                            TapGestureRecognizer:
-                                GestureRecognizerFactoryWithHandlers<
-                                  TapGestureRecognizer
-                                >(
-                                  () => TapGestureRecognizer(),
-                                  (r) => r.onSecondaryTapUp = _onSecondaryTap,
-                                ),
-                            _LinkLongPressRecognizer:
-                                GestureRecognizerFactoryWithHandlers<
-                                  _LinkLongPressRecognizer
-                                >(
-                                  () => _linkLongPress,
-                                  (r) => r.onLongPressStart = _onLinkLongPress,
-                                ),
-                          },
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: _bodyChildrenCached(t, article.id),
+                              ),
+                              const SizedBox(height: RssSpacing.xl),
+                            ],
                           ),
                         ),
-                      ),
-                      if (widget.pagerMode)
-                        Padding(
-                          key: const ValueKey('reader-end-marker'),
-                          padding: const EdgeInsets.only(top: RssSpacing.lg),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Container(
-                              width: 56,
-                              height: 2,
-                              decoration: BoxDecoration(
-                                color: t.inkFaint,
-                                borderRadius: BorderRadius.circular(1),
+                        Listener(
+                          onPointerUp: _onPointerUp,
+                          child: RawGestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            gestures: {
+                              TapGestureRecognizer:
+                                  GestureRecognizerFactoryWithHandlers<
+                                    TapGestureRecognizer
+                                  >(
+                                    () => TapGestureRecognizer(),
+                                    (r) => r.onSecondaryTapUp = _onSecondaryTap,
+                                  ),
+                              _LinkLongPressRecognizer:
+                                  GestureRecognizerFactoryWithHandlers<
+                                    _LinkLongPressRecognizer
+                                  >(
+                                    () => _linkLongPress,
+                                    (r) =>
+                                        r.onLongPressStart = _onLinkLongPress,
+                                  ),
+                            },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: _bodyChildrenCached(t, article.id),
+                            ),
+                          ),
+                        ),
+                        if (widget.pagerMode)
+                          Padding(
+                            key: const ValueKey('reader-end-marker'),
+                            padding: const EdgeInsets.only(top: RssSpacing.lg),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                width: 56,
+                                height: 2,
+                                decoration: BoxDecoration(
+                                  color: t.inkFaint,
+                                  borderRadius: BorderRadius.circular(1),
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
+                        if (_centerSpacer > 0)
+                          SizedBox(
+                            key: const ValueKey('reader-center-spacer'),
+                            height: _centerSpacer,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

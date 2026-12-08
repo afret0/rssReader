@@ -15,6 +15,7 @@ import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
+import 'package:rss_reader/ui/video_viewer.dart';
 
 import 'fake_miniflux_server.dart';
 
@@ -36,7 +37,12 @@ Future<AppStore> _store() async {
   return store;
 }
 
-Future<void> _seed(AppStore store, {int longFirst = 0, int longSecond = 0}) async {
+Future<void> _seed(
+  AppStore store, {
+  int longFirst = 0,
+  int longSecond = 0,
+  String firstSuffix = '',
+}) async {
   await store.db.insertFeed(
     FeedsCompanion.insert(
       id: 'f1',
@@ -52,12 +58,13 @@ Future<void> _seed(AppStore store, {int longFirst = 0, int longSecond = 0}) asyn
         feedId: 'f1',
         title: 'T$i',
         contentHtml: Value(
-          (i == 1 && longFirst > 0) || (i == 2 && longSecond > 0)
-              ? List.generate(
-                  i == 1 ? longFirst : longSecond,
-                  (p) => '<p>paragraph $p of the long article body</p>',
-                ).join()
-              : '<p>body $i</p>',
+          ((i == 1 && longFirst > 0) || (i == 2 && longSecond > 0)
+                  ? List.generate(
+                      i == 1 ? longFirst : longSecond,
+                      (p) => '<p>paragraph $p of the long article body</p>',
+                    ).join()
+                  : '<p>body $i</p>') +
+              (i == 1 ? firstSuffix : ''),
         ),
         publishedAt: 1000 - i,
         fetchedAt: 1,
@@ -590,6 +597,62 @@ void main() {
     inner().jumpTo(max);
     await tester.pumpAndSettle();
     expect((await store.db.articleById('mf-2'))!.isRead, isTrue);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('swipe centers trailing video, fresh swipe at center flips', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      longFirst: 30,
+      firstSuffix:
+          '<p>视频地址：</p>'
+          '<a href="https://www.bilibili.com/video/BV1xx411c7mD">视频</a>',
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('T1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    final pane = find.byKey(const ValueKey('mf-1'));
+    final scrollView = find.descendant(
+      of: pane,
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView).controller!;
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: pane,
+        matching: find.byKey(const ValueKey('reader-center-spacer')),
+      ),
+      findsOneWidget,
+    );
+
+    final max = inner().position.maxScrollExtent;
+    expect(max, greaterThan(0));
+    inner().jumpTo(max);
+    await tester.pump();
+    final viewport = tester.getRect(scrollView);
+    final video = tester.getRect(
+      find.descendant(of: pane, matching: find.byType(VideoBlock)),
+    );
+    expect(video.center.dy, closeTo(viewport.center.dy, 1));
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
