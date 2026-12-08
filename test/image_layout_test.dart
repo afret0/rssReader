@@ -344,7 +344,7 @@ void main() {
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
                     builder: (_) => ImageViewerPage(
-                      images: const [
+                      images: [
                         RssImageRef(url: 'https://x.example/v.png', tag: 'v'),
                       ],
                       initialIndex: 0,
@@ -384,7 +384,7 @@ void main() {
       MaterialApp(
         theme: buildRssTheme(Brightness.dark),
         home: ImageViewerPage(
-          images: const [
+          images: [
             RssImageRef(url: 'https://x.example/z.png', tag: 'z'),
           ],
           initialIndex: 0,
@@ -838,5 +838,193 @@ void main() {
     expect(store.selectedArticleId, 'mf-11');
 
     await _teardown(tester, store);
+  });
+
+  group('srcset variant selection', () {
+    const srcset =
+        'https://x.example/a.jpg?width=400 400w, '
+        'https://x.example/a.jpg?width=800 800w, '
+        'https://x.example/a.jpg?width=1200 1200w, '
+        'https://x.example/a.jpg?width=1600 1600w';
+    test('display picks smallest width at or above target', () {
+      expect(
+        pickSrcsetUrl(
+          srcset,
+          'https://x.example/a.jpg',
+          imageDisplaySrcsetTarget,
+          null,
+        ),
+        'https://x.example/a.jpg?width=1200',
+      );
+    });
+    test('thumb picks smallest width at or above target', () {
+      expect(
+        pickSrcsetUrl(
+          srcset,
+          'https://x.example/a.jpg',
+          imageThumbSrcsetTarget,
+          null,
+        ),
+        'https://x.example/a.jpg?width=400',
+      );
+    });
+    test('all candidates below target falls back to largest', () {
+      expect(
+        pickSrcsetUrl(
+          'https://x.example/a.jpg?width=400 400w, '
+          'https://x.example/a.jpg?width=800 800w',
+          'https://x.example/a.jpg',
+          imageDisplaySrcsetTarget,
+          null,
+        ),
+        'https://x.example/a.jpg?width=800',
+      );
+    });
+    test('no width descriptors keeps src', () {
+      expect(
+        pickSrcsetUrl(
+          'https://x.example/a.jpg 1x, https://x.example/b.jpg 2x',
+          'https://x.example/a.jpg',
+          imageDisplaySrcsetTarget,
+          null,
+        ),
+        'https://x.example/a.jpg',
+      );
+      expect(
+        pickSrcsetUrl(
+          '',
+          'https://x.example/a.jpg',
+          imageDisplaySrcsetTarget,
+          null,
+        ),
+        'https://x.example/a.jpg',
+      );
+    });
+    test('relative candidate resolves against article base', () {
+      expect(
+        pickSrcsetUrl(
+          '/a.jpg?width=800 800w',
+          'https://x.example/a.jpg',
+          imageThumbSrcsetTarget,
+          Uri.parse('https://x.example/post'),
+        ),
+        'https://x.example/a.jpg?width=800',
+      );
+    });
+    test('parse keeps original and thumb alongside display', () {
+      final blocks = parseHtmlBlocks(
+        '<p>t<img src="https://x.example/a.jpg" srcset="$srcset"/></p>',
+        LinkCursorHolder(),
+      );
+      final img = blocks.where((b) => b.kind == BlockKind.image).single;
+      expect(img.imageUrl, 'https://x.example/a.jpg?width=1200');
+      expect(img.imageFullUrl, 'https://x.example/a.jpg');
+      expect(img.imageThumbUrl, 'https://x.example/a.jpg?width=400');
+    });
+  });
+
+  testWidgets('srcset: carousel display variant, strip thumb, viewer original', (
+    tester,
+  ) async {
+    final png = await _png(tester, 120, 60);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    const setA =
+        'https://x.example/a.jpg?width=400 400w, '
+        'https://x.example/a.jpg?width=1200 1200w';
+    const setB =
+        'https://x.example/b.jpg?width=400 400w, '
+        'https://x.example/b.jpg?width=1200 1200w';
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg" srcset="$setA"/>'
+      '<img src="https://x.example/b.jpg" srcset="$setB"/>',
+    );
+    for (final u in [
+      'https://x.example/a.jpg',
+      'https://x.example/b.jpg',
+      'https://x.example/a.jpg?width=1200',
+      'https://x.example/b.jpg?width=1200',
+      'https://x.example/a.jpg?width=400',
+      'https://x.example/b.jpg?width=400',
+    ]) {
+      await _warm(tester, u);
+    }
+    debugNetworkImageHttpClientProvider = null;
+    await _pumpReader(tester, store);
+    List<String> urls() => tester
+        .widgetList<RssFallbackImage>(find.byType(RssFallbackImage))
+        .map((w) => w.url)
+        .toList();
+    expect(
+      urls(),
+      containsAll([
+        'https://x.example/a.jpg?width=1200',
+        'https://x.example/a.jpg?width=400',
+      ]),
+    );
+    expect(urls(), isNot(contains('https://x.example/a.jpg')));
+    await tester.tap(find.byType(RssFallbackImage).hitTestable().first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    final viewerHero = tester.widget<Hero>(
+      find.descendant(
+        of: find.byType(ImageViewerPage),
+        matching: find.byType(Hero),
+      ),
+    );
+    expect(
+      (viewerHero.child as RssFallbackImage).url,
+      'https://x.example/a.jpg',
+    );
+    final stripUrls = tester
+        .widgetList<RssFallbackImage>(
+          find.descendant(
+            of: find.byType(RssImageThumbStrip),
+            matching: find.byType(RssFallbackImage),
+          ),
+        )
+        .map((w) => w.url)
+        .toList();
+    expect(stripUrls.toSet(), {
+      'https://x.example/a.jpg?width=400',
+      'https://x.example/b.jpg?width=400',
+    });
+    await _teardown(tester, store);
+  });
+
+  testWidgets('srcset: menu and cmd+tap give original url', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg" srcset="'
+      'https://x.example/a.jpg?width=400 400w, '
+      'https://x.example/a.jpg?width=1200 1200w"/>',
+    );
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('打开图片'));
+    await tester.pumpAndSettle();
+    expect(fake.launched, ['https://x.example/a.jpg']);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(fake.launched, [
+      'https://x.example/a.jpg',
+      'https://x.example/a.jpg',
+    ]);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
   });
 }

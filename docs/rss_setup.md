@@ -91,7 +91,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 - **坑① UA 透传**：Miniflux 代理把客户端请求的 User-Agent 原样转发给源站，Cloudflare 图床（煎蛋镜像 img.toto.im / img.wangmoyu.com）**拒绝空 UA / python-urllib 等非浏览器 UA 回 403**（浏览器 UA 与 Miniflux 自身 UA 放行，已实测）。预热脚本必须带浏览器 UA；App 的 Dart HttpClient 不带 UA → Miniflux 用自身 UA → 放行；web 端浏览器 UA 同样放行。
 - **坑② crontab 文件必须尾换行**，否则 `crontab` 报 `missing newline before EOF` 拒装。
 - **坑③ API 的 `changed_at` 是 ISO 字符串**（不是 unix 秒，`changed_after` 入参才是秒），预热脚本解析用 `datetime.fromisoformat`。
-- 客户端（1.0.43）：设置 → 阅读 → 「图片走服务器缓存」开关（settings 键 `image.proxyEnabled`，默认开；关 = 解码 proxy URL 直连源站图床）。代理失败自动兜底直连原图 + 煎蛋换尺寸变体（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart) 解 `/proxy/<digest>/<base64原址>`），离线看缓存文章时图也能从源站加载。
+- 客户端（1.0.43）：设置 → 阅读 → 「图片走服务器缓存」开关（settings 键 `image.proxyEnabled`，默认开；关 = 解码 proxy URL 直连源站图床）。代理失败自动兜底直连原图 + 煎蛋换尺寸变体（[lib/ui/image_fallback.dart](../lib/ui/image_fallback.dart) 解 `/proxy/<digest>/<base64原址>`），离线看缓存文章时图也能从源站加载。**srcset 分档（1.0.92，2026-12-08 拍板：frp 公网实测仅 ~0.6MB/s，5.2MB 原图缓存 HIT 也要 8~10s）**：正文单图/轮播页取 srcset 里 ≥1200w 的最小档、轮播与画廊缩略图条取 ≥168w 的最小档（通常 400），画廊大图与右键/长按菜单（打开/复制/另存为）、Cmd/Ctrl+点击仍用 src 原图；无 w 描述符或无 srcset 的源三档同 src 不受影响（[lib/ui/reader.dart](../lib/ui/reader.dart) `pickSrcsetUrl`，守卫 test/image_layout_test.dart）。
 - 缓存 volume `imgcache` 可再生，备份可跳过；`docker exec rss-imgcache-1 du -sh /var/cache/nginx/img` 看占用。
 
 ## 出网与 Docker 的坑

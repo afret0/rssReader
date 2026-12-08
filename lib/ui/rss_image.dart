@@ -11,8 +11,16 @@ import 'theme.dart';
 
 class RssImageRef {
   final String url;
+  final String fullUrl;
+  final String thumbUrl;
   final String tag;
-  const RssImageRef({required this.url, required this.tag});
+  RssImageRef({
+    required this.url,
+    String? fullUrl,
+    String? thumbUrl,
+    required this.tag,
+  }) : fullUrl = fullUrl ?? url,
+       thumbUrl = thumbUrl ?? url;
 }
 
 class RssFallbackImage extends StatefulWidget {
@@ -267,7 +275,7 @@ class _RssImageThumbStripState extends State<RssImageThumbStrip> {
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(RssRadius.sm - 2),
                   child: RssFallbackImage(
-                    url: widget.images[i].url,
+                    url: widget.images[i].thumbUrl,
                     width: _thumb,
                     height: _thumb,
                     fit: BoxFit.cover,

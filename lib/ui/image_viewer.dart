@@ -136,13 +136,13 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                       onSecondaryTapUp: (d) => showImageMenu(
                         context,
                         d.globalPosition,
-                        ref.url,
+                        ref.fullUrl,
                         onOpen: widget.onOpen,
                       ),
                       onLongPressStart: (d) => showImageMenu(
                         context,
                         d.globalPosition,
-                        ref.url,
+                        ref.fullUrl,
                         onOpen: widget.onOpen,
                       ),
                       child: InteractiveViewer(
@@ -156,7 +156,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                             key: _imageKeys.putIfAbsent(i, GlobalKey.new),
                             tag: ref.tag,
                             child: RssFallbackImage(
-                              url: ref.url,
+                              url: ref.fullUrl,
                               fit: BoxFit.contain,
                               loadingBuilder: (context, child, progress) {
                                 if (progress == null) return child;
@@ -226,7 +226,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                           showImageMenu(
                             context,
                             pos,
-                            widget.images[_index].url,
+                            widget.images[_index].fullUrl,
                             onOpen: widget.onOpen,
                           );
                         },

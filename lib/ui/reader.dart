@@ -14,6 +14,7 @@ import '../data/html_plain.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
+import 'image_fallback.dart';
 import 'image_viewer.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
@@ -108,6 +109,8 @@ class RssBlock {
   final int ordinal;
   final String marker;
   final String imageUrl;
+  final String imageFullUrl;
+  final String imageThumbUrl;
   final String plainText;
   final RssVideoRef? video;
   RssBlock({
@@ -118,9 +121,12 @@ class RssBlock {
     this.ordinal = 0,
     this.marker = '',
     this.imageUrl = '',
+    String? imageFullUrl,
+    String? imageThumbUrl,
     this.plainText = '',
     this.video,
-  });
+  }) : imageFullUrl = imageFullUrl ?? imageUrl,
+       imageThumbUrl = imageThumbUrl ?? imageUrl;
 }
 
 class _InlineStyle {
@@ -201,6 +207,27 @@ String _absUrl(String raw, Uri? base) {
   return base.resolveUri(uri).toString();
 }
 
+const int imageDisplaySrcsetTarget = 1200;
+const int imageThumbSrcsetTarget = 168;
+
+String pickSrcsetUrl(String srcset, String fallback, int targetWidth, Uri? base) {
+  final candidates = <(int, String)>[];
+  for (final part in srcset.split(',')) {
+    final tokens = part.trim().split(RegExp(r'\s+'));
+    if (tokens.length < 2 || !tokens.last.endsWith('w')) continue;
+    final width = int.tryParse(tokens.last.substring(0, tokens.last.length - 1));
+    if (width == null || width <= 0) continue;
+    final url = tokens.sublist(0, tokens.length - 1).join(' ');
+    if (url.isEmpty) continue;
+    candidates.add((width, url));
+  }
+  if (candidates.isEmpty) return fallback;
+  final atLeast = candidates.where((c) => c.$1 >= targetWidth).toList();
+  final pool = atLeast.isEmpty ? candidates : atLeast;
+  pool.sort((a, b) => a.$1.compareTo(b.$1));
+  return _absUrl(atLeast.isEmpty ? pool.last.$2 : pool.first.$2, base);
+}
+
 List<RssBlock> parseHtmlBlocks(
   String html,
   LinkCursorHolder holder, {
@@ -210,6 +237,21 @@ List<RssBlock> parseHtmlBlocks(
   final blocks = <RssBlock>[];
   final base = Uri.tryParse(articleLink);
   var weiboCardAdded = false;
+
+  void addImageBlock(dom.Element node) {
+    final src = _absUrl(node.attributes['src'] ?? '', base);
+    if (src.isEmpty) return;
+    final srcset = node.attributes['srcset'] ?? '';
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.image,
+        imageUrl: pickSrcsetUrl(srcset, src, imageDisplaySrcsetTarget, base),
+        imageFullUrl: src,
+        imageThumbUrl: pickSrcsetUrl(srcset, src, imageThumbSrcsetTarget, base),
+        ordinal: blocks.length,
+      ),
+    );
+  }
 
   void addWeiboCard(dom.Element node) {
     weiboCardAdded = true;
@@ -485,16 +527,7 @@ List<RssBlock> parseHtmlBlocks(
         addInline(spans, kind, level: level, depth: quoteDepth);
         for (final child in node.children) {
           if (child.localName == 'img') {
-            final src = _absUrl(child.attributes['src'] ?? '', base);
-            if (src.isNotEmpty) {
-              blocks.add(
-                RssBlock(
-                  kind: BlockKind.image,
-                  imageUrl: src,
-                  ordinal: blocks.length,
-                ),
-              );
-            }
+            addImageBlock(child);
           } else if (child.localName == 'video') {
             addVideoCard(child);
           } else if (child.localName == 'iframe') {
@@ -549,16 +582,7 @@ List<RssBlock> parseHtmlBlocks(
                     _containerTags.contains(child.localName))) {
               walkBlock(child, depth: depth + 1, quoteDepth: quoteDepth);
             } else if (child is dom.Element && child.localName == 'img') {
-              final src = _absUrl(child.attributes['src'] ?? '', base);
-              if (src.isNotEmpty) {
-                blocks.add(
-                  RssBlock(
-                    kind: BlockKind.image,
-                    imageUrl: src,
-                    ordinal: blocks.length,
-                  ),
-                );
-              }
+              addImageBlock(child);
             }
           }
         }
@@ -582,16 +606,7 @@ List<RssBlock> parseHtmlBlocks(
         blocks.add(RssBlock(kind: BlockKind.hr, ordinal: blocks.length));
         return;
       case 'img':
-        final src = _absUrl(node.attributes['src'] ?? '', base);
-        if (src.isNotEmpty) {
-          blocks.add(
-            RssBlock(
-              kind: BlockKind.image,
-              imageUrl: src,
-              ordinal: blocks.length,
-            ),
-          );
-        }
+        addImageBlock(node);
         return;
       case 'table':
         for (final tr in node.querySelectorAll('tr')) {
@@ -1393,7 +1408,12 @@ class _ReaderPaneState extends State<ReaderPane> {
   List<RssImageRef> _imageRefs(String articleId) => [
     for (final b in _blocks)
       if (b.kind == BlockKind.image)
-        RssImageRef(url: b.imageUrl, tag: '$articleId:${b.ordinal}'),
+        RssImageRef(
+          url: b.imageUrl,
+          fullUrl: b.imageFullUrl,
+          thumbUrl: b.imageThumbUrl,
+          tag: '$articleId:${b.ordinal}',
+        ),
   ];
 
   void _openViewer(String articleId, int index) {
@@ -1444,6 +1464,7 @@ class _ReaderPaneState extends State<ReaderPane> {
               padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
               child: _ImageBlock(
                 url: block.imageUrl,
+                fullUrl: block.imageFullUrl,
                 tag: refs[startGlobal].tag,
                 capHeight: cap,
                 onLoaded: _onImageLoaded,
@@ -1762,6 +1783,7 @@ class _ReaderPaneState extends State<ReaderPane> {
 
 class _ImageBlock extends StatefulWidget {
   final String url;
+  final String fullUrl;
   final String tag;
   final double capHeight;
   final VoidCallback onLoaded;
@@ -1769,6 +1791,7 @@ class _ImageBlock extends StatefulWidget {
   final VoidCallback onView;
   const _ImageBlock({
     required this.url,
+    required this.fullUrl,
     required this.tag,
     required this.capHeight,
     required this.onLoaded,
@@ -1791,6 +1814,12 @@ class _ImageBlockState extends State<_ImageBlock> {
       _natural = null;
       _activeUrl = widget.url;
     }
+  }
+
+  String _menuUrl() {
+    final resolved = resolveImageUrl(widget.fullUrl);
+    if (_activeUrl == resolveImageUrl(widget.url)) return resolved;
+    return minifluxProxyOriginUrl(resolved) ?? resolved;
   }
 
   @override
@@ -1859,7 +1888,7 @@ class _ImageBlockState extends State<_ImageBlock> {
             behavior: HitTestBehavior.opaque,
             onTap: () {
               if (isLinkOpenModifier) {
-                widget.onOpen(_activeUrl);
+                widget.onOpen(_menuUrl());
                 return;
               }
               widget.onView();
@@ -1867,13 +1896,13 @@ class _ImageBlockState extends State<_ImageBlock> {
             onLongPressStart: (d) => showImageMenu(
               context,
               d.globalPosition,
-              _activeUrl,
+              _menuUrl(),
               onOpen: widget.onOpen,
             ),
             onSecondaryTapUp: (d) => showImageMenu(
               context,
               d.globalPosition,
-              _activeUrl,
+              _menuUrl(),
               onOpen: widget.onOpen,
             ),
             child: Center(
@@ -2085,7 +2114,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
                                   if (isLinkOpenModifier) {
-                                    widget.onOpen(ref.url);
+                                    widget.onOpen(resolveImageUrl(ref.fullUrl));
                                     return;
                                   }
                                   widget.onView(widget.startIndex + i);
@@ -2093,13 +2122,13 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 onLongPressStart: (d) => showImageMenu(
                                   context,
                                   d.globalPosition,
-                                  ref.url,
+                                  resolveImageUrl(ref.fullUrl),
                                   onOpen: widget.onOpen,
                                 ),
                                 onSecondaryTapUp: (d) => showImageMenu(
                                   context,
                                   d.globalPosition,
-                                  ref.url,
+                                  resolveImageUrl(ref.fullUrl),
                                   onOpen: widget.onOpen,
                                 ),
                                 child: Center(
