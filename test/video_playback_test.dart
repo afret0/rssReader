@@ -18,6 +18,7 @@ import 'package:rss_reader/data/video_source.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/theme.dart';
+import 'package:rss_reader/ui/video_progress.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -1787,6 +1788,201 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(find.byIcon(Icons.fullscreen), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('buffering stall keeps pause icon and hides play glyph', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      fakePlatform.pausedIds.clear();
+      fakePlatform.stall(1);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      fakePlatform.pausedIds.clear();
+      await tester.tap(find.byType(VideoPlayer));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      await tester.pump();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('touch tap reveals hidden controls without pausing', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(find.byIcon(Icons.screen_rotation), findsNothing);
+      fakePlatform.pausedIds.clear();
+      await tester.tap(find.byType(VideoPlayer));
+      await tester.pump();
+      expect(find.byIcon(Icons.screen_rotation), findsOneWidget);
+      expect(fakePlatform.pausedIds, isEmpty);
+      await tester.tap(find.byType(VideoPlayer));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('touch uses rotate overlay instead of fullscreen page', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.fullscreen), findsNothing);
+      expect(find.byIcon(Icons.screen_rotation), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.screen_rotation));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoLandscapeOverlay), findsOneWidget);
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(RotatedBox), findsOneWidget);
+      expect(fakePlatform.createdSources, hasLength(1));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(VideoLandscapeOverlay),
+          matching: find.byIcon(Icons.close),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoLandscapeOverlay), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('fullscreen bar gap tap does not toggle playback', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      final page = find.byType(VideoViewerPage);
+      final timeText = find.descendant(
+        of: page,
+        matching: find.byWidgetPredicate(
+          (w) => w is Text && (w.data ?? '').contains(' / '),
+        ),
+      );
+      final progress = find.descendant(
+        of: page,
+        matching: find.byType(RssVideoProgress),
+      );
+      final gapX =
+          (tester.getRect(timeText).right + tester.getRect(progress).left) / 2;
+      final gapY = tester.getRect(progress).center.dy;
+      fakePlatform.pausedIds.clear();
+      await tester.tapAt(Offset(gapX, gapY));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      expect(
+        find.descendant(of: page, matching: find.byIcon(Icons.pause)),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

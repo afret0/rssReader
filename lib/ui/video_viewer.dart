@@ -37,6 +37,17 @@ class VideoSession extends ChangeNotifier {
   bool _playingIntent = false;
   int _gen = 0;
 
+  static final Map<VideoPlayerController, VideoSession> _byController = {};
+
+  bool get displayPlaying {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return false;
+    return _playingIntent &&
+        !userPaused &&
+        !autoPaused &&
+        !c.value.isCompleted;
+  }
+
   VideoSession(this.store, this.ref);
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
@@ -149,9 +160,11 @@ class VideoSession extends ChangeNotifier {
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
       controller = next;
+      _byController[next] = this;
       this.stream = stream;
       starting = false;
       if (old != null) {
+        _byController.remove(old);
         if (identical(_activeInlineController, old)) {
           _activeInlineController = null;
         }
@@ -188,14 +201,21 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c == null) return;
     final prev = _activeInlineController;
-    if (prev != null && !identical(prev, c)) unawaited(prev.pause());
+    if (prev != null && !identical(prev, c)) {
+      final owner = _byController[prev];
+      if (owner != null && !identical(owner, this)) {
+        owner.autoPaused = true;
+        owner.notifyListeners();
+      }
+      unawaited(prev.pause());
+    }
     _activeInlineController = c;
   }
 
   void togglePlay() {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    if (c.value.isPlaying) {
+    if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
       unawaited(c.pause());
@@ -231,8 +251,11 @@ class VideoSession extends ChangeNotifier {
 
   void release() {
     final c = controller;
-    if (c != null && identical(_activeInlineController, c)) {
-      _activeInlineController = null;
+    if (c != null) {
+      _byController.remove(c);
+      if (identical(_activeInlineController, c)) {
+        _activeInlineController = null;
+      }
     }
     unawaited(c?.dispose());
     deleteBiliManifest(stream?.manifestPath);
@@ -270,11 +293,15 @@ class _VideoBlockState extends State<VideoBlock>
   final FocusNode _focus = FocusNode();
   final List<ScrollPosition> _scrollPositions = [];
   bool _autoplayCheckQueued = false;
+  OverlayEntry? _landscapeEntry;
 
   AppStore get store => widget.store;
   RssVideoRef get ref => widget.ref;
   String get _videoKey => '${ref.provider.name}:${ref.id}';
   bool get _playableHere => !kIsWeb && ref.playable;
+  bool get _touchUi =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   VideoPlayerController? get _controller => _session.controller;
 
   @override
@@ -299,12 +326,17 @@ class _VideoBlockState extends State<VideoBlock>
     if (_lent) return;
     if (!TickerMode.valuesOf(context).enabled) {
       final c = _controller;
-      if (c != null && c.value.isPlaying) unawaited(c.pause());
+      if (c != null && c.value.isPlaying) {
+        _session.autoPaused = true;
+        unawaited(c.pause());
+      }
     }
   }
 
   @override
   void dispose() {
+    _landscapeEntry?.remove();
+    _landscapeEntry = null;
     _hideTimer?.cancel();
     _focus.dispose();
     _session.removeListener(_onSession);
@@ -383,7 +415,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   void _onTick() {
     if (!mounted) return;
-    final playing = _controller?.value.isPlaying ?? false;
+    final playing = _session.displayPlaying;
     if (playing) {
       _session.autoPaused = false;
       final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
@@ -400,11 +432,11 @@ class _VideoBlockState extends State<VideoBlock>
   }
 
   void _restartHideTimer() {
-    if (!(_controller?.value.isPlaying ?? false)) return;
+    if (!_session.displayPlaying) return;
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       _hideTimer = null;
-      if (mounted && (_controller?.value.isPlaying ?? false)) {
+      if (mounted && _session.displayPlaying) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -413,11 +445,15 @@ class _VideoBlockState extends State<VideoBlock>
   void _pokeControls() {
     if (!mounted) return;
     if (!_controlsVisible) setState(() => _controlsVisible = true);
-    if (_controller?.value.isPlaying ?? false) _restartHideTimer();
+    if (_session.displayPlaying) _restartHideTimer();
   }
 
   void _onSurfaceTap() {
     _focus.requestFocus();
+    if (_touchUi && !_controlsVisible) {
+      _pokeControls();
+      return;
+    }
     _pokeControls();
     _session.togglePlay();
   }
@@ -448,7 +484,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _checkVisible() {
     final c = _controller;
     if (_lent) return;
-    if (!mounted || c == null || !c.value.isPlaying) return;
+    if (!mounted || c == null || !_session.displayPlaying) return;
     final rect = _globalRect();
     if (rect == null) return;
     if (!rect.overlaps(_visibleRect())) {
@@ -526,7 +562,34 @@ class _VideoBlockState extends State<VideoBlock>
     );
     if (!mounted) return;
     setState(() => _lent = false);
-    if (!(_controller?.value.isPlaying ?? false)) _session.userPaused = true;
+    if (!_session.displayPlaying) _session.userPaused = true;
+    _session.claimPlayback();
+    _pokeControls();
+  }
+
+  void _openLandscape() {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (_landscapeEntry != null) return;
+    setState(() => _lent = true);
+    final entry = OverlayEntry(
+      builder: (_) => VideoLandscapeOverlay(
+        store: store,
+        ref: ref,
+        session: _session,
+        onClose: _closeLandscape,
+      ),
+    );
+    _landscapeEntry = entry;
+    Overlay.of(context).insert(entry);
+  }
+
+  void _closeLandscape() {
+    _landscapeEntry?.remove();
+    _landscapeEntry = null;
+    if (!mounted) return;
+    setState(() => _lent = false);
+    if (!_session.displayPlaying) _session.userPaused = true;
     _session.claimPlayback();
     _pokeControls();
   }
@@ -791,7 +854,7 @@ class _VideoBlockState extends State<VideoBlock>
                           ),
                         ),
                       ),
-                    if (!c.value.isPlaying &&
+                    if (!_session.displayPlaying &&
                         !c.value.isBuffering &&
                         !_session.switching)
                       MouseRegion(
@@ -814,6 +877,7 @@ class _VideoBlockState extends State<VideoBlock>
                         right: 0,
                         bottom: 0,
                         child: Listener(
+                          behavior: HitTestBehavior.opaque,
                           onPointerDown: (_) => _pokeControls(),
                           onPointerMove: (_) => _pokeControls(),
                           child: Container(
@@ -833,10 +897,10 @@ class _VideoBlockState extends State<VideoBlock>
                             child: Row(
                               children: [
                                 _ctrlButton(
-                                  icon: c.value.isPlaying
+                                  icon: _session.displayPlaying
                                       ? Icons.pause
                                       : Icons.play_arrow,
-                                  label: c.value.isPlaying ? '暂停' : '播放',
+                                  label: _session.displayPlaying ? '暂停' : '播放',
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
@@ -880,11 +944,18 @@ class _VideoBlockState extends State<VideoBlock>
                                   ),
                                 ],
                                 const SizedBox(width: RssSpacing.xs),
-                                _ctrlButton(
-                                  icon: Icons.fullscreen,
-                                  label: '全屏播放',
-                                  onTap: () => unawaited(_openFullscreen()),
-                                ),
+                                if (_touchUi)
+                                  _ctrlButton(
+                                    icon: Icons.screen_rotation,
+                                    label: '横屏播放',
+                                    onTap: _openLandscape,
+                                  )
+                                else
+                                  _ctrlButton(
+                                    icon: Icons.fullscreen,
+                                    label: '全屏播放',
+                                    onTap: () => unawaited(_openFullscreen()),
+                                  ),
                               ],
                             ),
                           ),
@@ -999,7 +1070,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     super.initState();
     _session.addListener(_onSession);
     if (widget.session != null) {
-      if (_controller?.value.isPlaying ?? false) _restartHideTimer();
+      if (_session.displayPlaying) _restartHideTimer();
     } else {
       unawaited(_bootOwned());
     }
@@ -1048,7 +1119,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onTick() {
     if (!mounted) return;
-    final playing = _controller?.value.isPlaying ?? false;
+    final playing = _session.displayPlaying;
     if (playing) {
       if (_controlsVisible && _hideTimer == null) _restartHideTimer();
     } else {
@@ -1060,11 +1131,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   }
 
   void _restartHideTimer() {
-    if (!(_controller?.value.isPlaying ?? false)) return;
+    if (!_session.displayPlaying) return;
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       _hideTimer = null;
-      if (mounted && (_controller?.value.isPlaying ?? false)) {
+      if (mounted && _session.displayPlaying) {
         setState(() => _controlsVisible = false);
       }
     });
@@ -1073,7 +1144,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   void _pokeControls() {
     if (!mounted) return;
     if (!_controlsVisible) setState(() => _controlsVisible = true);
-    if (_controller?.value.isPlaying ?? false) _restartHideTimer();
+    if (_session.displayPlaying) _restartHideTimer();
   }
 
   void _onSurfaceTap() {
@@ -1202,7 +1273,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                 ),
               if (c != null &&
                   c.value.isInitialized &&
-                  !c.value.isPlaying &&
+                  !_session.displayPlaying &&
                   !c.value.isBuffering &&
                   !_session.switching)
                 Center(
@@ -1219,7 +1290,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   top: safe.top + RssSpacing.sm,
                   left: RssSpacing.sm,
                   right: RssSpacing.sm,
-                  child: Row(
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (_) => _pokeControls(),
+                    onPointerMove: (_) => _pokeControls(),
+                    child: Row(
                     children: [
                       _barButton(icon: Icons.close, label: '关闭', onTap: _close),
                       const Spacer(),
@@ -1242,6 +1317,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                         ),
                       ),
                     ],
+                    ),
                   ),
                 ),
               if (_controlsVisible && c != null && c.value.isInitialized)
@@ -1250,15 +1326,16 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   right: RssSpacing.sm,
                   bottom: safe.bottom + RssSpacing.sm,
                   child: Listener(
+                    behavior: HitTestBehavior.opaque,
                     onPointerDown: (_) => _pokeControls(),
                     onPointerMove: (_) => _pokeControls(),
                     child: Row(
                       children: [
                         _barButton(
-                          icon: c.value.isPlaying
+                          icon: _session.displayPlaying
                               ? Icons.pause
                               : Icons.play_arrow,
-                          label: c.value.isPlaying ? '暂停' : '播放',
+                          label: _session.displayPlaying ? '暂停' : '播放',
                           onTap: () => _session.togglePlay(),
                         ),
                         const SizedBox(width: RssSpacing.sm),
@@ -1324,6 +1401,337 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
         ),
       ),
     );
+  }
+}
+
+class VideoLandscapeOverlay extends StatefulWidget {
+  final AppStore store;
+  final RssVideoRef ref;
+  final VideoSession session;
+  final VoidCallback onClose;
+  const VideoLandscapeOverlay({
+    super.key,
+    required this.store,
+    required this.ref,
+    required this.session,
+    required this.onClose,
+  });
+
+  @override
+  State<VideoLandscapeOverlay> createState() => _VideoLandscapeOverlayState();
+}
+
+class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
+  bool _controlsVisible = true;
+  Timer? _hideTimer;
+  VideoPlayerController? _listened;
+  final FocusNode _focus = FocusNode();
+
+  VideoSession get _session => widget.session;
+  VideoPlayerController? get _controller => _session.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _session.addListener(_onSession);
+    _listened = _controller;
+    _listened?.addListener(_onTick);
+    if (_session.displayPlaying) _restartHideTimer();
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    _focus.dispose();
+    _session.removeListener(_onSession);
+    _listened?.removeListener(_onTick);
+    super.dispose();
+  }
+
+  void _onSession() {
+    if (!mounted) return;
+    final c = _controller;
+    if (!identical(_listened, c)) {
+      _listened?.removeListener(_onTick);
+      _listened = c;
+      c?.addListener(_onTick);
+    }
+    setState(() {});
+  }
+
+  void _onTick() {
+    if (!mounted) return;
+    if (_session.displayPlaying) {
+      if (_controlsVisible && _hideTimer == null) _restartHideTimer();
+    } else {
+      _hideTimer?.cancel();
+      _hideTimer = null;
+      _controlsVisible = true;
+    }
+    setState(() {});
+  }
+
+  void _restartHideTimer() {
+    if (!_session.displayPlaying) return;
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      _hideTimer = null;
+      if (mounted && _session.displayPlaying) {
+        setState(() => _controlsVisible = false);
+      }
+    });
+  }
+
+  void _pokeControls() {
+    if (!mounted) return;
+    if (!_controlsVisible) setState(() => _controlsVisible = true);
+    if (_session.displayPlaying) _restartHideTimer();
+  }
+
+  void _onSurfaceTap() {
+    if (!_controlsVisible) {
+      _pokeControls();
+      return;
+    }
+    _pokeControls();
+    _session.togglePlay();
+  }
+
+  Widget _barButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return Semantics(
+      label: label,
+      button: true,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: Colors.white, size: 22),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final safe = MediaQuery.paddingOf(context);
+    final c = _controller;
+    final stream = _session.stream;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _session.seekBy(const Duration(seconds: -5)),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _session.seekBy(const Duration(seconds: 5)),
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        child: SizedBox.expand(
+          child: ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: RotatedBox(
+                quarterTurns: 1,
+                child: SizedBox(
+                  width: size.height,
+                  height: size.width,
+                  child: Stack(
+                    children: [
+                      Positioned.fill(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _onSurfaceTap,
+                          child: c == null
+                              ? const Center(
+                                  child: SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white54,
+                                    ),
+                                  ),
+                                )
+                              : Center(
+                                  child: AspectRatio(
+                                    aspectRatio: c.value.aspectRatio <= 0
+                                        ? 16 / 9
+                                        : c.value.aspectRatio,
+                                    child: VideoPlayer(c),
+                                  ),
+                                ),
+                        ),
+                      ),
+                      if (c != null &&
+                          (c.value.isBuffering || _session.switching))
+                        const Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white54,
+                            ),
+                          ),
+                        ),
+                      if (c != null &&
+                          c.value.isInitialized &&
+                          !_session.displayPlaying &&
+                          !c.value.isBuffering &&
+                          !_session.switching)
+                        Center(
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: GestureDetector(
+                              onTap: () => _session.togglePlay(),
+                              child: const _PlayGlyph(size: 56),
+                            ),
+                          ),
+                        ),
+                      if (_controlsVisible)
+                        Positioned(
+                          top: safe.top + RssSpacing.sm,
+                          left: RssSpacing.sm,
+                          right: RssSpacing.sm,
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (_) => _pokeControls(),
+                            onPointerMove: (_) => _pokeControls(),
+                            child: Row(
+                              children: [
+                                _barButton(
+                                  icon: Icons.close,
+                                  label: '关闭',
+                                  onTap: widget.onClose,
+                                ),
+                                const Spacer(),
+                                Flexible(
+                                  child: Text(
+                                    widget.ref.label,
+                                    style: const TextStyle(
+                                      color: Colors.white70,
+                                      fontSize: 13,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const Spacer(),
+                                _barButton(
+                                  icon: Icons.screen_rotation,
+                                  label: '退出横屏',
+                                  onTap: widget.onClose,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (_controlsVisible &&
+                          c != null &&
+                          c.value.isInitialized)
+                        Positioned(
+                          left: RssSpacing.sm,
+                          right: RssSpacing.sm,
+                          bottom: safe.bottom + RssSpacing.sm,
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (_) => _pokeControls(),
+                            onPointerMove: (_) => _pokeControls(),
+                            child: Row(
+                              children: [
+                                _barButton(
+                                  icon: _session.displayPlaying
+                                      ? Icons.pause
+                                      : Icons.play_arrow,
+                                  label: _session.displayPlaying ? '暂停' : '播放',
+                                  onTap: () => _session.togglePlay(),
+                                ),
+                                const SizedBox(width: RssSpacing.sm),
+                                Text(
+                                  '${_fmtVideoTime(c.value.position)} / '
+                                  '${_fmtVideoTime(c.value.duration)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                                const SizedBox(width: RssSpacing.sm),
+                                Expanded(child: RssVideoProgress(c)),
+                                if (stream != null &&
+                                    stream.qualities.isNotEmpty) ...[
+                                  const SizedBox(width: RssSpacing.sm),
+                                  Builder(
+                                    builder: (anchor) => _barButton(
+                                      icon: Icons.hd_outlined,
+                                      label: '画质',
+                                      onTap: () {
+                                        final box =
+                                            anchor.findRenderObject()
+                                                as RenderBox;
+                                        unawaited(
+                                          _showQualityMenu(
+                                            box.localToGlobal(
+                                              Offset(0, box.size.height),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(width: RssSpacing.sm),
+                                RssVideoVolume(
+                                  session: _session,
+                                  buttonSize: 40,
+                                  iconSize: 22,
+                                  filled: true,
+                                  onInteract: _pokeControls,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showQualityMenu(Offset pos) async {
+    final stream = _session.stream;
+    if (stream == null || stream.qualities.isEmpty) return;
+    final q = await showRowMenu<String>(context, pos, [
+      for (final quality in stream.qualities)
+        rowMenuItem(
+          quality.id.toString(),
+          quality.id == stream.quality
+              ? '${quality.label} · 当前'
+              : quality.label,
+        ),
+    ]);
+    if (!mounted || q == null) return;
+    final id = int.parse(q);
+    if (id == stream.quality) return;
+    await _session.switchQuality(id);
   }
 }
 
