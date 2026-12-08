@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:clock/clock.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
@@ -18,6 +19,15 @@ import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 import 'video_viewer.dart';
+
+final Expando<bool> _readerPointerConsumed = Expando<bool>();
+
+void markReaderPointerConsumed(PointerEvent event) {
+  _readerPointerConsumed[event.original ?? event] = true;
+}
+
+bool readerPointerConsumed(PointerEvent event) =>
+    _readerPointerConsumed[event.original ?? event] ?? false;
 
 class LinkCursorHolder extends ChangeNotifier {
   bool modifierHeld = false;
@@ -1914,10 +1924,17 @@ class _ImageCarousel extends StatefulWidget {
 }
 
 class _ImageCarouselState extends State<_ImageCarousel> {
+  static const int _wheelBurstGapMs = 150;
+
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
   int _index = 0;
   bool _hover = false;
+  double _bandH = 120;
+  DateTime? _lastWheelTs;
+  bool _wheelFlipped = false;
+  double _panDy = 0;
+  bool _panFlipped = false;
 
   @override
   void dispose() {
@@ -1933,6 +1950,58 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       duration: RssMotion.base,
       curve: RssMotion.curve,
     );
+  }
+
+  void _onWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    final down = dy > 0;
+    final target = _index + (down ? 1 : -1);
+    if (target < 0 || target >= widget.images.length) return;
+    markReaderPointerConsumed(event);
+    final now = clock.now();
+    final newBurst =
+        _lastWheelTs == null ||
+        now.difference(_lastWheelTs!) >
+            const Duration(milliseconds: _wheelBurstGapMs);
+    _lastWheelTs = now;
+    if (newBurst) {
+      _wheelFlipped = false;
+    }
+    if (_wheelFlipped) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+      return;
+    }
+    _wheelFlipped = true;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _go(down ? 1 : -1),
+    );
+  }
+
+  void _onPanStart(DragStartDetails details) {
+    _panDy = 0;
+    _panFlipped = false;
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    _panDy += details.delta.dy;
+    if (_panFlipped || _panDy.abs() < _bandH * 0.25) return;
+    final dir = _panDy < 0 ? 1 : -1;
+    final target = _index + dir;
+    if (target < 0 || target >= widget.images.length) return;
+    _panFlipped = true;
+    _go(dir);
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _onPanCancel();
+  }
+
+  void _onPanCancel() {
+    _panDy = 0;
+    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -1954,6 +2023,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
           final h = _displayHeight(i, width);
           if (h > bandH) bandH = h;
         }
+        _bandH = bandH;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1962,155 +2032,181 @@ class _ImageCarouselState extends State<_ImageCarousel> {
               onExit: (_) => setState(() => _hover = false),
               child: SizedBox(
                 height: bandH,
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: PageView.builder(
-                        controller: _page,
-                        itemCount: widget.images.length,
-                        onPageChanged: (i) => setState(() => _index = i),
-                        itemBuilder: (context, i) {
-                          final ref = widget.images[i];
-                          final n = _natural[i];
-                          final targetW = n == null
-                              ? width
-                              : (n.width < width ? n.width : width);
-                          final h = _displayHeight(i, width);
-                          final displayH = n == null
-                              ? 120.0
-                              : targetW * n.height / n.width;
-                          final capped =
-                              n != null && displayH > widget.capHeight;
-                          return GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () {
-                              if (isLinkOpenModifier) {
-                                widget.onOpen(ref.url);
-                                return;
-                              }
-                              widget.onView(widget.startIndex + i);
-                            },
-                            onLongPressStart: (d) => showImageMenu(
-                              context,
-                              d.globalPosition,
-                              ref.url,
-                              onOpen: widget.onOpen,
-                            ),
-                            onSecondaryTapUp: (d) => showImageMenu(
-                              context,
-                              d.globalPosition,
-                              ref.url,
-                              onOpen: widget.onOpen,
-                            ),
-                            child: Center(
-                              child: Hero(
-                                tag: ref.tag,
-                                child: SizedBox(
-                                  width: targetW,
-                                  height: h,
-                                  child: RssFallbackImage(
-                                    url: ref.url,
-                                    width: targetW,
-                                    height: h,
-                                    fit: BoxFit.cover,
-                                    alignment: capped
-                                        ? Alignment.topCenter
-                                        : Alignment.center,
-                                    onNatural: (s) {
-                                      if (!mounted) return;
-                                      final old = _natural[i];
-                                      if (old == null ||
-                                          old.width != s.width ||
-                                          old.height != s.height) {
-                                        setState(() => _natural[i] = s);
-                                      }
-                                    },
-                                    frameBuilder:
-                                        (context, child, frame, sync) {
-                                          if (frame != null) {
-                                            WidgetsBinding.instance
-                                                .addPostFrameCallback(
-                                                  (_) => widget.onLoaded(),
-                                                );
+                child: Listener(
+                  onPointerSignal: _onWheel,
+                  onPointerPanZoomStart: markReaderPointerConsumed,
+                  child: RawGestureDetector(
+                    gestures: {
+                      VerticalDragGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            VerticalDragGestureRecognizer
+                          >(
+                            () => VerticalDragGestureRecognizer()
+                              ..supportedDevices = const {
+                                PointerDeviceKind.trackpad,
+                              },
+                            (r) => r
+                              ..onStart = _onPanStart
+                              ..onUpdate = _onPanUpdate
+                              ..onEnd = _onPanEnd
+                              ..onCancel = _onPanCancel,
+                          ),
+                    },
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: PageView.builder(
+                            controller: _page,
+                            itemCount: widget.images.length,
+                            onPageChanged: (i) => setState(() => _index = i),
+                            itemBuilder: (context, i) {
+                              final ref = widget.images[i];
+                              final n = _natural[i];
+                              final targetW = n == null
+                                  ? width
+                                  : (n.width < width ? n.width : width);
+                              final h = _displayHeight(i, width);
+                              final displayH = n == null
+                                  ? 120.0
+                                  : targetW * n.height / n.width;
+                              final capped =
+                                  n != null && displayH > widget.capHeight;
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (isLinkOpenModifier) {
+                                    widget.onOpen(ref.url);
+                                    return;
+                                  }
+                                  widget.onView(widget.startIndex + i);
+                                },
+                                onLongPressStart: (d) => showImageMenu(
+                                  context,
+                                  d.globalPosition,
+                                  ref.url,
+                                  onOpen: widget.onOpen,
+                                ),
+                                onSecondaryTapUp: (d) => showImageMenu(
+                                  context,
+                                  d.globalPosition,
+                                  ref.url,
+                                  onOpen: widget.onOpen,
+                                ),
+                                child: Center(
+                                  child: Hero(
+                                    tag: ref.tag,
+                                    child: SizedBox(
+                                      width: targetW,
+                                      height: h,
+                                      child: RssFallbackImage(
+                                        url: ref.url,
+                                        width: targetW,
+                                        height: h,
+                                        fit: BoxFit.cover,
+                                        alignment: capped
+                                            ? Alignment.topCenter
+                                            : Alignment.center,
+                                        onNatural: (s) {
+                                          if (!mounted) return;
+                                          final old = _natural[i];
+                                          if (old == null ||
+                                              old.width != s.width ||
+                                              old.height != s.height) {
+                                            setState(() => _natural[i] = s);
                                           }
-                                          return child;
                                         },
-                                    loadingBuilder: (context, child, progress) {
-                                      if (progress == null) return child;
-                                      return Container(
-                                        height: 120,
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: t.surfaceAlt,
-                                          borderRadius: RssRadius.field,
-                                        ),
-                                        child: const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    errorBuilder: (context, error, stack) =>
-                                        imageErrorBadge(context),
+                                        frameBuilder:
+                                            (context, child, frame, sync) {
+                                              if (frame != null) {
+                                                WidgetsBinding.instance
+                                                    .addPostFrameCallback(
+                                                      (_) => widget.onLoaded(),
+                                                    );
+                                              }
+                                              return child;
+                                            },
+                                        loadingBuilder:
+                                            (context, child, progress) {
+                                              if (progress == null) {
+                                                return child;
+                                              }
+                                              return Container(
+                                                height: 120,
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: t.surfaceAlt,
+                                                  borderRadius: RssRadius.field,
+                                                ),
+                                                child: const SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                      ),
+                                                ),
+                                              );
+                                            },
+                                        errorBuilder: (context, error, stack) =>
+                                            imageErrorBadge(context),
+                                      ),
+                                    ),
                                   ),
                                 ),
+                              );
+                            },
+                          ),
+                        ),
+                        Positioned(
+                          top: RssSpacing.sm,
+                          right: RssSpacing.sm,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: RssSpacing.sm,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${_index + 1}/${widget.images.length}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    Positioned(
-                      top: RssSpacing.sm,
-                      right: RssSpacing.sm,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: RssSpacing.sm,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${_index + 1}/${widget.images.length}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
                           ),
                         ),
-                      ),
-                    ),
-                    if (_hover && widget.images.length > 1) ...[
-                      if (_index > 0)
-                        Positioned(
-                          left: RssSpacing.sm,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: _carouselArrow(
-                              icon: Icons.chevron_left,
-                              onTap: () => _go(-1),
+                        if (_hover && widget.images.length > 1) ...[
+                          Positioned(
+                            left: RssSpacing.sm,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: _carouselArrow(
+                                icon: Icons.chevron_left,
+                                enabled: _index > 0,
+                                onTap: () => _go(-1),
+                              ),
                             ),
                           ),
-                        ),
-                      if (_index < widget.images.length - 1)
-                        Positioned(
-                          right: RssSpacing.sm,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: _carouselArrow(
-                              icon: Icons.chevron_right,
-                              onTap: () => _go(1),
+                          Positioned(
+                            right: RssSpacing.sm,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: _carouselArrow(
+                                icon: Icons.chevron_right,
+                                enabled: _index < widget.images.length - 1,
+                                onTap: () => _go(1),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
-                  ],
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2130,19 +2226,27 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     );
   }
 
-  Widget _carouselArrow({required IconData icon, required VoidCallback onTap}) {
+  Widget _carouselArrow({
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
     return MouseRegion(
-      cursor: SystemMouseCursors.click,
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
       child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: 32,
-          height: 32,
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.45),
-            shape: BoxShape.circle,
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.35,
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: Colors.white, size: 20),
           ),
-          child: Icon(icon, color: Colors.white, size: 20),
         ),
       ),
     );

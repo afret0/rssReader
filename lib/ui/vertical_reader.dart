@@ -40,7 +40,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   static const double _commitFraction = 0.25;
   static const int _protectMs = 500;
   static const int _wheelBurstGapMs = 150;
-  static const double _wheelFlipAccumPx = 160;
+  static const double _wheelFlipAccumPx = 480;
 
   final List<ArticleWithFeed> _items = [];
   final Set<String> _seenIds = {};
@@ -397,6 +397,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    if (readerPointerConsumed(event)) return;
     final dy = event.scrollDelta.dy;
     if (dy == 0) return;
     final inner = _innerPosition;

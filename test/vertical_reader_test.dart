@@ -397,6 +397,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 350));
     await wheel(120);
+    await wheel(120);
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-1');
     await wheel(120);
     await tester.pump(const Duration(milliseconds: 400));
@@ -407,6 +409,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-2');
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(120);
+    await wheel(120);
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
@@ -835,6 +839,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 350));
     await wheel(120);
+    await wheel(120);
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-1');
     await wheel(120);
     await tester.pump();
@@ -846,6 +852,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 600));
     await wheel(120);
+    await wheel(120);
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
     await tester.pump();
@@ -862,6 +870,8 @@ void main() {
 
     await tester.pump(const Duration(milliseconds: 600));
     await wheel(-120);
+    await wheel(-120);
+    await wheel(-120);
     expect(store.selectedArticleId, 'mf-3');
     await wheel(-120);
     await tester.pump();
@@ -872,6 +882,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-2');
 
     await tester.pump(const Duration(milliseconds: 600));
+    await wheel(-120);
+    await wheel(-120);
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(-120);
@@ -923,6 +935,8 @@ void main() {
     await tester.pump();
 
     await wheel(120);
+    await wheel(120);
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-1');
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
@@ -932,11 +946,15 @@ void main() {
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
     await wheel(120);
+    await wheel(120);
+    await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
     expect(store.selectedArticleId, 'mf-3');
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
+    await wheel(-120);
+    await wheel(-120);
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-3');
     await wheel(-120);

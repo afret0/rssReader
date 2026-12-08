@@ -522,6 +522,124 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('carousel boundary arrow absorbs tap instead of opening viewer', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.byType(PageView).first));
+    await tester.pump();
+    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+    final arrow = find.byIcon(Icons.chevron_right);
+    expect(arrow, findsOneWidget);
+    final spot = tester.getCenter(arrow);
+    await tester.tapAt(spot);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(arrow, findsOneWidget);
+    await tester.tapAt(spot);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(find.text('2/2'), findsOneWidget);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('wheel over carousel pages images and falls through at end', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '<img src="https://x.example/c.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await _pumpReader(tester, store);
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(PageView).first),
+          scrollDelta: Offset(0, dy),
+        ),
+      );
+      await tester.pump();
+    }
+
+    expect(inner().position.pixels, 0);
+    await wheel(120);
+    await wheel(120);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/3'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+    await tester.pump(const Duration(milliseconds: 350));
+    await wheel(120);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+    await tester.pump(const Duration(milliseconds: 350));
+    await wheel(120);
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+    await _teardown(tester, store);
+  });
+
+  testWidgets('trackpad swipe over carousel pages images not article', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await _pumpReader(tester, store);
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getCenter(find.byType(PageView).first);
+    final gesture = await tester.startGesture(
+      band,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.moveBy(const Offset(0, -60));
+    await gesture.moveBy(const Offset(0, -60));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+  });
+
   testWidgets('vertical reader long-press on image shows menu', (tester) async {
     final store = await _store();
     await _seed(store, '<img src="https://x.example/a.jpg"/>');

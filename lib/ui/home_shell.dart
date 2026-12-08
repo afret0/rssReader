@@ -41,7 +41,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   static const int _flipProtectMs = 500;
   static const int _wheelBurstGapMs = 150;
-  static const double _wheelFlipAccumPx = 160;
+  static const double _wheelFlipAccumPx = 480;
 
   final _globalFocus = FocusNode(debugLabel: 'home');
   final _queryController = TextEditingController();
@@ -206,6 +206,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _onReaderPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    if (readerPointerConsumed(event)) return;
     final dy = event.scrollDelta.dy;
     if (dy == 0 || _panActive) return;
     final scroll = _readerScroll;
@@ -243,6 +244,11 @@ class _HomeShellState extends State<HomeShell> {
   void _onReaderPanStart(PointerPanZoomStartEvent event) {
     _panActive = true;
     _panDy = 0;
+    if (readerPointerConsumed(event)) {
+      _panEdgeDown = false;
+      _panEdgeUp = false;
+      return;
+    }
     final scroll = _readerScroll;
     if (scroll == null || !scroll.hasClients) {
       _panEdgeDown = false;
@@ -255,6 +261,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _onReaderPanUpdate(PointerPanZoomUpdateEvent event) {
+    if (readerPointerConsumed(event)) return;
     _panDy += event.panDelta.dy;
   }
 
