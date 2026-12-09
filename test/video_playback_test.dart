@@ -1046,7 +1046,12 @@ void main() {
   });
 
   group('widget', () {
-    Future<AppStore> seedStore(http.Client client, String html, String link) async {
+    Future<AppStore> seedStore(
+      http.Client client,
+      String html,
+      String link, {
+      String title = 'VideoTitle',
+    }) async {
       final db = AppDb(NativeDatabase.memory());
       final store = AppStore(db, httpClient: client);
       await store.init();
@@ -1062,7 +1067,7 @@ void main() {
         ArticlesCompanion.insert(
           id: 'mf-11',
           feedId: 'f1',
-          title: 'VideoTitle',
+          title: title,
           link: Value(link),
           contentHtml: Value(html),
           publishedAt: 1,
@@ -1922,6 +1927,62 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(VideoLandscapeOverlay), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('landscape overlay bars respect rotated safe area and corners', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      tester.view.physicalSize = const Size(393, 851);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.padding = const FakeViewPadding(top: 44, bottom: 20);
+      tester.view.viewPadding = const FakeViewPadding(top: 44, bottom: 20);
+      addTearDown(tester.view.reset);
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+        title: '很长很长的视频标题' * 12,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.screen_rotation));
+      await tester.pump();
+      await tester.pump();
+      final overlay = find.byType(VideoLandscapeOverlay);
+      Rect rectOf(IconData icon) => tester.getRect(
+        find.descendant(of: overlay, matching: find.byIcon(icon)).first,
+      );
+      final close = rectOf(Icons.close);
+      final exit = rectOf(Icons.screen_rotation);
+      final play = rectOf(Icons.pause);
+      final volume = rectOf(Icons.volume_up);
+      expect(close.top, greaterThanOrEqualTo(44));
+      expect(play.top, greaterThanOrEqualTo(44));
+      expect(exit.bottom, lessThanOrEqualTo(851 - 20));
+      expect(volume.bottom, lessThanOrEqualTo(851 - 20));
+      expect(close.top, closeTo(play.top, 0.01));
+      expect(exit.bottom, closeTo(volume.bottom, 0.01));
+      expect(exit.left, closeTo(close.left, 0.01));
+      expect(volume.left, closeTo(play.left, 0.01));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

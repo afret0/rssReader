@@ -1527,6 +1527,10 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     final safe = MediaQuery.paddingOf(context);
+    final insetLeft = safe.top;
+    final insetRight = safe.bottom;
+    final insetTop = safe.right;
+    final insetBottom = safe.left;
     final c = _controller;
     final stream = _session.stream;
     return CallbackShortcuts(
@@ -1605,9 +1609,9 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                         ),
                       if (_controlsVisible)
                         Positioned(
-                          top: safe.top + RssSpacing.sm,
-                          left: RssSpacing.sm,
-                          right: RssSpacing.sm,
+                          top: insetTop + RssSpacing.sm,
+                          left: insetLeft + RssSpacing.sm,
+                          right: insetRight + RssSpacing.sm,
                           child: Listener(
                             behavior: HitTestBehavior.opaque,
                             onPointerDown: (_) => _pokeControls(),
@@ -1619,18 +1623,18 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                                   label: '关闭',
                                   onTap: widget.onClose,
                                 ),
-                                const Spacer(),
-                                Flexible(
-                                  child: Text(
-                                    widget.ref.label,
-                                    style: const TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: 13,
+                                Expanded(
+                                  child: Center(
+                                    child: Text(
+                                      widget.ref.label,
+                                      style: const TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 13,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                const Spacer(),
                                 _barButton(
                                   icon: Icons.screen_rotation,
                                   label: '退出横屏',
@@ -1644,9 +1648,9 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           c != null &&
                           c.value.isInitialized)
                         Positioned(
-                          left: RssSpacing.sm,
-                          right: RssSpacing.sm,
-                          bottom: safe.bottom + RssSpacing.sm,
+                          left: insetLeft + RssSpacing.sm,
+                          right: insetRight + RssSpacing.sm,
+                          bottom: insetBottom + RssSpacing.sm,
                           child: Listener(
                             behavior: HitTestBehavior.opaque,
                             onPointerDown: (_) => _pokeControls(),
