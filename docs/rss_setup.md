@@ -330,7 +330,7 @@ ssh -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234 '/opt/backup_web
 scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_config_<输出里的时间戳>.tar.gz ~/Downloads/
 ```
 
-包内容（约 6KB）：`docker inspect webdav / couchdb-caddy-1` 全量 JSON（dufs 鉴权规则与完整 run 参数、Caddy 挂载）、`/opt/couchdb/Caddyfile`（**webdav 反代在 couchdb 共享 Caddy 实例里**，不是独立容器）、`/etc/frp/frps.toml` + `frps.service`、`/opt/webdav_uploader.pass`、root crontab 快照、`RESTORE.txt`（恢复顺序：frps → dufs → Caddy → GitHub secrets 重配）。**数据不入包**：`/data/webdav/updates` 由本地 build_release.sh/家里 cron 自动补传、`rssReader_history` 各设备基线重建、img/onenote 属其它应用；TLS 证书 ACME 自动重签。ECS 其它应用（postbaby/couchdb 数据/joplin/gadou/rustdesk/v2raya）不在本包范围。坑：ECS 默认 shell 是 zsh，ssh 命令里 `echo ===X` 触发 equals expansion 整条中止——远端多步操作用 `ssh ... 'bash -s' <<'SCRIPT'`。
+包内容（约 6KB）：`docker inspect webdav / couchdb-caddy-1` 全量 JSON（dufs 鉴权规则与完整 run 参数、Caddy 挂载）、`/opt/couchdb/Caddyfile`（**webdav 反代在 couchdb 共享 Caddy 实例里**，不是独立容器）、`/etc/frp/frps.toml` + `frps.service`、`/opt/webdav_uploader.pass`、root crontab 快照、`RESTORE.txt`（恢复顺序：frps → dufs → Caddy → GitHub secrets 重配）。**数据不入包**：`/data/webdav/updates` 由 CI/家里 cron 自动补传（本地 build_release.sh 应急）、`rssReader_history` 各设备基线重建、img/onenote 属其它应用；TLS 证书 ACME 自动重签。ECS 其它应用（postbaby/couchdb 数据/joplin/gadou/rustdesk/v2raya）不在本包范围。坑：ECS 默认 shell 是 zsh，ssh 命令里 `echo ===X` 触发 equals expansion 整条中止——远端多步操作用 `ssh ... 'bash -s' <<'SCRIPT'`。
 
 ### WebDAV 温备（thunderbot，2026-12-08 拍板）
 
@@ -392,9 +392,9 @@ systemctl daemon-reload && systemctl restart docker && systemctl enable --now cr
 
 ```mermaid
 flowchart LR
-    LOCAL[mac 本地 tool/build_release.sh<br/>mac/apk/web 三端] -->|构建完直传 包+sha256 副文件<br/>uploader 账号| W[ECS dufs<br/>webdav.kekeyuyin.com/updates/]
-    CI[GitHub Actions 仅手动<br/>CI 额度用完已撤下日常触发] -.->|额度恢复后手动跑直传| W
-    GH[GitHub Release ≤1.0.98 旧包] -->|家里服务器 cron */10<br/>走 Clash 慢慢拉+断点续传| S[家里服务器<br/>update_mirror.py]
+    CI[GitHub Actions 四端构建<br/>push pubspec 变化触发] -->|构建完直传 包+sha256 副文件<br/>uploader 账号| W[ECS dufs<br/>webdav.kekeyuyin.com/updates/]
+    LOCAL[mac 本地 tool/build_release.sh<br/>应急通道 mac/apk/web] -.->|CI 不可用时手动跑直传| W
+    GH[GitHub Release] -->|家里服务器 cron */10<br/>走 Clash 慢慢拉+断点续传| S[家里服务器<br/>update_mirror.py]
     S -->|补传缺失资产| W
     W -->|匿名 GET 国内直连| APP[App 更新下载]
     W -->|匿名 GET| DL[收尾 apk 到 ~/Downloads]
@@ -402,9 +402,9 @@ flowchart LR
 
 - **ECS dufs 规则**（webdav 容器，host 网络 `-b 172.19.0.1 -p 5000`，Caddy 反代不动）：主账号 `/:rw` 不变 + `uploader:<密码>@/updates:rw`（专用上传小账号）+ `@/updates:ro,/img:ro`（匿名只读；/img 为公开图床目录，见文末「WebDAV 图床」）。**匿名 PUT 已实测 401、uploader 越界写 403**——上传必须鉴权，匿名可写=任何人能替换设备会自动安装的包（供应链投毒），禁止。凭据位置：ECS `/opt/webdav_uploader.pass`、家里服务器 `/opt/rss/webdav_uploader.env`（均 umask 077）、GitHub secrets `rssReader_webdav_url/user/pass`（仅 CI 可读）；**不入 git**。dufs 加规则要重建容器（`docker inspect` 先取原 `-a` 主账号规则再 run，host 网络/挂载照抄），中断约 5 秒。**dufs 留在 ECS、不迁 thunderbot（2026-12-08 评估后拍板不迁）**：迁移技术上可行（Caddy 反代改指 frp 回程端口、App 零改动、数据仅 ~690MB、ECS 出网上限 800Mbps 不是瓶颈），但 webdav 可用性会绑家里供电/宽带/Windows 重启（onenote 同步、浏览记录、更新镜像三个消费方），ECS 保持 24h 在线；别再提议迁移。同日晚些已建 thunderbot **温备**（standby，不改日常服务形态），见下「WebDAV 温备」节。
 - **目录契约**：`/updates/<纯版本号>/<产物名>` + 随包 `<产物名>.sha256` 副文件（64 位 hex 纯文本），如 `/updates/1.0.72/rssReader_1.0.72.apk{,.sha256}`；**先传包后传副文件，副文件存在=包已传完**（完整性自证，不依赖 GitHub release）。App 镜像探测与收尾 apk 取件优先 GET 副文件→下包→sha256 比对；无副文件的旧包回落「content-length==GitHub asset.size」比对。保留最新 **3** 个版本目录（家里服务器 prune，DELETE 整目录）。
-- **本地直传（2026-12-09 起日常通道，GitHub CI 额度用完撤下）**：`tool/build_release.sh <ver> [mac apk web ...]` 在 mac 宿主构建三端（**windows 跳过**，mac 构建不了）→ MKCOL（405=已存在忽略）+ `curl -T` 包 + `shasum -a 256` 生成副文件再 `curl -T`；凭证 `~/.config/webdav/webdav.env`（按序三值 URL/user/pass，允许空行间隔）。上传走国内直连（ECS 在国内，同家里 cron「WebDAV 国内不走代理」先例）。**单次 -m 900 + 失速保护（60s <10KB/s 即断）+ 重试 2 次**；失败交家里 cron 兜底——但 cron 只拉 GitHub release，**1.0.99 起不再发 release，cron 补不了新版本**，本地上传失败必须重跑脚本查明。CI 直传步（release.yml `Upload to WebDAV mirror`）保留供额度恢复后手动跑：secrets 未配置自动跳过、continue-on-error 不阻塞发布。
+- **CI 直传（日常通道，1.0.102 起恢复）**：release.yml 四端 job 的 `Upload to WebDAV mirror` 步，MKCOL（405=已存在忽略）+ `curl -T` 包 + `sha256sum` 生成副文件再 `curl -T`，`continue-on-error` 不阻塞 GitHub 发布；secrets 未配置自动跳过。**单次尝试 -m 180 + 失速保护（60s <10KB/s 即断）+ 重试 1 次**：实测健康上传 90MB 仅 24s（apk）/13s（dmg），但美国 runner→国内 ECS 偶发跨洋限速（web.zip 曾 14KB/s 爬 15 分钟才断）——慢就快速失败交家里 cron 兜底，别拖住 release job（上传步在 job 内，慢上传=晚发布）。**本地应急通道**：`tool/build_release.sh <ver> [mac apk web ...]` 在 mac 宿主构建三端（**windows 跳过**，mac 构建不了）直传，凭证 `~/.config/webdav/webdav.env`（按序三值 URL/user/pass，允许空行间隔），国内直连（ECS 在国内，同家里 cron「WebDAV 国内不走代理」先例）、单次 -m 900 + 失速保护 + 重试 2 次；**本机 keystore 签名与 CI 不同，应急 apk 覆盖装 CI 签名真机报签名不一致（1.0.99~1.0.101 实证，2026-12-09 曾误判「CI 额度用完」短暂把应急当日常——public 仓 Actions 免费不限量，额度只算私有仓）**；应急上传失败时 cron 只兜 GitHub release 里有的版本，须重跑脚本查明。
 - **家里服务器兜底**（`/opt/rss/update_mirror.py` + cron */10，flock + docker python:3-alpine + `--network host`，img_warm 先例）：拉 `releases?per_page=1`（GitHub 走 Clash `127.0.0.1:1087`，WebDAV 国内**不走代理**）→ 逐资产 HEAD 镜像，缺失才下载（`/opt/rss/update_mirror_cache/` 断点续传，每轮最多 6 次尝试，下不完下轮接着下——「爱慢就慢」）→ PUT → HEAD 复核 → 删缓存 → prune 旧版本。日志 `/opt/rss/update_mirror.log`。**家里 DNS 被 Clash fake-IP 接管（webdav 域名解析成 198.18.x.x，直连必 connection reset，实测）**：docker run 必须带 `--add-host webdav.kekeyuyin.com:121.40.66.234` 钉死真实 ECS IP（国内直连仍成立，ECS 换 IP 要同步改 cron）。手动跑一轮：`flock -n /tmp/update_mirror.lock docker run --rm --network host --add-host webdav.kekeyuyin.com:121.40.66.234 -v /opt/rss:/opt/rss python:3-alpine python /opt/rss/update_mirror.py`。
-- **App 侧**（1.0.69 起；1.0.75 sha256 自证；1.0.80 版本检查也走镜像）：**版本检查先 GET dufs `?json` 列举 `/updates/` 版本目录取最大号，再列举该版本目录、只认「包+`.sha256` 副文件齐全且 size>0」的资产**（副文件在=包完整，上传方先包后副文件）；当前平台无完整包/列举失败/无版本目录→回落 api.github.com latest（1.0.99 起无新 release，回落只命中旧版）；web 恒 GitHub。资产 url 仍指 GitHub download（作下载回落），size 取镜像 listing。下载先 GET 镜像 `<产物名>.sha256` 副文件，有效则 HEAD 包存在即走镜像（**不依赖 release 是否发布/大小**），无副文件回落 HEAD 大小比对，否则/中途失败回落 GitHub 直连（lib/update/update_mirror.dart + SilentUpdateDownload）。收尾 apk 走 `tool/fetch_apk.sh <ver>` 后台轮询：sha256 副文件为权威下包校验，**不等 GitHub release**；旧包无副文件才回落 release asset.size / GitHub 直链断点续传。
+- **App 侧**（1.0.69 起；1.0.75 sha256 自证；1.0.80 版本检查也走镜像）：**版本检查先 GET dufs `?json` 列举 `/updates/` 版本目录取最大号，再列举该版本目录、只认「包+`.sha256` 副文件齐全且 size>0」的资产**（副文件在=包完整，上传方先包后副文件）；当前平台无完整包/列举失败/无版本目录→回落 api.github.com latest；web 恒 GitHub。资产 url 仍指 GitHub download（作下载回落），size 取镜像 listing。下载先 GET 镜像 `<产物名>.sha256` 副文件，有效则 HEAD 包存在即走镜像（**不依赖 release 是否发布/大小**），无副文件回落 HEAD 大小比对，否则/中途失败回落 GitHub 直连（lib/update/update_mirror.dart + SilentUpdateDownload）。收尾 apk 走 `tool/fetch_apk.sh <ver>` 后台轮询：sha256 副文件为权威下包校验，**不等 GitHub release**；旧包无副文件才回落 release asset.size / GitHub 直链断点续传。
 
 ## WebDAV 图床 /img 与 PicGo 上传（2026-12-08）
 
