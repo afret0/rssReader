@@ -13,9 +13,14 @@ if [ ! -f "$envfile" ]; then
   echo "missing webdav env: $envfile" >&2
   exit 1
 fi
-WD_URL="$(sed -n 1p "$envfile" | tr -d '[:space:]')"
-WD_USER="$(sed -n 2p "$envfile" | tr -d '[:space:]')"
-WD_PASS="$(sed -n 3p "$envfile" | tr -d '[:space:]')"
+vals=()
+while IFS= read -r line || [ -n "$line" ]; do
+  line="${line//[[:space:]]/}"
+  if [ -n "$line" ]; then vals+=("$line"); fi
+done < "$envfile"
+WD_URL="${vals[0]:-}"
+WD_USER="${vals[1]:-}"
+WD_PASS="${vals[2]:-}"
 base="${WD_URL%/}"
 if [ -z "$WD_URL" ] || [ -z "$WD_USER" ] || [ -z "$WD_PASS" ]; then
   echo "webdav env incomplete (need url/user/pass lines)" >&2
@@ -28,10 +33,10 @@ mkdir -p "$dist"
 upload() {
   local f="$1" name
   name="$(basename "$f")"
-  curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$base/$ver/" || true
-  curl -fsS -m 900 --speed-time 60 --speed-limit 10240 --retry 2 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$base/$ver/$name"
+  curl -fsS -m 60 --noproxy '*' -u "$WD_USER:$WD_PASS" -X MKCOL "$base/$ver/" || true
+  curl -fsS -m 900 --noproxy '*' --speed-time 60 --speed-limit 10240 --retry 2 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$base/$ver/$name"
   shasum -a 256 "$f" | awk '{print $1}' > "$f.sha256"
-  curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$base/$ver/$name.sha256"
+  curl -fsS -m 60 --noproxy '*' -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$base/$ver/$name.sha256"
   echo "uploaded $name + sha256"
 }
 
