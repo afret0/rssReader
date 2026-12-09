@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
+import 'data/bili_manifest.dart';
 import 'state/app_store.dart';
 import 'state/bg_state.dart';
 import 'synthetic_paste.dart';
@@ -37,6 +38,7 @@ Future<void> main() async {
   await bg.init();
   await setupWindow(read: db.readSetting, write: db.writeSetting);
   await cleanupOldUpdatePackages();
+  await cleanupStaleBiliManifests();
   runApp(RssApp(store: store, prefs: DbUpdatePrefs(db), bg: bg));
 }
 
