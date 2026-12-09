@@ -60,6 +60,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.cron` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本、crontab（每 10 分钟，238 号源）与运行日志 |
 | `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
 | `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
+| `rfi_backfill.py` / `rfi_backfill.log` / `rfi_backfill_ids.txt` | RFI 239 号源存量全文回填脚本、日志与已更新 id 清单（2026-12-09 一次性跑完：66/66 更新，ids 供抬 changed_at 用） |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 | `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）；镜像升级 hash 变要重打 |
@@ -167,7 +168,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | --- | --- |
 | `https://feeds.bbci.co.uk/zhongwen/trad/rss.xml` | BBC 中文（官方仅剩繁体：simp RSS 已 301 到 trad，`?variant=`/`?edition=`/`index.xml` 变体全部同样重定向，2026-12-08 实测；订阅走服务器转简的 238 号源，见「BBC 中文简体」节） |
 | `https://www.ithome.com/rss/` | IT之家·最新（233 号源，news，2026-12-08）。官方 RSS 60 条全文，与 app「最新」tab 逐条一致且不含辣品广告；无需 RSSHub |
-| `https://www.rfi.fr/cn/rss` | 法广 RFI 中文（239 号源，news，2026-12-08）。官方 feed 30 条**只给 60~210 字导语摘要**（无「阅读全文」截断标记，App 取全文按钮不会显示），已开 per-feed `crawler:true`（210 号先例）刮原页全文——30/30 全文 342~3123 字、全带图，尾部「订阅/下载App」模板噪音同 210 属可接受；图片走 Miniflux 代理+imgcache 公网 200 实测（s.rfi.fr 国内直连不通）。探测坑：rfi.fr 国内直连不通，家里服务器裸 curl 不带代理必 `http:000`，测源要 `-x http://127.0.0.1:1087`（Miniflux 抓取本身走 Clash env 不受影响） |
+| `https://www.rfi.fr/cn/rss` | 法广 RFI 中文（239 号源，news，2026-12-08）。官方 feed 30 条**只给 60~210 字导语摘要**（无「阅读全文」截断标记，App 取全文按钮不会显示），per-feed `crawler:true` + `scraper_rules` 精修（2026-12-09 修「正文刮成相关新闻列表」，见「RFI 法广」节；裸 crawler 赌 readability 选块会劣化）；图片走 Miniflux 代理+imgcache 公网 200 实测（s.rfi.fr 国内直连不通）。探测坑：rfi.fr 国内直连不通，家里服务器裸 curl 不带代理必 `http:000`，测源要 `-x http://127.0.0.1:1087`（Miniflux 抓取本身走 Clash env 不受影响）；**别加浏览器 UA——RFI 对浏览器/Googlebot UA 回 403，Miniflux UA/空 UA 才 200**（与图床 UA 规矩相反） |
 | `https://www.foreverblog.cn/daily.xml` | 十年之约·今天读什么（240 号源，杂货铺，2026-12-08）。对应 `daily.html` 编辑精选栏目：每天凌晨从成员博客新文里挑几篇，feed 正文 = 编辑推荐摘要 + 原文引句，**2026-12-08 已开 crawler 抓原页全文**（见「博客聚合源全文」节）。条目链接是 `daily/read/<期>/<条目>/rss` 302 跳原博客（实测），guid = 原博客 URL（isPermaLink=true）。首拉 64 条。全部最新文章页 `feeds.html` 无 RSS，RSSHub 也无 foreverblog 路由，官方 feed 仅此一个 |
 | `https://blogtalk.org/feed.xml` | 博客说·推荐文章（241 号源，杂货铺，2026-12-08）。中文独立博客推荐聚合（200+ 博客，基于博友圈代码），100 条推荐池（pubDate 跨 2024-10 至今，非滚动最新窗口、更新慢），feed 正文 = 原文长节选，**2026-12-08 已开 crawler**（见「博客聚合源全文」节），链接 `/go?link=` 302 跳原博客（实测）。**feed 自带标题是「博友圈 - 推荐文章聚合」**（同源代码未改名），与 boyouquan.com 撞名——POST /v1/feeds 不接受 title 字段（创建时被 feed 标题覆盖），需创建后 `PUT /v1/feeds/<id>` 改题；自定义标题强刷后保留（实测）。`?sort=latest` 是全站最新（日均数百篇，未订） |
 | `https://www.blogsclub.org/feed.xml?sort=pick` | BlogsClub·每月拾光（242 号源，杂货铺，2026-12-08）。博客俱乐部的**月度编辑精选**，feed 给长节选、**2026-12-08 已开 crawler**（见「博客聚合源全文」节）、`/jump?id=` 302 跳原博客（实测），首拉 193 条（历史精选累积）。同站另有 `?sort=time`（全站最新）/`?sort=hot`/`?sort=month_hot`（30 天热榜）/`?sort=topic&topic=<id>`（话题），见其 rss_service.html。同类站盘点（2026-05 suiyan.cc）：博友圈 `boyouquan.com/feed.xml` 推荐 50 条可订未订；BlogFinder `bf.zzxworld.com/feed.xml` 正文仅标题无节选（未订）；开往/好站网/有个站/琅琊榜/zh-blogs 无聚合 RSS；寻我/积薪/川流已关闭 |
@@ -250,8 +251,17 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - 开 crawler **不回填旧文**：逐条 `GET /v1/entries/<id>/fetch-content?update_content=true`（不改已读状态），完成后必须抬 changed_at 让设备增量重拉：`UPDATE entries SET changed_at=now() WHERE feed_id=210 AND length(content)>1000`（2026-12-07 已对全部 10 篇执行，458~497 字符摘要 → 1.4万~4.8万全文）。
 - **不带 `update_content` 参数的 fetch-content 是只读试抓**（不落库），可先验证 readability 对该站有效再批量执行。
 - **fetch-content 不补相对地址**（上游行为，2026-12-07 实测）：readability 原页里的 `<img src="/x.jpg">`、`//cdn/x.jpg` 原样落库，Miniflux 代理改写只处理绝对地址 → 相对地址图在客户端必坏（代理请求都发不出去）。App 1.0.48 起 `parseHtmlBlocks` 以 articleLink 为 base 把 img src / video poster / 链接 href 补成绝对地址（协议相对补 https），服务器无需处理。
-- 刮回的全文尾部带主题模板的「邮件订阅/补货通知/未经允许不得转载」boilerplate，readability 默认规则去不掉，属可接受噪音；要精修再配 per-feed `scraper_rules`。
+- 刮回的全文尾部带主题模板的「邮件订阅/补货通知/未经允许不得转载」boilerplate，readability 默认规则去不掉，属可接受噪音；要精修再配 per-feed `scraper_rules`（239 号 RFI 先例见「RFI 法广」节）。
 - App 1.0.44 起 `[…]` 也列入截断标记（`html_plain.dart truncationMarkers`），此类摘要文章阅读页会显示「获取全文」按钮兜底；服务器开了 crawler 的源通常用不到。
+
+### RFI 法广：正文刮成「相关新闻」列表，scraper_rules 精修（2026-12-09，239 号源）
+
+症状 = 阅读页只有「别的文章标题链接 + 关键词行」堆叠（`m-item-list-article` 列表块：缩略图+h2 标题+标签），本篇正文缺失。2026-12-08 开裸 crawler 时初验 30/30 全文，2026-12-09 全部 66 条劣化成列表块——**readability 选块不可赌，初验通过 ≠ 稳定**：真正文在 `.t-content__body`，但同容器混着广告插页（`m-interstitial`，「广告/继续浏览后续」按钮）与两个自我推广块（`o-self-promo`，newsletter/App 下载），本篇段落短，readability 转而选中页尾的相关新闻列表。
+
+- **修法 = per-feed `scraper_rules` 确定性选块**（`PUT /v1/feeds/239`，返回 201）：`.t-content__main-media, .t-content__chapo, .t-content__body > p, .t-content__body > figure, .t-content__body > h2, .t-content__body > h3, .t-content__body > ul, .t-content__body > ol, .t-content__body > blockquote`——主图+导语+正文直接子块；**`>` 子选择器排除广告插页与自我推广**（都是嵌套 div，`> p` 不会命中它们的内层 p）。修后试抓 = 主图（含图注）+导语+全文段落，无列表/广告/推广。
+- Miniflux 规则实现 = goquery `Find(rules)` 取 OuterHtml 拼接（源码核实，**无 remove 语法**，靠选择器排除）；sanitizer 会剥 class 属性，**库里不能用 class 名区分新旧内容**，回填脚本要自己记已更新 id 清单再按 id 抬 changed_at。
+- **RFI 边缘保护是 UA 闸，方向与图床相反**：Clash 出口下 Chrome/Googlebot UA → 403「Access denied」（France Medias Monde 保护页，641 字节），**Miniflux 自身 UA / 空 UA → 200 完整页**。探测原页别顺手加浏览器 UA（那是 img_warm 对 Cloudflare 图床的规矩，这里正好反过来）。
+- 存量回填 `rfi_backfill.py`：先只读试抓，守卫 = 纯文本 ≥80 字且 `<h2` ≤2（列表块 ~10 个 h2、正文极少小标题）才 `update_content=true` 落库——**长度对比守卫（240 先例）不适用此源**：旧列表块 HTML 28KB 比新正文还长。66/66 更新后 `UPDATE entries SET changed_at=now() WHERE id IN (<ids>)` 让设备增量重拉。
 
 ### 博客聚合源全文：crawler + wp-json 兜底（2026-12-08，240/241/242 号源）
 
