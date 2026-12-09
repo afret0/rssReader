@@ -81,6 +81,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 - Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
 - **`MEDIA_PROXY_MODE=all`（2026-12-07 起）**：所有图片（http+https）在 API 读取时改写成 proxy URL，配合 nginx 磁盘缓存实现「云端抓一次、多端秒开」。改 mode 或密钥后旧文不会自动重拉，需抬 changed_at（本次执行 `UPDATE entries SET changed_at=now() WHERE created_at > now() - interval '90 days' AND content ~ '<img'`，2573 篇，与 App 本地 90 天保留窗对齐）。
+- **文章最长保存 180 天（2026-12-09 拍板）**：`CLEANUP_ARCHIVE_READ_DAYS="180"` + `CLEANUP_ARCHIVE_UNREAD_DAYS="180"` 显式配置（此前无显式配置走 Miniflux 默认：已读 60 天删、未读 180 天删；现统一已读未读都 180 天）。清理语义（2.3.6 源码 `storage.ArchiveEntries` 核实）：按 `status + created_at < now() - interval` 删，判据是**服务器入库时间**（=App 侧 fetchedAt 计时起点，非发布时间）；**starred（收藏中）与已分享条目豁免不删**；删除记 tombstone 不会被重新抓回；每 24h 一轮（`CLEANUP_FREQUENCY_HOURS` 默认）、每轮每状态最多 10000 行（`CLEANUP_ARCHIVE_BATCH_SIZE` 默认）。App 本地缓存仍按 90 天独立清理不变，服务器 180 天是权威保留上限。改配置后 `docker compose up -d miniflux` 重建容器生效（备份 `compose.yaml.bak-20261209`）。
 
 ## 图片代理与磁盘缓存（2026-12-07）
 
