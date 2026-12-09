@@ -74,6 +74,7 @@ class MinifluxPuller {
   static const cursorKey = 'miniflux.cursorMs';
   static const starBackfillKey = 'miniflux.starBackfilled';
   static const starRetentionDaysKey = 'star.retentionDays';
+  static const lossProtectKey = 'sync.lossProtect';
   static const boundSkewMs = 60 * 1000;
   static const maxEntryPages = 500;
   static const maxScopePages = 100;
@@ -87,10 +88,16 @@ class MinifluxPuller {
     final before = await db.allFeeds();
     final serverFeeds = await client.listFeeds();
     final liveServerIds = serverFeeds.map((f) => f.id).toSet();
-    for (final f in before) {
-      if (!liveServerIds.contains(f.serverId)) {
-        await db.deleteFeed(f.id);
-        debugPrint('done, 镜像删除服务器已移除的源, serverId: ${f.serverId}');
+    final lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
+    if (lossProtect && serverFeeds.isEmpty && before.isNotEmpty) {
+      debugPrint('skip, 服务器订阅列表为空但本地有镜像, 保护开启不删除本地, '
+          'localFeeds: ${before.length}');
+    } else {
+      for (final f in before) {
+        if (!liveServerIds.contains(f.serverId)) {
+          await db.deleteFeed(f.id);
+          debugPrint('done, 镜像删除服务器已移除的源, serverId: ${f.serverId}');
+        }
       }
     }
     final localByServerId = {

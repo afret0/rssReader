@@ -112,6 +112,7 @@ void main() {
     await puller.pull(client);
     expect(await db.allFeeds(), isNotEmpty);
 
+    await db.writeSetting(MinifluxPuller.lossProtectKey, 'false');
     server.feeds.remove(fid);
     server.entries.clear();
     final summary = await puller.pull(client);
@@ -126,6 +127,43 @@ void main() {
     final mirrored = await db.allFeeds();
     expect(mirrored.single.id, 'mf-$readded');
     expect((await db.articlesPage()).single.article.title, '新');
+  });
+
+  test('空订阅列表默认保护: 本地镜像与文章原样保留', () async {
+    final fid = server.addFeed(url: 'https://e.com/f', title: '源A');
+    server.addEntry(feedId: fid, title: '一文');
+    await puller.pull(client);
+    expect(await db.allFeeds(), hasLength(1));
+
+    server.feeds.remove(fid);
+    server.entries.clear();
+    final summary = await puller.pull(client);
+
+    expect(summary.serverFeeds, 0);
+    expect(await db.allFeeds(), hasLength(1));
+    expect((await db.articlesPage()).single.article.title, '一文');
+
+    final readded = server.addFeed(url: 'https://e.com/f', title: '源A');
+    server.addEntry(feedId: readded, title: '恢复');
+    await puller.pull(client);
+    expect((await db.allFeeds()).single.serverId, readded);
+  });
+
+  test('保护开启非空列表部分移除照常镜像删除', () async {
+    final keep = server.addFeed(url: 'https://keep.com/f', title: '留');
+    final drop = server.addFeed(url: 'https://drop.com/f', title: '删');
+    server.addEntry(feedId: keep, title: '留文');
+    server.addEntry(feedId: drop, title: '删文');
+    await puller.pull(client);
+    expect(await db.allFeeds(), hasLength(2));
+
+    server.feeds.remove(drop);
+    server.entries.removeWhere((_, e) => e['feed_id'] == drop);
+    await puller.pull(client);
+
+    final mirrored = await db.allFeeds();
+    expect(mirrored.single.serverId, keep);
+    expect((await db.articlesPage()).single.article.title, '留文');
   });
 
   test('entries of unknown feeds are skipped', () async {

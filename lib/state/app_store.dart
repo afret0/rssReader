@@ -72,6 +72,7 @@ class AppStore extends ChangeNotifier {
   static const biliSessdataAtKey = 'bili.sessdataAt';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
+  static const lossProtectKey = MinifluxPuller.lossProtectKey;
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -105,6 +106,7 @@ class AppStore extends ChangeNotifier {
   double get videoLastVolume => _videoLastVolume;
   String biliSessdata = '';
   bool imageProxyEnabled = true;
+  bool lossProtect = true;
   int starRetentionDays = starRetentionDefaultDays;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
   String minifluxBaseUrl = '';
@@ -254,6 +256,7 @@ class AppStore extends ChangeNotifier {
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
     imageProxyEnabledNotifier.value = imageProxyEnabled;
+    lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
     starRetentionDays =
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
@@ -1389,6 +1392,13 @@ class AppStore extends ChangeNotifier {
     imageProxyEnabledNotifier.value = enabled;
     await db.writeSetting(imageProxyEnabledKey, '$enabled');
     _safeNotify();
+  }
+
+  Future<void> setLossProtect(bool enabled) async {
+    lossProtect = enabled;
+    await db.writeSetting(lossProtectKey, '$enabled');
+    _safeNotify();
+    debugPrint('done, 远端丢失保护更新, lossProtect: $enabled');
   }
 
   Future<void> setStarRetentionDays(int days) async {

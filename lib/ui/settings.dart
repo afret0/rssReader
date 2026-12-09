@@ -412,6 +412,19 @@ class _SettingsPageState extends State<SettingsPage> {
             style: TextStyle(fontSize: 13, color: t.inkMuted),
           ),
         ),
+        SwitchListTile(
+          title: Text(
+            '远端丢失保护',
+            style: TextStyle(fontSize: 13, color: t.ink),
+          ),
+          subtitle: Text(
+            '服务器订阅列表突然为空时绝不清空本地镜像与文章；关闭后按服务器原样同步',
+            style: TextStyle(fontSize: 12, color: t.inkMuted),
+          ),
+          value: store.lossProtect,
+          onChanged: store.setLossProtect,
+          contentPadding: EdgeInsets.zero,
+        ),
       ]),
       _card(context, '订阅管理', [
         _row(

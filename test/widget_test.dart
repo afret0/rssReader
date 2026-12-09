@@ -6,7 +6,9 @@ import 'package:rss_reader/data/bg_theme.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/bg_state.dart';
+import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/shell_background.dart';
+import 'package:rss_reader/ui/theme.dart';
 
 void main() {
   testWidgets('app boots into empty home shell', (tester) async {
@@ -95,6 +97,39 @@ void main() {
     expect(bg.themeId, shellBgCeladon);
     expect(await db.readSetting(bgThemeSettingKey), shellBgCeladon);
     bg.dispose();
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('远端丢失保护缺省开, 设置页关闭落库', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    expect(store.lossProtect, isTrue);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+    final tile = find.widgetWithText(SwitchListTile, '远端丢失保护');
+    await tester.scrollUntilVisible(
+      tile,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(SettingsPage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.tap(tile);
+    await tester.pump();
+    expect(store.lossProtect, isFalse);
+    expect(await db.readSetting(AppStore.lossProtectKey), 'false');
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
