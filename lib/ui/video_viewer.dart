@@ -740,6 +740,9 @@ class _VideoBlockState extends State<VideoBlock>
                       children: [
                         RssFallbackImage(
                           url: poster,
+                          cacheWidth:
+                              (avail * MediaQuery.devicePixelRatioOf(context))
+                                  .ceil(),
                           width: width,
                           height: height,
                           fit: BoxFit.cover,

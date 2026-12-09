@@ -34,6 +34,7 @@ class RssFallbackImage extends StatefulWidget {
   final Widget Function(BuildContext, Object, StackTrace?)? errorBuilder;
   final void Function(String url)? onUrlChanged;
   final void Function(Size natural)? onNatural;
+  final int? cacheWidth;
   const RssFallbackImage({
     super.key,
     required this.url,
@@ -46,6 +47,7 @@ class RssFallbackImage extends StatefulWidget {
     this.errorBuilder,
     this.onUrlChanged,
     this.onNatural,
+    this.cacheWidth,
   });
 
   @override
@@ -153,6 +155,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     return Image.network(
       _activeUrl,
       headers: imageRequestHeaders(_activeUrl),
+      cacheWidth: widget.cacheWidth,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,

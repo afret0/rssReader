@@ -1842,6 +1842,7 @@ class _ImageBlockState extends State<_ImageBlock> {
           height: boxH,
           child: RssFallbackImage(
             url: widget.url,
+            cacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).ceil(),
             width: targetW,
             height: boxH,
             fit: BoxFit.cover,
@@ -2139,6 +2140,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                       height: h,
                                       child: RssFallbackImage(
                                         url: ref.url,
+                                        cacheWidth:
+                                            (width *
+                                                    MediaQuery.devicePixelRatioOf(
+                                                      context,
+                                                    ))
+                                                .ceil(),
                                         width: targetW,
                                         height: h,
                                         fit: BoxFit.cover,

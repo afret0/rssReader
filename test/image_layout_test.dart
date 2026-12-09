@@ -70,6 +70,10 @@ Future<void> _pumpReader(WidgetTester tester, AppStore store) async {
     ),
   );
   await tester.pump();
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 100)),
+  );
+  await tester.pump();
 }
 
 Future<void> _teardown(WidgetTester tester, AppStore store) async {
@@ -248,6 +252,30 @@ void main() {
     final box = tester.getSize(find.byType(RssFallbackImage));
     expect(box.width, 20);
     expect(box.height, 10);
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('large image decodes at display width, layout unchanged', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final big = await _png(tester, 1200, 600);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(big);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/big.png"/>');
+    await _warm(tester, 'https://x.example/big.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final box = tester.getSize(find.byType(RssFallbackImage));
+    final raw = tester.widget<RawImage>(find.byType(RawImage));
+    expect(raw.image!.width, box.width.ceil());
+    expect(raw.image!.width, lessThan(1200));
+    expect(box.height, closeTo(box.width / 2, 0.5));
     debugNetworkImageHttpClientProvider = null;
     await _teardown(tester, store);
   });
@@ -776,6 +804,10 @@ void main() {
     await _pumpReader(tester, store);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
     final image = find.descendant(
       of: find.byType(VideoBlock),
       matching: find.byType(RssFallbackImage),

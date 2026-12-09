@@ -41,10 +41,14 @@ Future<void> _seedImage(AppStore store, String src) async {
   await store.openArticle('mf-11');
 }
 
-String _imageUrl(WidgetTester tester) {
+NetworkImage _imageNetwork(WidgetTester tester) {
   final img = tester.widget<Image>(find.byType(Image));
-  return (img.image as NetworkImage).url;
+  var provider = img.image;
+  if (provider is ResizeImage) provider = provider.imageProvider;
+  return provider as NetworkImage;
 }
+
+String _imageUrl(WidgetTester tester) => _imageNetwork(tester).url;
 
 Future<void> _pumpUntilUrl(WidgetTester tester, String url) async {
   for (var i = 0; i < 20; i++) {
@@ -189,7 +193,7 @@ void main() {
     await _pumpUntilUrl(tester, 'https://img.toto.im/large/retry.jpg');
     await _pumpUntilUrl(tester, 'https://wx1.sinaimg.cn/orj360/retry.jpg');
     expect(
-      (tester.widget<Image>(find.byType(Image)).image as NetworkImage).headers,
+      _imageNetwork(tester).headers,
       {'Referer': 'https://weibo.com/'},
     );
     await _pumpUntilUrl(tester, 'https://wx2.sinaimg.cn/orj360/retry.jpg');
