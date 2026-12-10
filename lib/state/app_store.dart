@@ -73,6 +73,8 @@ class AppStore extends ChangeNotifier {
   static const weiboCookieKey = 'weibo.cookie';
   static const weiboCookieAtKey = 'weibo.cookieAt';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
+  static const imageLoadModeKey = 'image.loadMode';
+  static const imageHedgeSecondsKey = 'image.hedgeSeconds';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
   static const scopeKindKey = 'scope.kind';
@@ -108,7 +110,8 @@ class AppStore extends ChangeNotifier {
   double get videoLastVolume => _videoLastVolume;
   String biliSessdata = '';
   String weiboCookie = '';
-  bool imageProxyEnabled = true;
+  ImageLoadMode imageLoadMode = ImageLoadMode.race;
+  int imageHedgeSeconds = imageHedgeDefaultSeconds;
   bool lossProtect = true;
   int starRetentionDays = starRetentionDefaultDays;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
@@ -258,9 +261,17 @@ class AppStore extends ChangeNotifier {
     videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     weiboCookie = (await db.readSetting(weiboCookieKey)) ?? '';
-    imageProxyEnabled =
-        (await db.readSetting(imageProxyEnabledKey)) != 'false';
-    imageProxyEnabledNotifier.value = imageProxyEnabled;
+    final storedLoadMode = await db.readSetting(imageLoadModeKey);
+    imageLoadMode = ImageLoadMode.values.asNameMap()[storedLoadMode] ??
+        ((await db.readSetting(imageProxyEnabledKey)) == 'false'
+            ? ImageLoadMode.direct
+            : ImageLoadMode.race);
+    imageLoadModeNotifier.value = imageLoadMode;
+    imageHedgeSeconds =
+        (int.tryParse(await db.readSetting(imageHedgeSecondsKey) ?? '') ??
+                imageHedgeDefaultSeconds)
+            .clamp(imageHedgeMinSeconds, imageHedgeMaxSeconds);
+    imageHedgeSecondsNotifier.value = imageHedgeSeconds;
     lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
     starRetentionDays =
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
@@ -1409,10 +1420,18 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setImageProxyEnabled(bool enabled) async {
-    imageProxyEnabled = enabled;
-    imageProxyEnabledNotifier.value = enabled;
-    await db.writeSetting(imageProxyEnabledKey, '$enabled');
+  Future<void> setImageLoadMode(ImageLoadMode mode) async {
+    imageLoadMode = mode;
+    imageLoadModeNotifier.value = mode;
+    await db.writeSetting(imageLoadModeKey, mode.name);
+    _safeNotify();
+  }
+
+  Future<void> setImageHedgeSeconds(int seconds) async {
+    final clamped = seconds.clamp(imageHedgeMinSeconds, imageHedgeMaxSeconds);
+    imageHedgeSeconds = clamped;
+    imageHedgeSecondsNotifier.value = clamped;
+    await db.writeSetting(imageHedgeSecondsKey, '$clamped');
     _safeNotify();
   }
 

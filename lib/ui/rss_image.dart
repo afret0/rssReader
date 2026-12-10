@@ -75,22 +75,28 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     _activeUrl = resolveImageTierUrl(widget.url, widget.tier);
     _fallbackL = imageTierFallbackL(widget.url, widget.tier);
     _armHedge();
-    imageProxyEnabledNotifier.addListener(_onProxyModeChanged);
+    imageLoadModeNotifier.addListener(_onLoadModeChanged);
+    imageHedgeSecondsNotifier.addListener(_onHedgeSecondsChanged);
   }
 
   @override
   void dispose() {
     _cancelHedge();
-    imageProxyEnabledNotifier.removeListener(_onProxyModeChanged);
+    imageLoadModeNotifier.removeListener(_onLoadModeChanged);
+    imageHedgeSecondsNotifier.removeListener(_onHedgeSecondsChanged);
     super.dispose();
   }
 
   void _armHedge() {
     if (kIsWeb || _settled) return;
+    if (imageLoadModeNotifier.value != ImageLoadMode.race) return;
     final proxyUrl = widget.url;
-    if (!isSinaTierUrl(_activeUrl)) return;
-    if (!_fallbackL.contains(proxyUrl)) return;
-    _hedgeTimer = Timer(sinaHedgeDelay, _startHedge);
+    if (_activeUrl == proxyUrl) return;
+    if (_fallbackL.indexOf(proxyUrl) < _attempt) return;
+    _hedgeTimer = Timer(
+      Duration(seconds: imageHedgeSecondsNotifier.value),
+      _startHedge,
+    );
   }
 
   void _cancelHedge() {
@@ -110,7 +116,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     if (!mounted || _settled) return;
     final url = widget.url;
     developer.log(
-      'skip, sinaimg 直连 ${sinaHedgeDelay.inSeconds}s 未出图并行拉服务器缓存, url: $_activeUrl, hedge: $url',
+      'skip, 直连 ${imageHedgeSecondsNotifier.value}s 未出图并行拉服务器缓存, url: $_activeUrl, hedge: $url',
     );
     final network = NetworkImage(url, headers: imageRequestHeaders(url));
     final ImageProvider provider = widget.cacheWidth == null
@@ -144,9 +150,14 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     stream.addListener(listener);
   }
 
-  void _onProxyModeChanged() {
+  void _onLoadModeChanged() {
     final resolved = resolveImageTierUrl(widget.url, widget.tier);
-    if (resolved == _activeUrl) return;
+    if (resolved == _activeUrl) {
+      _cancelHedge();
+      _fallbackL = imageTierFallbackL(widget.url, widget.tier);
+      _armHedge();
+      return;
+    }
     _cancelHedge();
     setState(() {
       _activeUrl = resolved;
@@ -158,6 +169,12 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     });
     _armHedge();
     _notifyUrl();
+  }
+
+  void _onHedgeSecondsChanged() {
+    if (_hedgeTimer == null) return;
+    _cancelHedge();
+    _armHedge();
   }
 
   @override

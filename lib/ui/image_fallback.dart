@@ -2,10 +2,22 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-final ValueNotifier<bool> imageProxyEnabledNotifier = ValueNotifier<bool>(true);
+enum ImageLoadMode { direct, proxy, race }
+
+final ValueNotifier<ImageLoadMode> imageLoadModeNotifier =
+    ValueNotifier<ImageLoadMode>(ImageLoadMode.race);
+final ValueNotifier<int> imageHedgeSecondsNotifier = ValueNotifier<int>(
+  imageHedgeDefaultSeconds,
+);
+
+bool get imageDirectFirst {
+  final mode = imageLoadModeNotifier.value;
+  if (mode == ImageLoadMode.direct) return true;
+  return mode == ImageLoadMode.race && !kIsWeb;
+}
 
 String resolveImageUrl(String url) {
-  if (imageProxyEnabledNotifier.value) return url;
+  if (!imageDirectFirst) return url;
   return minifluxProxyOriginUrl(url) ?? url;
 }
 
@@ -81,7 +93,9 @@ enum RssImageTier { display, thumb, full }
 
 const sinaDisplayTier = 'mw690';
 const sinaThumbTier = 'orj360';
-const sinaHedgeDelay = Duration(seconds: 2);
+const imageHedgeDefaultSeconds = 2;
+const imageHedgeMinSeconds = 1;
+const imageHedgeMaxSeconds = 10;
 
 final _sinaTierPattern = RegExp(
   r'^(mw\d+|large|orj\d+|thumb\d+|bmiddle|small|square)$',
@@ -106,7 +120,7 @@ String? sinaTierUrl(String url, String tier) {
 
 String resolveImageTierUrl(String url, RssImageTier tier) {
   final base = minifluxProxyOriginUrl(url) ?? url;
-  if (kIsWeb || !isSinaTierUrl(base)) return resolveImageUrl(url);
+  if (!imageDirectFirst || !isSinaTierUrl(base)) return resolveImageUrl(url);
   return switch (tier) {
     RssImageTier.display => sinaTierUrl(base, sinaDisplayTier)!,
     RssImageTier.thumb => sinaTierUrl(base, sinaThumbTier)!,
@@ -117,11 +131,22 @@ String resolveImageTierUrl(String url, RssImageTier tier) {
 List<String> imageTierFallbackL(String url, RssImageTier tier) {
   final resolved = resolveImageTierUrl(url, tier);
   final origin = minifluxProxyOriginUrl(url);
-  if (kIsWeb || origin == null || !isSinaTierUrl(origin)) {
-    return imageUrlFallbackL(resolved);
+  final mode = imageLoadModeNotifier.value;
+  if (kIsWeb || origin == null) return imageUrlFallbackL(resolved);
+  if (mode == ImageLoadMode.direct) {
+    return [
+      if (isSinaTierUrl(origin) && resolved != origin) origin,
+      ..._mirrorVariantL(origin),
+    ];
   }
-  return [
-    if (resolved != origin) origin,
-    if (url != resolved && url != origin) url,
-  ];
+  if (mode == ImageLoadMode.proxy) {
+    return [origin, ..._mirrorVariantL(origin)];
+  }
+  if (isSinaTierUrl(origin)) {
+    return [
+      if (resolved != origin) origin,
+      if (url != resolved && url != origin) url,
+    ];
+  }
+  return [url, ..._mirrorVariantL(origin)];
 }

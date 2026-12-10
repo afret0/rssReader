@@ -15,6 +15,7 @@ import '../update/update_prefs.dart';
 import 'bili_login_dialog.dart';
 import 'feed_manage_page.dart';
 import 'group_manage_page.dart';
+import 'image_fallback.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 import 'weibo_login_dialog.dart';
@@ -38,6 +39,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _scale;
   late double _articleSize;
   late double _starDays;
+  late double _hedgeSecs;
   final _focus = FocusNode();
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
@@ -65,6 +67,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _scale = store.fontScale;
     _articleSize = store.articleFontSize;
     _starDays = store.starRetentionDays.toDouble();
+    _hedgeSecs = store.imageHedgeSeconds.toDouble();
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
@@ -358,19 +361,45 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: store.setVideoAutoplay,
             contentPadding: EdgeInsets.zero,
           ),
-        SwitchListTile(
-          title: Text(
-            '图片走服务器缓存',
+        _row(
+          context,
+          '图片加载',
+          DropdownButton<String>(
+            value: store.imageLoadMode.name,
+            isExpanded: true,
+            underline: const SizedBox.shrink(),
             style: TextStyle(fontSize: 13, color: t.ink),
+            dropdownColor: t.surface,
+            items: const [
+              DropdownMenuItem(value: 'direct', child: Text('直连图床')),
+              DropdownMenuItem(value: 'proxy', child: Text('走服务器缓存')),
+              DropdownMenuItem(value: 'race', child: Text('直连优先，缓存竞速')),
+            ],
+            onChanged: (v) {
+              final mode = ImageLoadMode.values.asNameMap()[v];
+              if (mode != null) {
+                setState(() {});
+                store.setImageLoadMode(mode);
+              }
+            },
           ),
-          subtitle: Text(
-            '关闭后直接从源站图床加载，不经家里服务器',
-            style: TextStyle(fontSize: 12, color: t.inkMuted),
-          ),
-          value: store.imageProxyEnabled,
-          onChanged: store.setImageProxyEnabled,
-          contentPadding: EdgeInsets.zero,
         ),
+        Text(
+          '直连优先：先连源站图床，失败立即走服务器缓存；超过等待秒数未出图再并行拉缓存，谁先出图用谁。web 端此档按走缓存加载。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+        if (store.imageLoadMode == ImageLoadMode.race)
+          _slider(
+            context,
+            '竞速等待',
+            _hedgeSecs,
+            imageHedgeMinSeconds.toDouble(),
+            imageHedgeMaxSeconds.toDouble(),
+            imageHedgeMaxSeconds - imageHedgeMinSeconds,
+            '${_hedgeSecs.round()} 秒',
+            (v) => setState(() => _hedgeSecs = v),
+            (v) => store.setImageHedgeSeconds(v.round()),
+          ),
         _slider(
           context,
           '收藏保留',

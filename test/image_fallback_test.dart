@@ -150,13 +150,17 @@ class _FakeResponse implements HttpClientResponse {
 }
 
 class _RoutingClient implements HttpClient {
-  _RoutingClient(this._bytes, {this.stallSina = false});
+  _RoutingClient(this._bytes, {this.stallSina = false, this.stallHost});
   final Uint8List _bytes;
   final bool stallSina;
+  final String? stallHost;
   final requested = <String>[];
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
     requested.add(url.toString());
+    if (stallHost != null && url.host == stallHost) {
+      return _StalledRequest();
+    }
     if (stallSina && url.host.endsWith('.sinaimg.cn')) {
       return _StalledRequest();
     }
@@ -217,15 +221,17 @@ void main() {
     expect(imageUrlFallbackL(_proxyUrl(origin)), [origin]);
   });
 
-  test('direct mode resolves proxy url to origin, proxy mode keeps it', () {
+  test('load mode resolution: direct/race decode origin, proxy keeps it', () {
     const origin = 'https://i0.hdslb.com/mw600/a.jpg';
     final proxied = _proxyUrl(origin);
+    imageLoadModeNotifier.value = ImageLoadMode.proxy;
     expect(resolveImageUrl(proxied), proxied);
-    imageProxyEnabledNotifier.value = false;
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
     expect(resolveImageUrl(proxied), origin);
     expect(resolveImageUrl(origin), origin);
-    imageProxyEnabledNotifier.value = true;
-    expect(resolveImageUrl(proxied), proxied);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    expect(resolveImageUrl(proxied), origin);
+    expect(resolveImageUrl(origin), origin);
   });
 
   test('orj360 on toto.im falls back to mw600 then large then sinaimg', () {
@@ -312,7 +318,9 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('proxied image retries origin then mirror chain', (tester) async {
+  testWidgets('proxied image starts direct then retries proxy, mirror chain', (
+    tester,
+  ) async {
     final store = await _store();
     final proxied = _proxyUrl('https://img.toto.im/orj360/retry.jpg');
     await _seedImage(store, proxied);
@@ -323,8 +331,8 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(_imageUrl(tester), proxied);
-    await _pumpUntilUrl(tester, 'https://img.toto.im/orj360/retry.jpg');
+    expect(_imageUrl(tester), 'https://img.toto.im/orj360/retry.jpg');
+    await _pumpUntilUrl(tester, proxied);
     await _pumpUntilUrl(tester, 'https://img.toto.im/mw600/retry.jpg');
     await _pumpUntilUrl(tester, 'https://img.toto.im/large/retry.jpg');
     await _pumpUntilUrl(tester, 'https://wx1.sinaimg.cn/orj360/retry.jpg');
@@ -333,7 +341,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('toggling direct mode switches live image url', (tester) async {
+  testWidgets('switching load mode switches live image url', (tester) async {
     final store = await _store();
     const origin = 'https://i0.hdslb.com/mw600/plain.jpg';
     final proxied = _proxyUrl(origin);
@@ -345,13 +353,16 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(_imageUrl(tester), origin);
+    imageLoadModeNotifier.value = ImageLoadMode.proxy;
+    await tester.pump();
     expect(_imageUrl(tester), proxied);
-    imageProxyEnabledNotifier.value = false;
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
     await tester.pump();
     expect(_imageUrl(tester), origin);
-    imageProxyEnabledNotifier.value = true;
+    imageLoadModeNotifier.value = ImageLoadMode.race;
     await tester.pump();
-    expect(_imageUrl(tester), proxied);
+    expect(_imageUrl(tester), origin);
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
@@ -376,11 +387,11 @@ void main() {
     await store.db.close();
   });
 
-  test('sina tier resolution covers all roles in both proxy modes', () {
+  test('sina tier resolution covers all roles in direct and race modes', () {
     const origin = 'https://tvax3.sinaimg.cn/mw2000/a.jpg';
     final proxied = _proxyUrl(origin);
-    for (final mode in [true, false]) {
-      imageProxyEnabledNotifier.value = mode;
+    for (final mode in [ImageLoadMode.direct, ImageLoadMode.race]) {
+      imageLoadModeNotifier.value = mode;
       expect(
         resolveImageTierUrl(proxied, RssImageTier.display),
         'https://tvax3.sinaimg.cn/mw690/a.jpg',
@@ -395,16 +406,24 @@ void main() {
         'https://tvax3.sinaimg.cn/mw690/a.jpg',
       );
     }
-    imageProxyEnabledNotifier.value = true;
+    imageLoadModeNotifier.value = ImageLoadMode.proxy;
+    expect(resolveImageTierUrl(proxied, RssImageTier.display), proxied);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
   });
 
-  test('non sina hosts and non tier paths keep existing resolution', () {
+  test('race mode decodes non sina hosts and non tier paths to origin', () {
     final hdslb = _proxyUrl('https://i0.hdslb.com/mw600/a.jpg');
-    expect(resolveImageTierUrl(hdslb, RssImageTier.display), hdslb);
+    expect(
+      resolveImageTierUrl(hdslb, RssImageTier.display),
+      'https://i0.hdslb.com/mw600/a.jpg',
+    );
     final card = _proxyUrl(
       'https://h5.sinaimg.cn/upload/2015/09/25/3/x.png',
     );
-    expect(resolveImageTierUrl(card, RssImageTier.display), card);
+    expect(
+      resolveImageTierUrl(card, RssImageTier.display),
+      'https://h5.sinaimg.cn/upload/2015/09/25/3/x.png',
+    );
     expect(
       resolveImageTierUrl(
         'https://wx1.sinaimg.cn/large/sub/a.jpg',
@@ -412,6 +431,34 @@ void main() {
       ),
       'https://wx1.sinaimg.cn/large/sub/a.jpg',
     );
+  });
+
+  test('non sina fallback chain per mode: race proxy first, direct none', () {
+    const origin = 'https://i0.hdslb.com/mw600/a.jpg';
+    final proxied = _proxyUrl(origin);
+    expect(imageTierFallbackL(proxied, RssImageTier.display), [proxied]);
+    imageLoadModeNotifier.value = ImageLoadMode.proxy;
+    expect(imageTierFallbackL(proxied, RssImageTier.display), [origin]);
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
+    expect(imageTierFallbackL(proxied, RssImageTier.display), isEmpty);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    const mirror = 'https://img.toto.im/orj360/a.jpg';
+    final proxiedMirror = _proxyUrl(mirror);
+    expect(imageTierFallbackL(proxiedMirror, RssImageTier.display), [
+      proxiedMirror,
+      'https://img.toto.im/mw600/a.jpg',
+      'https://img.toto.im/large/a.jpg',
+      'https://wx1.sinaimg.cn/orj360/a.jpg',
+      'https://wx2.sinaimg.cn/orj360/a.jpg',
+      'https://wx3.sinaimg.cn/orj360/a.jpg',
+      'https://wx4.sinaimg.cn/orj360/a.jpg',
+    ]);
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
+    expect(
+      imageTierFallbackL(proxiedMirror, RssImageTier.display),
+      imageUrlFallbackL(mirror),
+    );
+    imageLoadModeNotifier.value = ImageLoadMode.race;
   });
 
   test('sina fallback chain: display original then proxy, full proxy only', () {
@@ -426,14 +473,17 @@ void main() {
     ]);
   });
 
-  test('tier rewrite preserves query; mirror chain unchanged', () {
+  test('tier rewrite preserves query; mirror chain keeps proxy first', () {
     expect(
       sinaTierUrl('https://wx1.sinaimg.cn/mw2000/a.jpg?x=1', 'mw690'),
       'https://wx1.sinaimg.cn/mw690/a.jpg?x=1',
     );
     expect(sinaTierUrl('https://img.toto.im/mw600/a.jpg', 'mw690'), isNull);
     final mirror = _proxyUrl('https://img.toto.im/orj360/a.jpg');
-    expect(imageTierFallbackL(mirror, RssImageTier.display), imageUrlFallbackL(mirror));
+    expect(imageTierFallbackL(mirror, RssImageTier.display), [
+      mirror,
+      ...imageUrlFallbackL(mirror).skip(1),
+    ]);
   });
 
   testWidgets('sina display starts at mw690 then falls back original, proxy', (
@@ -545,5 +595,182 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
+  });
+
+  testWidgets('stalled non sina direct hedges to server cache after 2s', (
+    tester,
+  ) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://i0.hdslb.com/mw600/hedge.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    final client = _RoutingClient(png, stallHost: 'i0.hdslb.com');
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), origin);
+    expect(client.requested, [origin]);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    expect(client.requested, [origin, proxied]);
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('hedge wait honors configured seconds', (tester) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://i0.hdslb.com/mw600/wait.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    imageHedgeSecondsNotifier.value = 3;
+    final client = _RoutingClient(png, stallHost: 'i0.hdslb.com');
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(client.requested, [origin]);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    imageHedgeSecondsNotifier.value = imageHedgeDefaultSeconds;
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('direct mode never hedges to server cache', (tester) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://i0.hdslb.com/mw600/direct.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
+    final client = _RoutingClient(png, stallHost: 'i0.hdslb.com');
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(client.requested, [origin]);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('switching to direct mode mid-flight cancels pending hedge', (
+    tester,
+  ) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://i0.hdslb.com/mw600/cancel.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    final client = _RoutingClient(png, stallHost: 'i0.hdslb.com');
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    imageLoadModeNotifier.value = ImageLoadMode.direct;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(client.requested, [origin]);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('proxy mode starts proxied without direct attempt', (
+    tester,
+  ) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://i0.hdslb.com/mw600/proxymode.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    imageLoadModeNotifier.value = ImageLoadMode.proxy;
+    final client = _RoutingClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    expect(client.requested, [proxied]);
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  test('load mode migrates legacy toggle and clamps hedge seconds', () async {
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.imageProxyEnabledKey, 'false');
+    await db.writeSetting(AppStore.imageHedgeSecondsKey, '99');
+    final store = AppStore(db);
+    await store.init();
+    expect(store.imageLoadMode, ImageLoadMode.direct);
+    expect(store.imageHedgeSeconds, imageHedgeMaxSeconds);
+    await store.setImageLoadMode(ImageLoadMode.proxy);
+    expect(await db.readSetting(AppStore.imageLoadModeKey), 'proxy');
+    expect(imageLoadModeNotifier.value, ImageLoadMode.proxy);
+    await store.setImageHedgeSeconds(0);
+    expect(store.imageHedgeSeconds, imageHedgeMinSeconds);
+    expect(await db.readSetting(AppStore.imageHedgeSecondsKey), '1');
+    store.dispose();
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    imageHedgeSecondsNotifier.value = imageHedgeDefaultSeconds;
+    await db.close();
+  });
+
+  test('stored load mode wins over legacy toggle', () async {
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.imageProxyEnabledKey, 'false');
+    await db.writeSetting(AppStore.imageLoadModeKey, 'proxy');
+    final store = AppStore(db);
+    await store.init();
+    expect(store.imageLoadMode, ImageLoadMode.proxy);
+    expect(store.imageHedgeSeconds, imageHedgeDefaultSeconds);
+    store.dispose();
+    imageLoadModeNotifier.value = ImageLoadMode.race;
+    await db.close();
   });
 }
