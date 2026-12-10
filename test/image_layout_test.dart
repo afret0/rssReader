@@ -123,6 +123,13 @@ Future<Uint8List> _png(WidgetTester tester, int w, int h) async {
 }
 
 class _FakeHeaders implements HttpHeaders {
+  _FakeHeaders([this._values = const {}]);
+  final Map<String, List<String>> _values;
+  @override
+  List<String>? operator [](String name) => _values[name];
+  @override
+  void forEach(void Function(String name, List<String> values) action) =>
+      _values.forEach(action);
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -133,14 +140,33 @@ class _FakeRequest implements HttpClientRequest {
   @override
   HttpHeaders get headers => _FakeHeaders();
   @override
+  set contentLength(int value) {}
+  @override
+  set persistentConnection(bool value) {}
+  @override
+  Future<void> addStream(Stream<List<int>> stream) => stream.drain<void>();
+  @override
   Future<HttpClientResponse> close() async => _response;
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _FakeResponse implements HttpClientResponse {
-  _FakeResponse(this._bytes);
+  _FakeResponse(this._bytes, [this._contentType]);
   final Uint8List _bytes;
+  final String? _contentType;
+  @override
+  HttpHeaders get headers => _FakeHeaders(
+    _contentType == null ? const {} : {'content-type': [_contentType]},
+  );
+  @override
+  bool get isRedirect => false;
+  @override
+  List<RedirectInfo> get redirects => const [];
+  @override
+  bool get persistentConnection => true;
+  @override
+  String get reasonPhrase => 'OK';
   @override
   int get statusCode => HttpStatus.ok;
   @override
@@ -168,13 +194,28 @@ class _FakeResponse implements HttpClientResponse {
 }
 
 class _FakeClient implements HttpClient {
-  _FakeClient(this._bytes);
+  _FakeClient(this._bytes, [this._contentType]);
   final Uint8List _bytes;
+  final String? _contentType;
+  final requestedL = <(String, Uri)>[];
   @override
   Future<HttpClientRequest> getUrl(Uri url) async =>
-      _FakeRequest(_FakeResponse(_bytes));
+      _FakeRequest(_FakeResponse(_bytes, _contentType));
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requestedL.add((method, url));
+    return _FakeRequest(_FakeResponse(_bytes, _contentType));
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeHttpOverrides extends HttpOverrides {
+  _FakeHttpOverrides(this.client);
+  final HttpClient client;
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => client;
 }
 
 class _FakeLauncher extends UrlLauncherPlatform {
@@ -347,6 +388,93 @@ void main() {
     expect(find.text('打开图片'), findsOneWidget);
     expect(find.byType(ImageViewerPage), findsNothing);
     await _teardown(tester, store);
+  });
+
+  testWidgets('android menu saves original bytes to gallery', (tester) async {
+    final png = await _png(tester, 8, 8);
+    final client = _FakeClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    HttpOverrides.global = _FakeHttpOverrides(client);
+    final saved = <List<Object>>[];
+    rssGallerySaveOverride = (name, mime, bytes) async {
+      saved.add([name, mime, bytes]);
+      return 'ok';
+    };
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/pic.png"/>');
+    await _warm(tester, 'https://x.example/pic.png');
+    await _pumpReader(tester, store);
+    await tester.longPress(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('保存到相册'), findsOneWidget);
+    expect(find.text('图片另存为'), findsOneWidget);
+    await tester.tap(find.text('保存到相册'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      client.requestedL
+          .map((r) => r.$2.toString())
+          .where((u) => u.startsWith('https://')),
+      ['https://x.example/pic.png'],
+    );
+    expect(saved, hasLength(1));
+    expect(saved[0][0], 'pic.png');
+    expect(saved[0][1], 'image/png');
+    expect(saved[0][2], png);
+    expect(find.text('已保存到相册'), findsOneWidget);
+    rssGallerySaveOverride = null;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('album save on old android shows unsupported error', (
+    tester,
+  ) async {
+    final png = await _png(tester, 8, 8);
+    final client = _FakeClient(png, 'image/png');
+    debugNetworkImageHttpClientProvider = () => client;
+    HttpOverrides.global = _FakeHttpOverrides(client);
+    final saved = <List<Object>>[];
+    rssGallerySaveOverride = (name, mime, bytes) async {
+      saved.add([name, mime, bytes]);
+      return 'unsupported';
+    };
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/raw"/>');
+    await _warm(tester, 'https://x.example/raw');
+    await _pumpReader(tester, store);
+    await tester.longPress(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('保存到相册'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(saved.single[0], 'raw.png');
+    expect(saved.single[1], 'image/png');
+    expect(find.text('保存失败: Android 10 以下不支持保存到相册'), findsOneWidget);
+    rssGallerySaveOverride = null;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('desktop menu has no album save item', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/a.jpg"/>');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('图片另存为'), findsOneWidget);
+    expect(find.text('保存到相册'), findsNothing);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('viewer plain tap does not launch, right-click shows menu', (

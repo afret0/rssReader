@@ -4,6 +4,7 @@ import 'dart:developer' as developer;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import 'image_fallback.dart';
@@ -375,6 +376,55 @@ class _RssImageThumbStripState extends State<RssImageThumbStrip> {
   }
 }
 
+typedef RssGallerySave = Future<String> Function(
+  String name,
+  String mime,
+  Uint8List bytes,
+);
+
+@visibleForTesting
+RssGallerySave? rssGallerySaveOverride;
+
+Future<String> _channelGallerySave(
+  String name,
+  String mime,
+  Uint8List bytes,
+) async {
+  const channel = MethodChannel('rss_reader/update');
+  final outcome = await channel.invokeMethod<String>('saveImageToGallery', {
+    'name': name,
+    'mime': mime,
+    'bytes': bytes,
+  });
+  return outcome ?? 'ok';
+}
+
+const _galleryMimeByExt = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.bmp': 'image/bmp',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+};
+
+String _galleryFileName(String url, String? contentType) {
+  final name = Uri.tryParse(url)?.pathSegments.lastOrNull ?? '';
+  final dot = name.lastIndexOf('.');
+  final ext = dot < 0 ? '' : name.substring(dot).toLowerCase();
+  if (_galleryMimeByExt.containsKey(ext)) return name;
+  final mime = (contentType ?? '').split(';').first.trim().toLowerCase();
+  final suffix =
+      _galleryMimeByExt.entries
+          .where((e) => e.value == mime)
+          .map((e) => e.key)
+          .firstOrNull ??
+      '.jpg';
+  return (name.isEmpty ? 'image' : name) + suffix;
+}
+
 Future<void> showImageMenu(
   BuildContext context,
   Offset pos,
@@ -382,9 +432,11 @@ Future<void> showImageMenu(
   required void Function(String url) onOpen,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
+  final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final action = await showRowMenu<String>(context, pos, [
     rowMenuItem('open', '打开图片'),
     rowMenuItem('copy', '复制图片链接'),
+    if (isAndroid) rowMenuItem('album', '保存到相册'),
     if (!kIsWeb) rowMenuItem('save', '图片另存为'),
   ]);
   if (!context.mounted) return;
@@ -393,6 +445,35 @@ Future<void> showImageMenu(
       onOpen(url);
     case 'copy':
       await copyText(context, url);
+    case 'album':
+      try {
+        final resp = await http.get(
+          Uri.parse(url),
+          headers: imageRequestHeaders(url),
+        );
+        if (resp.statusCode != 200) {
+          throw Exception('HTTP ${resp.statusCode}');
+        }
+        final name = _galleryFileName(url, resp.headers['content-type']);
+        final mime =
+            _galleryMimeByExt[name
+                .substring(name.lastIndexOf('.'))
+                .toLowerCase()]!;
+        final save = rssGallerySaveOverride ?? _channelGallerySave;
+        final outcome = await save(name, mime, resp.bodyBytes);
+        if (outcome == 'unsupported') {
+          developer.log('skip, Android 10 以下不支持保存到相册, url: $url');
+          messenger.showSnackBar(
+            const SnackBar(content: Text('保存失败: Android 10 以下不支持保存到相册')),
+          );
+        } else {
+          messenger.showSnackBar(const SnackBar(content: Text('已保存到相册')));
+        }
+      } catch (e) {
+        developer.log('fail, 保存到相册失败, url: $url, err: $e');
+        final msg = e is PlatformException ? (e.message ?? e.code) : '$e';
+        messenger.showSnackBar(SnackBar(content: Text('保存失败: $msg')));
+      }
     case 'save':
       final fileName = Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'image';
       try {

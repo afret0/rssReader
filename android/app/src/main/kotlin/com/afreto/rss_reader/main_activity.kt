@@ -1,8 +1,11 @@
 package com.afreto.rss_reader
 
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -48,6 +51,15 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rss_reader/update")
             .setMethodCallHandler { call, result ->
+                if (call.method == "saveImageToGallery") {
+                    saveImageToGallery(
+                        call.argument<String>("name")!!,
+                        call.argument<String>("mime")!!,
+                        call.argument<ByteArray>("bytes")!!,
+                        result,
+                    )
+                    return@setMethodCallHandler
+                }
                 if (call.method == "openUrl") {
                     val intent = Intent(
                         Intent.ACTION_VIEW,
@@ -80,6 +92,46 @@ class MainActivity : FlutterFragmentActivity() {
                 startActivity(intent)
                 result.success("ok")
             }
+    }
+
+    private fun saveImageToGallery(
+        name: String,
+        mime: String,
+        bytes: ByteArray,
+        result: MethodChannel.Result,
+    ) {
+        if (Build.VERSION.SDK_INT < 29) {
+            Log.i("rssReader", "skip, Android 10 以下不支持保存到相册, sdk: ${Build.VERSION.SDK_INT}")
+            result.success("unsupported")
+            return
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+            put(MediaStore.Images.Media.MIME_TYPE, mime)
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + "/rssReader",
+            )
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val resolver = contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        if (uri == null) {
+            Log.e("rssReader", "fail, 相册插入返回空, name: $name")
+            result.error("save_failed", "MediaStore insert returned null", null)
+            return
+        }
+        try {
+            resolver.openOutputStream(uri)!!.use { it.write(bytes) }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            result.success("ok")
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            Log.e("rssReader", "fail, 写相册失败, name: $name, err: $e")
+            result.error("save_failed", e.toString(), null)
+        }
     }
 
 }
