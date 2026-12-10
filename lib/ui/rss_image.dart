@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:file_picker/file_picker.dart';
@@ -35,6 +36,7 @@ class RssFallbackImage extends StatefulWidget {
   final void Function(String url)? onUrlChanged;
   final void Function(Size natural)? onNatural;
   final int? cacheWidth;
+  final RssImageTier tier;
   const RssFallbackImage({
     super.key,
     required this.url,
@@ -48,6 +50,7 @@ class RssFallbackImage extends StatefulWidget {
     this.onUrlChanged,
     this.onNatural,
     this.cacheWidth,
+    this.tier = RssImageTier.full,
   });
 
   @override
@@ -60,43 +63,114 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   int _attempt = 0;
   bool _fallbackDoneLogged = false;
   bool _gaveUpLogged = false;
+  bool _settled = false;
+  Timer? _hedgeTimer;
+  ImageStream? _hedgeStream;
+  ImageStreamListener? _hedgeListener;
 
   @override
   void initState() {
     super.initState();
-    _activeUrl = resolveImageUrl(widget.url);
-    _fallbackL = imageUrlFallbackL(_activeUrl);
+    _activeUrl = resolveImageTierUrl(widget.url, widget.tier);
+    _fallbackL = imageTierFallbackL(widget.url, widget.tier);
+    _armHedge();
     imageProxyEnabledNotifier.addListener(_onProxyModeChanged);
   }
 
   @override
   void dispose() {
+    _cancelHedge();
     imageProxyEnabledNotifier.removeListener(_onProxyModeChanged);
     super.dispose();
   }
 
+  void _armHedge() {
+    if (kIsWeb || _settled) return;
+    final proxyUrl = widget.url;
+    if (!isSinaTierUrl(_activeUrl)) return;
+    if (!_fallbackL.contains(proxyUrl)) return;
+    _hedgeTimer = Timer(sinaHedgeDelay, _startHedge);
+  }
+
+  void _cancelHedge() {
+    _hedgeTimer?.cancel();
+    _hedgeTimer = null;
+    final stream = _hedgeStream;
+    final listener = _hedgeListener;
+    if (stream != null && listener != null) {
+      stream.removeListener(listener);
+    }
+    _hedgeStream = null;
+    _hedgeListener = null;
+  }
+
+  void _startHedge() {
+    _hedgeTimer = null;
+    if (!mounted || _settled) return;
+    final url = widget.url;
+    developer.log(
+      'skip, sinaimg 直连 ${sinaHedgeDelay.inSeconds}s 未出图并行拉服务器缓存, url: $_activeUrl, hedge: $url',
+    );
+    final network = NetworkImage(url, headers: imageRequestHeaders(url));
+    final ImageProvider provider = widget.cacheWidth == null
+        ? network
+        : ResizeImage(network, width: widget.cacheWidth);
+    final stream = provider.resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (info, synchronous) {
+        if (!mounted) return;
+        if (_settled) {
+          _cancelHedge();
+          return;
+        }
+        _settled = true;
+        _fallbackDoneLogged = true;
+        developer.log('done, 竞速服务器缓存胜出, url: $url');
+        setState(() {
+          _activeUrl = url;
+          _attempt = _fallbackL.indexOf(url) + 1;
+        });
+        _cancelHedge();
+        _notifyUrl();
+      },
+      onError: (error, stack) {
+        developer.log('fail, 竞速拉服务器缓存失败, url: $url, err: $error');
+        _cancelHedge();
+      },
+    );
+    _hedgeStream = stream;
+    _hedgeListener = listener;
+    stream.addListener(listener);
+  }
+
   void _onProxyModeChanged() {
-    final resolved = resolveImageUrl(widget.url);
+    final resolved = resolveImageTierUrl(widget.url, widget.tier);
     if (resolved == _activeUrl) return;
+    _cancelHedge();
     setState(() {
       _activeUrl = resolved;
-      _fallbackL = imageUrlFallbackL(resolved);
+      _fallbackL = imageTierFallbackL(widget.url, widget.tier);
       _attempt = 0;
       _fallbackDoneLogged = false;
       _gaveUpLogged = false;
+      _settled = false;
     });
+    _armHedge();
     _notifyUrl();
   }
 
   @override
   void didUpdateWidget(RssFallbackImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      _activeUrl = resolveImageUrl(widget.url);
-      _fallbackL = imageUrlFallbackL(_activeUrl);
+    if (oldWidget.url != widget.url || oldWidget.tier != widget.tier) {
+      _cancelHedge();
+      _activeUrl = resolveImageTierUrl(widget.url, widget.tier);
+      _fallbackL = imageTierFallbackL(widget.url, widget.tier);
       _attempt = 0;
       _fallbackDoneLogged = false;
       _gaveUpLogged = false;
+      _settled = false;
+      _armHedge();
       _notifyUrl();
     }
   }
@@ -129,6 +203,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     final failedUrl = _activeUrl;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _activeUrl != failedUrl) return;
+      _cancelHedge();
       if (_attempt >= _fallbackL.length) {
         if (!_gaveUpLogged) {
           _gaveUpLogged = true;
@@ -145,7 +220,9 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
       setState(() {
         _activeUrl = next;
         _attempt++;
+        _settled = false;
       });
+      _armHedge();
       _notifyUrl();
     });
   }
@@ -162,6 +239,10 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
       alignment: widget.alignment,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
         if (frame != null) {
+          if (!_settled) {
+            _settled = true;
+            _cancelHedge();
+          }
           if (_attempt > 0 && !_fallbackDoneLogged) {
             _fallbackDoneLogged = true;
             developer.log(
@@ -279,6 +360,7 @@ class _RssImageThumbStripState extends State<RssImageThumbStrip> {
                   borderRadius: BorderRadius.circular(RssRadius.sm - 2),
                   child: RssFallbackImage(
                     url: widget.images[i].thumbUrl,
+                    tier: RssImageTier.thumb,
                     width: _thumb,
                     height: _thumb,
                     fit: BoxFit.cover,

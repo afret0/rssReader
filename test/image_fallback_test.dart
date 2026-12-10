@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
@@ -62,6 +66,105 @@ String _proxyUrl(String origin) {
   final digest = base64Url.encode(utf8.encode('0123456789abcdef0123456789abcdef'));
   final encoded = base64Url.encode(utf8.encode(origin));
   return 'http://192.168.31.122:8080/proxy/$digest/$encoded';
+}
+
+Future<Uint8List> _png(WidgetTester tester) async {
+  late Uint8List bytes;
+  await tester.runAsync(() async {
+    const w = 8, h = 6;
+    final pixels = Uint8List(w * h * 4);
+    for (var i = 0; i < pixels.length; i += 4) {
+      pixels[i] = 200;
+      pixels[i + 1] = 100;
+      pixels[i + 2] = 100;
+      pixels[i + 3] = 255;
+    }
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      pixels,
+      w,
+      h,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    final image = await completer.future;
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    bytes = data!.buffer.asUint8List();
+    image.dispose();
+  });
+  return bytes;
+}
+
+class _FakeHeaders implements HttpHeaders {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeRequest implements HttpClientRequest {
+  _FakeRequest(this._response);
+  final HttpClientResponse _response;
+  @override
+  HttpHeaders get headers => _FakeHeaders();
+  @override
+  Future<HttpClientResponse> close() async => _response;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _StalledRequest implements HttpClientRequest {
+  @override
+  HttpHeaders get headers => _FakeHeaders();
+  @override
+  Future<HttpClientResponse> close() => Completer<HttpClientResponse>().future;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeResponse implements HttpClientResponse {
+  _FakeResponse(this._bytes);
+  final Uint8List _bytes;
+  @override
+  int get statusCode => HttpStatus.ok;
+  @override
+  int get contentLength => _bytes.length;
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    return Stream<List<int>>.value(_bytes).listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RoutingClient implements HttpClient {
+  _RoutingClient(this._bytes, {this.stallSina = false});
+  final Uint8List _bytes;
+  final bool stallSina;
+  final requested = <String>[];
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    requested.add(url.toString());
+    if (stallSina && url.host.endsWith('.sinaimg.cn')) {
+      return _StalledRequest();
+    }
+    return _FakeRequest(_FakeResponse(_bytes));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 void main() {
@@ -268,6 +371,177 @@ void main() {
     }
     expect(_imageUrl(tester), 'https://i0.hdslb.com/mw600/plain.jpg');
     expect(find.text('图片加载失败'), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  test('sina tier resolution covers all roles in both proxy modes', () {
+    const origin = 'https://tvax3.sinaimg.cn/mw2000/a.jpg';
+    final proxied = _proxyUrl(origin);
+    for (final mode in [true, false]) {
+      imageProxyEnabledNotifier.value = mode;
+      expect(
+        resolveImageTierUrl(proxied, RssImageTier.display),
+        'https://tvax3.sinaimg.cn/mw690/a.jpg',
+      );
+      expect(
+        resolveImageTierUrl(proxied, RssImageTier.thumb),
+        'https://tvax3.sinaimg.cn/orj360/a.jpg',
+      );
+      expect(resolveImageTierUrl(proxied, RssImageTier.full), origin);
+      expect(
+        resolveImageTierUrl(origin, RssImageTier.display),
+        'https://tvax3.sinaimg.cn/mw690/a.jpg',
+      );
+    }
+    imageProxyEnabledNotifier.value = true;
+  });
+
+  test('non sina hosts and non tier paths keep existing resolution', () {
+    final hdslb = _proxyUrl('https://i0.hdslb.com/mw600/a.jpg');
+    expect(resolveImageTierUrl(hdslb, RssImageTier.display), hdslb);
+    final card = _proxyUrl(
+      'https://h5.sinaimg.cn/upload/2015/09/25/3/x.png',
+    );
+    expect(resolveImageTierUrl(card, RssImageTier.display), card);
+    expect(
+      resolveImageTierUrl(
+        'https://wx1.sinaimg.cn/large/sub/a.jpg',
+        RssImageTier.display,
+      ),
+      'https://wx1.sinaimg.cn/large/sub/a.jpg',
+    );
+  });
+
+  test('sina fallback chain: display original then proxy, full proxy only', () {
+    const origin = 'https://wx2.sinaimg.cn/mw2000/b.jpg';
+    final proxied = _proxyUrl(origin);
+    expect(imageTierFallbackL(proxied, RssImageTier.display), [origin, proxied]);
+    expect(imageTierFallbackL(proxied, RssImageTier.thumb), [origin, proxied]);
+    expect(imageTierFallbackL(proxied, RssImageTier.full), [proxied]);
+    const small = 'https://wx2.sinaimg.cn/mw690/c.jpg';
+    expect(imageTierFallbackL(_proxyUrl(small), RssImageTier.display), [
+      _proxyUrl(small),
+    ]);
+  });
+
+  test('tier rewrite preserves query; mirror chain unchanged', () {
+    expect(
+      sinaTierUrl('https://wx1.sinaimg.cn/mw2000/a.jpg?x=1', 'mw690'),
+      'https://wx1.sinaimg.cn/mw690/a.jpg?x=1',
+    );
+    expect(sinaTierUrl('https://img.toto.im/mw600/a.jpg', 'mw690'), isNull);
+    final mirror = _proxyUrl('https://img.toto.im/orj360/a.jpg');
+    expect(imageTierFallbackL(mirror, RssImageTier.display), imageUrlFallbackL(mirror));
+  });
+
+  testWidgets('sina display starts at mw690 then falls back original, proxy', (
+    tester,
+  ) async {
+    final store = await _store();
+    const origin = 'https://tvax1.sinaimg.cn/mw2000/chain.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), 'https://tvax1.sinaimg.cn/mw690/chain.jpg');
+    await _pumpUntilUrl(tester, origin);
+    await _pumpUntilUrl(tester, proxied);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('stalled sina direct hedges to server cache after 2s', (
+    tester,
+  ) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://tvax2.sinaimg.cn/mw2000/hedge.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    final client = _RoutingClient(png, stallSina: true);
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), 'https://tvax2.sinaimg.cn/mw690/hedge.jpg');
+    expect(client.requested, ['https://tvax2.sinaimg.cn/mw690/hedge.jpg']);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), proxied);
+    expect(client.requested, [
+      'https://tvax2.sinaimg.cn/mw690/hedge.jpg',
+      proxied,
+    ]);
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('fast sina direct load never triggers hedge', (tester) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://tvax4.sinaimg.cn/mw2000/fast.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    final client = _RoutingClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(_imageUrl(tester), 'https://tvax4.sinaimg.cn/mw690/fast.jpg');
+    await tester.pump(const Duration(seconds: 2));
+    expect(client.requested, ['https://tvax4.sinaimg.cn/mw690/fast.jpg']);
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('disposing before hedge deadline cancels the race', (
+    tester,
+  ) async {
+    final store = await _store();
+    final png = await _png(tester);
+    const origin = 'https://wx3.sinaimg.cn/mw2000/dispose.jpg';
+    final proxied = _proxyUrl(origin);
+    await _seedImage(store, proxied);
+    final client = _RoutingClient(png, stallSina: true);
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(body: ReaderPane(store: store)),
+      ),
+    );
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 3));
+    expect(client.requested, ['https://wx3.sinaimg.cn/mw690/dispose.jpg']);
+    debugNetworkImageHttpClientProvider = null;
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();

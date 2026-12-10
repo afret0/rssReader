@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -80,6 +81,19 @@ Future<void> _teardown(WidgetTester tester, AppStore store) async {
   store.dispose();
   await tester.pump(const Duration(milliseconds: 20));
   await store.db.close();
+}
+
+String _sinaProxy(String origin) {
+  final digest = base64Url.encode(utf8.encode('0123456789abcdef0123456789abcdef'));
+  return 'http://192.168.31.122:8080/proxy/$digest/${base64Url.encode(utf8.encode(origin))}';
+}
+
+Set<String> _imageUrls(WidgetTester tester) {
+  return tester.widgetList<Image>(find.byType(Image)).map((w) {
+    var p = w.image;
+    if (p is ResizeImage) p = p.imageProvider;
+    return (p as NetworkImage).url;
+  }).toSet();
 }
 
 Future<Uint8List> _png(WidgetTester tester, int w, int h) async {
@@ -1058,5 +1072,72 @@ void main() {
     ]);
     await _teardown(tester, store);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('cmd+tap on sina image opens direct original', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    final png = await _png(tester, 20, 10);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    const origin = 'https://tvax2.sinaimg.cn/mw2000/cmd.jpg';
+    await _seed(store, '<img src="${_sinaProxy(origin)}"/>');
+    await _pumpReader(tester, store);
+    expect(_imageUrls(tester), contains('https://tvax2.sinaimg.cn/mw690/cmd.jpg'));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    expect(fake.launched, [origin]);
+    expect(find.byType(ImageViewerPage), findsNothing);
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('sina carousel displays mw690 and strip uses orj360', (
+    tester,
+  ) async {
+    final png = await _png(tester, 20, 10);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    final a = _sinaProxy('https://wx1.sinaimg.cn/mw2000/g1.jpg');
+    final b = _sinaProxy('https://wx1.sinaimg.cn/mw2000/g2.jpg');
+    await _seed(store, '<img src="$a"/><img src="$b"/>');
+    await _pumpReader(tester, store);
+    expect(
+      _imageUrls(tester),
+      containsAll([
+        'https://wx1.sinaimg.cn/mw690/g1.jpg',
+        'https://wx1.sinaimg.cn/orj360/g1.jpg',
+        'https://wx1.sinaimg.cn/orj360/g2.jpg',
+      ]),
+    );
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('sina gallery loads direct original', (tester) async {
+    final png = await _png(tester, 20, 10);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    const origin = 'https://tvax3.sinaimg.cn/mw2000/gal.jpg';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [RssImageRef(url: _sinaProxy(origin), tag: 'g')],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    expect(_imageUrls(tester), contains(origin));
+    debugNetworkImageHttpClientProvider = null;
   });
 }

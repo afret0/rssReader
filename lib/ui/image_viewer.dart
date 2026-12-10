@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'image_fallback.dart';
 import 'rss_image.dart';
 import 'theme.dart';
 
@@ -136,13 +137,13 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                       onSecondaryTapUp: (d) => showImageMenu(
                         context,
                         d.globalPosition,
-                        ref.fullUrl,
+                        resolveImageTierUrl(ref.fullUrl, RssImageTier.full),
                         onOpen: widget.onOpen,
                       ),
                       onLongPressStart: (d) => showImageMenu(
                         context,
                         d.globalPosition,
-                        ref.fullUrl,
+                        resolveImageTierUrl(ref.fullUrl, RssImageTier.full),
                         onOpen: widget.onOpen,
                       ),
                       child: InteractiveViewer(
@@ -226,7 +227,10 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                           showImageMenu(
                             context,
                             pos,
-                            widget.images[_index].fullUrl,
+                            resolveImageTierUrl(
+                              widget.images[_index].fullUrl,
+                              RssImageTier.full,
+                            ),
                             onOpen: widget.onOpen,
                           );
                         },

@@ -1817,8 +1817,10 @@ class _ImageBlockState extends State<_ImageBlock> {
   }
 
   String _menuUrl() {
-    final resolved = resolveImageUrl(widget.fullUrl);
-    if (_activeUrl == resolveImageUrl(widget.url)) return resolved;
+    final resolved = resolveImageTierUrl(widget.fullUrl, RssImageTier.full);
+    if (_activeUrl == resolveImageTierUrl(widget.url, RssImageTier.display)) {
+      return resolved;
+    }
     return minifluxProxyOriginUrl(resolved) ?? resolved;
   }
 
@@ -1842,6 +1844,7 @@ class _ImageBlockState extends State<_ImageBlock> {
           height: boxH,
           child: RssFallbackImage(
             url: widget.url,
+            tier: RssImageTier.display,
             cacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).ceil(),
             width: targetW,
             height: boxH,
@@ -2115,7 +2118,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
                                   if (isLinkOpenModifier) {
-                                    widget.onOpen(resolveImageUrl(ref.fullUrl));
+                                    widget.onOpen(
+                                      resolveImageTierUrl(
+                                        ref.fullUrl,
+                                        RssImageTier.full,
+                                      ),
+                                    );
                                     return;
                                   }
                                   widget.onView(widget.startIndex + i);
@@ -2123,13 +2131,19 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 onLongPressStart: (d) => showImageMenu(
                                   context,
                                   d.globalPosition,
-                                  resolveImageUrl(ref.fullUrl),
+                                  resolveImageTierUrl(
+                                    ref.fullUrl,
+                                    RssImageTier.full,
+                                  ),
                                   onOpen: widget.onOpen,
                                 ),
                                 onSecondaryTapUp: (d) => showImageMenu(
                                   context,
                                   d.globalPosition,
-                                  resolveImageUrl(ref.fullUrl),
+                                  resolveImageTierUrl(
+                                    ref.fullUrl,
+                                    RssImageTier.full,
+                                  ),
                                   onOpen: widget.onOpen,
                                 ),
                                 child: Center(
@@ -2140,6 +2154,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                       height: h,
                                       child: RssFallbackImage(
                                         url: ref.url,
+                                        tier: RssImageTier.display,
                                         cacheWidth:
                                             (width *
                                                     MediaQuery.devicePixelRatioOf(

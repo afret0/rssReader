@@ -76,3 +76,52 @@ Map<String, String>? imageRequestHeaders(String url) {
   }
   return null;
 }
+
+enum RssImageTier { display, thumb, full }
+
+const sinaDisplayTier = 'mw690';
+const sinaThumbTier = 'orj360';
+const sinaHedgeDelay = Duration(seconds: 2);
+
+final _sinaTierPattern = RegExp(
+  r'^(mw\d+|large|orj\d+|thumb\d+|bmiddle|small|square)$',
+);
+
+bool isSinaTierUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.host.endsWith('.sinaimg.cn')) return false;
+  final segL = uri.pathSegments;
+  return segL.length == 2 &&
+      _sinaTierPattern.hasMatch(segL.first) &&
+      segL.last.isNotEmpty;
+}
+
+String? sinaTierUrl(String url, String tier) {
+  if (!isSinaTierUrl(url)) return null;
+  final uri = Uri.parse(url);
+  final segL = uri.pathSegments;
+  if (segL.first == tier) return url;
+  return uri.replace(pathSegments: [tier, segL.last]).toString();
+}
+
+String resolveImageTierUrl(String url, RssImageTier tier) {
+  final base = minifluxProxyOriginUrl(url) ?? url;
+  if (kIsWeb || !isSinaTierUrl(base)) return resolveImageUrl(url);
+  return switch (tier) {
+    RssImageTier.display => sinaTierUrl(base, sinaDisplayTier)!,
+    RssImageTier.thumb => sinaTierUrl(base, sinaThumbTier)!,
+    RssImageTier.full => base,
+  };
+}
+
+List<String> imageTierFallbackL(String url, RssImageTier tier) {
+  final resolved = resolveImageTierUrl(url, tier);
+  final origin = minifluxProxyOriginUrl(url);
+  if (kIsWeb || origin == null || !isSinaTierUrl(origin)) {
+    return imageUrlFallbackL(resolved);
+  }
+  return [
+    if (resolved != origin) origin,
+    if (url != resolved && url != origin) url,
+  ];
+}

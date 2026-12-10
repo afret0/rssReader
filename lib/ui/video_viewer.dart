@@ -11,6 +11,7 @@ import '../data/bili_manifest.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'asset_resize.dart';
+import 'image_fallback.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -740,6 +741,7 @@ class _VideoBlockState extends State<VideoBlock>
                       children: [
                         RssFallbackImage(
                           url: poster,
+                          tier: RssImageTier.display,
                           cacheWidth:
                               (avail * MediaQuery.devicePixelRatioOf(context))
                                   .ceil(),
