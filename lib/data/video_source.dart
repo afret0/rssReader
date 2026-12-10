@@ -201,8 +201,9 @@ class VideoResolver {
     RssVideoRef ref, {
     int? quality,
     String? biliCookie,
+    String? weiboCookie,
   }) => switch (ref.provider) {
-    VideoProvider.weibo => _resolveWeibo(ref.id, quality),
+    VideoProvider.weibo => _resolveWeibo(ref.id, quality, weiboCookie),
     VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
     VideoProvider.douyin => _resolveDouyin(ref),
     VideoProvider.youtube => throw VideoResolveException(
@@ -312,13 +313,18 @@ class VideoResolver {
     return data;
   }
 
-  Future<VideoStream> _resolveWeibo(String bid, int? quality) async {
+  Future<VideoStream> _resolveWeibo(
+    String bid,
+    int? quality,
+    String? cookie,
+  ) async {
     final data = await _getJson(
       Uri.parse('https://m.weibo.cn/statuses/show?id=$bid'),
       {
         'User-Agent': _mobileUa,
         'Referer': 'https://m.weibo.cn/detail/$bid',
         'X-Requested-With': 'XMLHttpRequest',
+        if ((cookie ?? '').isNotEmpty) 'Cookie': cookie!,
       },
     );
     if (data['ok'] != 1) throw VideoResolveException('weibo api not ok');
@@ -328,26 +334,28 @@ class VideoResolver {
     }
     final urls = pageInfo['urls'] as Map? ?? const {};
     final media = pageInfo['media_info'] as Map? ?? const {};
-    final tiers = <(int, String, String?)>[
-      (720, '720p', urls['mp4_720p_mp4'] as String?),
-      (480, '480p', (urls['mp4_hd_mp4'] ?? media['stream_url_hd']) as String?),
-      (360, '360p', (urls['mp4_ld_mp4'] ?? media['stream_url']) as String?),
-    ];
-    final present = tiers
-        .where((t) => (t.$3 ?? '').isNotEmpty)
-        .map((t) => (id: t.$1, label: t.$2, url: t.$3!))
-        .toList();
-    if (present.isEmpty) throw VideoResolveException('weibo no stream url');
-    final pick = present.firstWhere(
-      (t) => t.id == quality,
-      orElse: () => present.first,
-    );
+    final byId = <int, String>{};
+    final numericTier = RegExp(r'^mp4_(\d+)p_mp4$');
+    for (final e in urls.entries) {
+      final m = numericTier.firstMatch('${e.key}');
+      final url = e.value;
+      if (m != null && url is String && url.isNotEmpty) {
+        byId[int.parse(m.group(1)!)] = url;
+      }
+    }
+    final hd = (urls['mp4_hd_mp4'] ?? media['stream_url_hd']) as String?;
+    final ld = (urls['mp4_ld_mp4'] ?? media['stream_url']) as String?;
+    if ((hd ?? '').isNotEmpty) byId.putIfAbsent(480, () => hd!);
+    if ((ld ?? '').isNotEmpty) byId.putIfAbsent(360, () => ld!);
+    if (byId.isEmpty) throw VideoResolveException('weibo no stream url');
+    final ids = byId.keys.toList()..sort((a, b) => b.compareTo(a));
+    final pick = ids.contains(quality) ? quality! : ids.first;
     return VideoStream(
-      url: pick.url,
+      url: byId[pick]!,
       qualities: [
-        for (final t in present) VideoQuality(id: t.id, label: t.label),
+        for (final id in ids) VideoQuality(id: id, label: '${id}p'),
       ],
-      quality: pick.id,
+      quality: pick,
       headers: const {
         'User-Agent': _desktopUa,
         'Referer': 'https://weibo.com/',

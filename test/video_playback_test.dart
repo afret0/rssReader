@@ -345,6 +345,59 @@ void main() {
       expect(stream.headers['Referer'], 'https://weibo.com/');
     });
 
+    test('weibo sends login cookie to show api only', () async {
+      late http.Request seen;
+      final resolver = VideoResolver(MockClient((req) async {
+        seen = req;
+        return _json(_weiboOk);
+      }));
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'Ru4TwcDrj',
+        pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final stream = await resolver.resolve(ref, weiboCookie: 'SUB=abc; SUBP=def');
+      expect(seen.headers['Cookie'], 'SUB=abc; SUBP=def');
+      expect(stream.headers.containsKey('Cookie'), isFalse);
+      await resolver.resolve(ref);
+      expect(seen.headers.containsKey('Cookie'), isFalse);
+    });
+
+    test('weibo adds higher numeric tiers when present', () async {
+      final resolver = VideoResolver(
+        MockClient(
+          (req) async => _json({
+            'ok': 1,
+            'data': {
+              'page_info': {
+                'type': 'video',
+                'urls': {
+                  'mp4_1080p_mp4': 'https://f.video.weibocdn.com/1080.mp4',
+                  'mp4_720p_mp4': 'https://f.video.weibocdn.com/720.mp4',
+                  'mp4_hd_mp4': 'https://f.video.weibocdn.com/hd.mp4',
+                },
+                'media_info': {
+                  'stream_url': 'https://f.video.weibocdn.com/ld.mp4',
+                },
+              },
+            },
+          }),
+        ),
+      );
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'x',
+        pageUrl: '',
+      );
+      final stream = await resolver.resolve(ref);
+      expect(stream.url, 'https://f.video.weibocdn.com/1080.mp4');
+      expect(stream.qualities.map((q) => q.id), [1080, 720, 480, 360]);
+      expect(stream.qualities.first.label, '1080p');
+      final picked = await resolver.resolve(ref, quality: 720);
+      expect(picked.url, 'https://f.video.weibocdn.com/720.mp4');
+      expect(picked.quality, 720);
+    });
+
     test('weibo not ok or no video throws', () async {
       final notOk = VideoResolver(
         MockClient((req) async => _json({'ok': 0})),

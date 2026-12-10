@@ -70,6 +70,8 @@ class AppStore extends ChangeNotifier {
   static const videoLastVolumeKey = 'video.lastVolume';
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
+  static const weiboCookieKey = 'weibo.cookie';
+  static const weiboCookieAtKey = 'weibo.cookieAt';
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
@@ -105,6 +107,7 @@ class AppStore extends ChangeNotifier {
   double _videoLastVolume = 1;
   double get videoLastVolume => _videoLastVolume;
   String biliSessdata = '';
+  String weiboCookie = '';
   bool imageProxyEnabled = true;
   bool lossProtect = true;
   int starRetentionDays = starRetentionDefaultDays;
@@ -145,6 +148,7 @@ class AppStore extends ChangeNotifier {
       httpClient = httpClient ?? http.Client() {
     historySync = HistorySyncState(db);
     historySync.onBiliSessdata = applySyncedBiliSessdata;
+    historySync.onWeiboCookie = applySyncedWeiboCookie;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -253,6 +257,7 @@ class AppStore extends ChangeNotifier {
     if (_videoLastVolume <= 0) _videoLastVolume = 1;
     videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
+    weiboCookie = (await db.readSetting(weiboCookieKey)) ?? '';
     imageProxyEnabled =
         (await db.readSetting(imageProxyEnabledKey)) != 'false';
     imageProxyEnabledNotifier.value = imageProxyEnabled;
@@ -1384,6 +1389,23 @@ class AppStore extends ChangeNotifier {
     biliSessdata = sessdata;
     await db.writeSetting(biliSessdataKey, sessdata);
     await db.writeSetting(biliSessdataAtKey, '$updatedAt');
+    _safeNotify();
+  }
+
+  Future<void> setWeiboCookie(String cookie) async {
+    weiboCookie = cookie;
+    await db.writeSetting(weiboCookieKey, cookie);
+    await db.writeSetting(
+      weiboCookieAtKey,
+      '${DateTime.now().millisecondsSinceEpoch}',
+    );
+    _safeNotify();
+  }
+
+  Future<void> applySyncedWeiboCookie(String cookie, int updatedAt) async {
+    weiboCookie = cookie;
+    await db.writeSetting(weiboCookieKey, cookie);
+    await db.writeSetting(weiboCookieAtKey, '$updatedAt');
     _safeNotify();
   }
 

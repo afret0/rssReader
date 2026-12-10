@@ -51,6 +51,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `compose.yaml` | 五个服务，全 host 网络，restart unless-stopped |
 | `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码）、`MEDIA_PROXY_PRIVATE_KEY` |
 | `bili_cookie.env`（600） | `BILIBILI_COOKIE_<DedeUserID>`，b站登录 Cookie |
+| `weibo_cookie.env`（600） | `WEIBO_COOKIES=<整串 cookie>`，微博登录 Cookie（RSSHub 原生支持，见「微博 Cookie 维护」） |
 | `feeds_rewritten.opml.xml` | 首次迁移用的 217 源 OPML（含已删的 10 个死源，可找回 URL） |
 | `imgcache.conf` | nginx 前置缓存配置（`/proxy/` 磁盘缓存，`/feeds/` 静态 feed，其余透传） |
 | `img_warm.py` / `img_warm.cron` | 新文章图片预热脚本与 crontab（每 10 分钟） |
@@ -122,7 +123,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | 微博博主 | `http://127.0.0.1:1200/weibo/user/<uid>` |
 | YouTube 频道 | `http://127.0.0.1:1200/youtube/channel/<channelId>/embed=0`（**必须关 embed**，见下「YouTube 频道」节） |
 
-b站/微博新源自动带上 `bili_cookie.env` 里的 Cookie，无需其它配置。
+b站新源自动带上 `bili_cookie.env` 里的 Cookie；微博新源自动带上 `WEIBO_COOKIES` 登录态（见「微博 Cookie 维护」），均无需其它配置。
 
 脚本/批量方式（在服务器上，密码从 .env 读不落 shell 历史）：
 
@@ -207,7 +208,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 补丁 `/opt/rss/patches/weibo-utils-Bbau34bR.mjs`（compose 单文件只读挂载覆盖 `dist/weibo-utils-Bbau34bR.mjs`，**共享 utils chunk**，user/timeline/friends/group 等路由共用）两处改动：① article 头图块条件扩成 `type==='article'||type==='bigPic'`，卡片图 `page_pic.url` 进正常 pics 管线（隐藏 picsPrefix+可见 img，与文章头图同形态）；② 标题构建后追加：bigPic 且 text 剥标签后为空 → 标题=`page_info.title`，缺省从 `page_info.scheme` 的 `q` 参数取 `#话题#`，都没有保持原样（2026-12-08 用户拍板：卡片标题优先，其次话题名）。**RSSHub 镜像升级后 chunk hash 变、挂载失效，从新容器 docker cp 重打**（douyin 先例）。
 - 部署三连（douyin 先例）：compose 挂载+`docker compose up -d rsshub` → 清 redis `weibo:user:*` 与 `rsshub:cacheTtl:weibo:user:*` → 清响应层 `rsshub:koa-redis-cache:*`。验证：196 号源置顶生日帖（R7DsZaC1C，2026-07-08）refresh 后标题变卡片文案、正文=代理卡片图，公网 GET 200。
 - **存量 16 篇 SQL 回填**（旧帖出 feed 窗口，补丁管不到）：本机匿名走 m.weibo.cn API 取卡片图+标题 → `UPDATE entries SET content='<img src直链 loading=lazy/>', title=…, changed_at=now()`（442 已由 refresh 修好，跳过）→ `docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。标题三级兜底后仍有 3 篇保持 URL（平台就没给标题）。16/16 经 API+代理图 GET 200 验证、imgcache 已预热。
-- **m.weibo.cn 匿名 API 会软风控**：同一 bid 起初回全量 `page_info`（含 scheme/title），连续探测几十次后降级成只剩 `page_pic`（无报错、ok=1），重试/换 UA 无效；detail 页匿名 0 字节、weibo.com ajax 要登录。**取数要一次拿全并落盘**，别指望回头补取。卡片图 `pc.us.sinaimg.cn`/`n.sinaimg.cn` 匿名可取（与 wx1-4 的 Referer 闸不同），经 Miniflux 代理+imgcache 国内可看。
+- **m.weibo.cn 匿名 API 会软风控**：同一 bid 起初回全量 `page_info`（含 scheme/title），连续探测几十次后降级成只剩 `page_pic`（无报错、ok=1），重试/换 UA 无效；detail 页匿名 0 字节、weibo.com ajax 要登录。**取数要一次拿全并落盘**，别指望回头补取。卡片图 `pc.us.sinaimg.cn`/`n.sinaimg.cn` 匿名可取（与 wx1-4 的 Referer 闸不同），经 Miniflux 代理+imgcache 国内可看。2026-12-10 起服务器带 `WEIBO_COOKIES` 登录态（见「微博 Cookie 维护」），RSSHub 抓 feed 不再走匿名通道；本机临时探测脚本仍匿名，同样受此软风控约束。
 
 ### b站纪录片频道上新（2026-12-07，222 号源，脚本生成 feed）
 
@@ -300,6 +301,15 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - 换新：浏览器登录 bilibili.com → F12 → Network 任一请求 → 复制完整 Cookie 请求头（须含 `SESSDATA`、`bili_jct`、`buvid3`、`DedeUserID`），整串替换 `/opt/rss/bili_cookie.env` 里 `BILIBILI_COOKIE_<DedeUserID>=` 的值（DedeUserID 变了连变量名一起改），然后 `cd /opt/rss && docker compose up -d rsshub`。
 - Cookie 只放服务器与备份包，**不进 git、不写进本仓库任何文件**。
 
+## 微博 Cookie 维护（2026-12-10，App 1.0.106 配套）
+
+- 背景：m.weibo.cn 匿名 API 软风控（见「微博系统卡片」节），App 取视频流「老是拿不到」。用户拍板：**App 内扫码登录 + 服务器 RSSHub 登录 Cookie 双管齐下**；App 侧实现见仓库 instructions「微博登录」条，服务器 cookie 只管 RSSHub 抓 feed，两边 cookie 独立。
+- 部署：`/opt/rss/weibo_cookie.env`（umask 077，`WEIBO_COOKIES=<整串 cookie>`，须含 `SUB`/`SUBP`），compose rsshub `env_file` 引入（bili/douyin 先例）。**RSSHub 原生支持，无需路由补丁**：`config.weibo.cookies` 直接当 Cookie 头发给 m.weibo.cn；user 路由缓存键 `weibo:user:index:<uid>:<md5(cookies)>`，换 cookie 自动绕开旧缓存、**无需清 redis**。
+- Cookie 来源：集成浏览器扫码登录 weibo.com → CDP `Network.getAllCookies` 导出 weibo.com/weibo.cn 域 cookie（douyin 先例：`browserContext.cookies` 在集成浏览器不可用，只有 CDP 通）。**weibo.com 域的 SUB/SUBP 对 m.weibo.cn 直接生效**（passport 共享，实测 `api/config` login:true）。
+- 寿命 ≈30 天（`ALF`−`SSOLoginState`=2592000 秒）；过期症状 = 微博源红徽标、RSSHub 报 `Cookies expired. Please update WEIBO_COOKIES`（ok=-100）。重扫码导出、整串替换 env 值，`cd /opt/rss && docker compose up -d rsshub`，再对微博源逐个 `PUT /v1/feeds/<id>/refresh`。
+- env_file 格式坑同 douyin：值无引号、**禁止 `. source`**（分号把 cookie 片段当命令执行），取值用 `sed -n 's/^WEIBO_COOKIES=//p'`。
+- Cookie 只放服务器与备份包，**不进 git、不写进本仓库任何文件**。
+
 ## 运维速查（服务器上）
 
 ```bash
@@ -320,13 +330,13 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234 '
 scp -P 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234:/tmp/rss_config_<输出里的时间戳>.tar.gz ~/Downloads/
 ```
 
-备份包落 `~/Downloads/` 由用户自己上传夸克网盘保管；**2026-12-08 起「要备份」= RSS 包 + WebDAV（ECS）包两个一起取**（ECS 包见下节）。包内含凭据（.env、bili/douyin Cookie、frp token、dufs 账号、frps token），**不进 git、不发任何第三方服务**。同日多次带 `_HHMM` 时间戳不覆盖。
+备份包落 `~/Downloads/` 由用户自己上传夸克网盘保管；**2026-12-08 起「要备份」= RSS 包 + WebDAV（ECS）包两个一起取**（ECS 包见下节）。包内含凭据（.env、bili/douyin/weibo Cookie、frp token、dufs 账号、frps token），**不进 git、不发任何第三方服务**。同日多次带 `_HHMM` 时间戳不覆盖。
 
 包内容（约 45KB）：
 
 | 内容 | 说明 |
 | --- | --- |
-| `/opt/rss` 整目录（排除 `*.log`/`*.state`/`__pycache__`） | compose.yaml 与历史 .bak、.env、bili_cookie.env、douyin_cookie.env、imgcache.conf（图片缓存**配置**；30GB 缓存数据可再生不备）、img_warm / bili_doc_new 脚本与 .cron、patches/、feeds/ 自制源 XML、OPML、备份/恢复脚本自身 |
+| `/opt/rss` 整目录（排除 `*.log`/`*.state`/`__pycache__`） | compose.yaml 与历史 .bak、.env、bili_cookie.env、douyin_cookie.env、weibo_cookie.env、imgcache.conf（图片缓存**配置**；30GB 缓存数据可再生不备）、img_warm / bili_doc_new 脚本与 .cron、patches/、feeds/ 自制源 XML、OPML、备份/恢复脚本自身 |
 | `/etc/frp/frpc.toml` + `frpc.service` + `/usr/local/bin/frpc-route.sh` | 穿透映射、自启 unit、绕 Clash fake-ip 的 ECS 直连路由脚本 |
 | docker/apt 代理配置、`/etc/wsl.conf`、`win_wslconfig` | 出网走 Clash 与 WSL mirrored 网络；win_wslconfig = Windows 侧 `C:\Users\<用户>\.wslconfig` |
 | `crontab.txt` | root crontab 快照（img_warm / bili_doc_new 定时任务） |

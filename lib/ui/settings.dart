@@ -17,6 +17,7 @@ import 'feed_manage_page.dart';
 import 'group_manage_page.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
+import 'weibo_login_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppStore store;
@@ -498,6 +499,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ]),
       _biliCard(context),
+      _weiboCard(context),
       _syncCard(context),
       _card(context, '服务器', [
         TextField(
@@ -693,6 +695,42 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
       Text(
         '登录仅用于解锁更高画质；登录态随浏览记录云同步共享到其它设备，'
+        '未启用同步则仅本机。',
+        style: TextStyle(fontSize: 12, color: t.inkMuted),
+      ),
+    ]);
+  }
+
+  Widget _weiboCard(BuildContext context) {
+    final t = inkOf(context);
+    final loggedIn = store.weiboCookie.isNotEmpty;
+    return _card(context, '微博登录', [
+      _row(
+        context,
+        '状态',
+        Text(
+          loggedIn ? '已登录' : '未登录（取流易被风控）',
+          style: TextStyle(fontSize: 13, color: t.ink),
+        ),
+      ),
+      const SizedBox(height: RssSpacing.sm),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: loggedIn
+            ? TextButton(
+                onPressed: () => store.setWeiboCookie(''),
+                child: const Text('退出登录'),
+              )
+            : FilledButton(
+                onPressed: () async {
+                  final ok = await showWeiboLoginDialog(context, store);
+                  if (ok && mounted) setState(() {});
+                },
+                child: const Text('扫码登录'),
+              ),
+      ),
+      Text(
+        '登录用于微博视频取流更稳定；登录态随浏览记录云同步共享到其它设备，'
         '未启用同步则仅本机。',
         style: TextStyle(fontSize: 12, color: t.inkMuted),
       ),

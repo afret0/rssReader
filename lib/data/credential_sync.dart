@@ -8,11 +8,14 @@ import 'sync_client.dart';
 class CredentialSync {
   final AppDb db;
   final Future<void> Function(String sessdata, int updatedAt)? onBiliSessdata;
+  final Future<void> Function(String cookie, int updatedAt)? onWeiboCookie;
   static const objectName = 'credentials.json';
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
+  static const weiboCookieKey = 'weibo.cookie';
+  static const weiboCookieAtKey = 'weibo.cookieAt';
 
-  CredentialSync(this.db, {this.onBiliSessdata});
+  CredentialSync(this.db, {this.onBiliSessdata, this.onWeiboCookie});
 
   Future<void> sync(
     HistorySyncClient client, {
@@ -20,73 +23,97 @@ class CredentialSync {
     int? nowMs,
   }) async {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final local = await db.readSetting(biliSessdataKey) ?? '';
-    var localAt =
-        int.tryParse(await db.readSetting(biliSessdataAtKey) ?? '') ?? 0;
-    if (local.isNotEmpty && localAt == 0) {
-      localAt = now;
-      await db.writeSetting(biliSessdataAtKey, '$localAt');
-      debugPrint('hit, 既有B站登录迁移打时间戳, at: $localAt');
-    }
 
-    var remote = '';
-    var remoteAt = 0;
-    var remotePresent = false;
+    final remoteAccounts = <String, dynamic>{};
     final raw = await client.getRootObject(objectName);
     if (raw != null) {
       try {
         final decoded = jsonDecode(raw);
-        final accounts = decoded is Map<String, dynamic>
-            ? decoded['a']
-            : null;
-        final bili = accounts is Map<String, dynamic> ? accounts['bili'] : null;
-        if (bili is Map && bili['s'] is String && bili['t'] is int) {
-          remote = bili['s'] as String;
-          remoteAt = bili['t'] as int;
-          remotePresent = true;
-        }
+        final accounts = decoded is Map<String, dynamic> ? decoded['a'] : null;
+        if (accounts is Map<String, dynamic>) remoteAccounts.addAll(accounts);
       } on FormatException {
         debugPrint('skip, 云端凭证解析失败, 按无远端处理');
       }
     }
 
-    final tieRemoteWins =
-        remotePresent &&
-        remoteAt == localAt &&
-        remote != local &&
-        remote.compareTo(local) > 0;
-    if (remoteAt > localAt || tieRemoteWins) {
-      await db.writeSetting(biliSessdataKey, remote);
-      await db.writeSetting(biliSessdataAtKey, '$remoteAt');
-      final callback = onBiliSessdata;
-      if (callback != null) await callback(remote, remoteAt);
-      debugPrint(
-        'done, B站登录态同步自云端, loggedIn: ${remote.isNotEmpty}, '
-        'at: $remoteAt, localAt: $localAt',
-      );
-      return;
+    final specs = [
+      (
+        name: 'bili',
+        label: 'B站',
+        key: biliSessdataKey,
+        atKey: biliSessdataAtKey,
+        apply: onBiliSessdata,
+      ),
+      (
+        name: 'weibo',
+        label: '微博',
+        key: weiboCookieKey,
+        atKey: weiboCookieAtKey,
+        apply: onWeiboCookie,
+      ),
+    ];
+    final resolved = <String, Map<String, dynamic>>{};
+    final pushed = <String>[];
+    for (final spec in specs) {
+      final local = await db.readSetting(spec.key) ?? '';
+      var localAt = int.tryParse(await db.readSetting(spec.atKey) ?? '') ?? 0;
+      if (local.isNotEmpty && localAt == 0) {
+        localAt = now;
+        await db.writeSetting(spec.atKey, '$localAt');
+        debugPrint('done, 既有${spec.label}登录迁移打时间戳, at: $localAt');
+      }
+
+      var remote = '';
+      var remoteAt = 0;
+      var remotePresent = false;
+      final entry = remoteAccounts[spec.name];
+      if (entry is Map && entry['s'] is String && entry['t'] is int) {
+        remote = entry['s'] as String;
+        remoteAt = entry['t'] as int;
+        remotePresent = true;
+      }
+
+      final tieRemoteWins =
+          remotePresent &&
+          remoteAt == localAt &&
+          remote != local &&
+          remote.compareTo(local) > 0;
+      if (remoteAt > localAt || tieRemoteWins) {
+        await db.writeSetting(spec.key, remote);
+        await db.writeSetting(spec.atKey, '$remoteAt');
+        final callback = spec.apply;
+        if (callback != null) await callback(remote, remoteAt);
+        resolved[spec.name] = {'s': remote, 't': remoteAt};
+        debugPrint(
+          'done, ${spec.label}登录态同步自云端, loggedIn: ${remote.isNotEmpty}, '
+          'at: $remoteAt, localAt: $localAt',
+        );
+        continue;
+      }
+
+      final tieLocalWins =
+          remotePresent &&
+          remoteAt == localAt &&
+          remote != local &&
+          local.compareTo(remote) > 0;
+      if (localAt > remoteAt || (!remotePresent && localAt > 0) || tieLocalWins) {
+        pushed.add(spec.name);
+      }
+      if (localAt > 0 || remotePresent) {
+        resolved[spec.name] = {'s': local, 't': localAt};
+      }
     }
 
-    final tieLocalWins =
-        remotePresent &&
-        remoteAt == localAt &&
-        remote != local &&
-        local.compareTo(remote) > 0;
-    if (localAt > remoteAt || (!remotePresent && localAt > 0) || tieLocalWins) {
+    if (pushed.isNotEmpty) {
       await client.putRootObject(
         objectName,
         jsonEncode({
           'v': 1,
-          'a': {
-            'bili': {'s': local, 't': localAt},
-          },
+          'a': {...remoteAccounts, ...resolved},
           'device': device,
         }),
       );
-      debugPrint(
-        'done, B站登录态上传云端, loggedIn: ${local.isNotEmpty}, '
-        'at: $localAt, remoteAt: $remoteAt',
-      );
+      debugPrint('done, 登录凭证上传云端, pushed: ${pushed.join(',')}');
     }
   }
 }

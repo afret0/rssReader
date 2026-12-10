@@ -498,13 +498,24 @@ void main() {
     expect(payload.tombs.single.deletedAt, 6);
   });
 
-  Future<AppDb> credDb({String sessdata = '', int? at}) async {
+  Future<AppDb> credDb({
+    String sessdata = '',
+    int? at,
+    String weibo = '',
+    int? weiboAt,
+  }) async {
     final db = await newDb();
     if (sessdata.isNotEmpty) {
       await db.writeSetting(CredentialSync.biliSessdataKey, sessdata);
     }
     if (at != null) {
       await db.writeSetting(CredentialSync.biliSessdataAtKey, '$at');
+    }
+    if (weibo.isNotEmpty) {
+      await db.writeSetting(CredentialSync.weiboCookieKey, weibo);
+    }
+    if (weiboAt != null) {
+      await db.writeSetting(CredentialSync.weiboCookieAtKey, '$weiboAt');
     }
     return db;
   }
@@ -672,6 +683,102 @@ void main() {
     await state.syncNow(httpClient: bucket.s3Client());
     expect(applied, [('SESS-R', now + 1)]);
     expect(await db.readSetting(CredentialSync.biliSessdataKey), 'SESS-R');
+    state.dispose();
+    await db.close();
+  });
+
+  test('credential sync: weibo upload preserves remote bili', () async {
+    final db = await credDb(weibo: 'SUB-L', weiboAt: now);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'bili': {'s': 'SESS-R', 't': now - 1000}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final a = credRegister(bucket)['a'] as Map;
+    expect((a['weibo'] as Map)['s'], 'SUB-L');
+    expect((a['weibo'] as Map)['t'], now);
+    expect((a['bili'] as Map)['s'], 'SESS-R');
+    expect((a['bili'] as Map)['t'], now - 1000);
+    expect(await db.readSetting(CredentialSync.biliSessdataKey), 'SESS-R');
+    await db.close();
+  });
+
+  test('credential sync: newer remote weibo applies with callback', () async {
+    final db = await credDb(weibo: 'SUB-L', weiboAt: now - 5000);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'weibo': {'s': 'SUB-R', 't': now}},
+      'device': 'dev-b',
+    });
+    final applied = <(String, int)>[];
+    await CredentialSync(db, onWeiboCookie: (s, t) async {
+      applied.add((s, t));
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.weiboCookieKey), 'SUB-R');
+    expect(await db.readSetting(CredentialSync.weiboCookieAtKey), '$now');
+    expect(applied, [('SUB-R', now)]);
+    await db.close();
+  });
+
+  test('credential sync: remote weibo logout clears local', () async {
+    final db = await credDb(weibo: 'SUB-L', weiboAt: now - 1000);
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'weibo': {'s': '', 't': now}},
+      'device': 'dev-b',
+    });
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.weiboCookieKey), '');
+    await db.close();
+  });
+
+  test('credential sync: legacy weibo cookie stamps now', () async {
+    final db = await credDb(weibo: 'SUB-L');
+    final bucket = FakeBucket();
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.weiboCookieAtKey), '$now');
+    final weibo = (credRegister(bucket)['a'] as Map)['weibo'] as Map;
+    expect(weibo['s'], 'SUB-L');
+    expect(weibo['t'], now);
+    await db.close();
+  });
+
+  test('credential sync: weibo rides the history sync cycle', () async {
+    final db = await credDb(weibo: 'SUB-L', weiboAt: now - 1000);
+    final bucket = FakeBucket();
+    final state = HistorySyncState(db);
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    final applied = <(String, int)>[];
+    state.onWeiboCookie = (s, t) async => applied.add((s, t));
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(state.lastError, '');
+    final weibo = (credRegister(bucket)['a'] as Map)['weibo'] as Map;
+    expect(weibo['s'], 'SUB-L');
+    expect(applied, isEmpty);
+
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'weibo': {'s': 'SUB-R', 't': now + 1}},
+      'device': 'dev-b',
+    });
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(applied, [('SUB-R', now + 1)]);
+    expect(await db.readSetting(CredentialSync.weiboCookieKey), 'SUB-R');
     state.dispose();
     await db.close();
   });

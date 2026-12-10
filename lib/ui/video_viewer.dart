@@ -85,6 +85,7 @@ class VideoSession extends ChangeNotifier {
         ref,
         quality: quality,
         biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
+        weiboCookie: store.weiboCookie.isEmpty ? null : store.weiboCookie,
       );
       if (gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
