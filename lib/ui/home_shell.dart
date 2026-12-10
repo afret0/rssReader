@@ -13,6 +13,7 @@ import '../state/bg_state.dart';
 import '../update/update_prefs.dart';
 import '../window_setup.dart';
 import 'article_list.dart';
+import 'desktop_reader_pager.dart';
 import 'feed_manage_page.dart';
 import 'floating_pager.dart';
 import 'group_manage_page.dart';
@@ -53,6 +54,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _panEdgeDown = false;
   bool _panEdgeUp = false;
   double _panDy = 0;
+  double _panDx = 0;
   bool _panActive = false;
   DateTime? _lastWheelTs;
   bool _wheelBurstEdgeDown = false;
@@ -245,6 +247,7 @@ class _HomeShellState extends State<HomeShell> {
   void _onReaderPanStart(PointerPanZoomStartEvent event) {
     _panActive = true;
     _panDy = 0;
+    _panDx = 0;
     if (readerPointerConsumed(event)) {
       _panEdgeDown = false;
       _panEdgeUp = false;
@@ -264,6 +267,7 @@ class _HomeShellState extends State<HomeShell> {
   void _onReaderPanUpdate(PointerPanZoomUpdateEvent event) {
     if (readerPointerConsumed(event)) return;
     _panDy += event.panDelta.dy;
+    _panDx += event.panDelta.dx;
   }
 
   void _onReaderPanEnd(PointerPanZoomEndEvent event) {
@@ -276,7 +280,8 @@ class _HomeShellState extends State<HomeShell> {
     final scroll = _readerScroll;
     var down = false;
     var up = false;
-    if (scroll != null && scroll.hasClients) {
+    final horizontalDominant = _panDx.abs() >= 2 * _panDy.abs();
+    if (!horizontalDominant && scroll != null && scroll.hasClients) {
       final pos = scroll.position;
       down =
           _panEdgeDown && _panDy < 0 && pos.pixels >= pos.maxScrollExtent - 1;
@@ -285,11 +290,22 @@ class _HomeShellState extends State<HomeShell> {
     _panEdgeDown = false;
     _panEdgeUp = false;
     _panDy = 0;
+    _panDx = 0;
     if (down) {
       _readerEdgeFlip(1);
     } else if (up) {
       _readerEdgeFlip(-1);
     }
+  }
+
+  void _onHorizontalCommitted() {
+    _flipProtectUntil = clock.now().add(
+      const Duration(milliseconds: _flipProtectMs),
+    );
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
   }
 
   void _prevArticle() {
@@ -444,9 +460,11 @@ class _HomeShellState extends State<HomeShell> {
                         onPointerPanZoomStart: _onReaderPanStart,
                         onPointerPanZoomUpdate: _onReaderPanUpdate,
                         onPointerPanZoomEnd: _onReaderPanEnd,
-                        child: ReaderPane(
+                        child: DesktopReaderPager(
                           store: store,
                           onScrollController: (c) => _readerScroll = c,
+                          isFlipProtected: () => _flipProtected,
+                          onFlipCommitted: _onHorizontalCommitted,
                         ),
                       ),
                     ),

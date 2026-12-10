@@ -7,6 +7,7 @@ import '../data/app_db.dart';
 import '../data/miniflux_client.dart';
 import '../state/app_store.dart';
 import 'rss_widgets.dart';
+import 'swipe_back_scope.dart';
 import 'theme.dart';
 
 class GroupManagePage extends StatefulWidget {
@@ -133,6 +134,10 @@ class _GroupManagePageState extends State<GroupManagePage> {
 
   @override
   Widget build(BuildContext context) {
+    return SwipeBackScope(onBack: _close, child: _buildPage(context));
+  }
+
+  Widget _buildPage(BuildContext context) {
     final t = inkOf(context);
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): _close},

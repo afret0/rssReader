@@ -712,6 +712,7 @@ class ReaderPane extends StatefulWidget {
   final ArticleWithFeed? item;
   final ScrollController? scrollController;
   final bool pagerMode;
+  final bool scrollable;
   final void Function(ScrollController controller)? onScrollController;
   final VoidCallback? onReadThreshold;
   final bool readActive;
@@ -723,6 +724,7 @@ class ReaderPane extends StatefulWidget {
     this.item,
     this.scrollController,
     this.pagerMode = false,
+    this.scrollable = true,
     this.onScrollController,
     this.onReadThreshold,
     this.readActive = false,
@@ -1278,7 +1280,7 @@ class _ReaderPaneState extends State<ReaderPane> {
               child: _maybeScrollbar(
                 SingleChildScrollView(
                   controller: _scroll,
-                  physics: widget.pagerMode
+                  physics: widget.pagerMode || !widget.scrollable
                       ? const NeverScrollableScrollPhysics()
                       : null,
                   padding: const EdgeInsets.fromLTRB(

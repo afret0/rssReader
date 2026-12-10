@@ -17,6 +17,7 @@ import 'feed_manage_page.dart';
 import 'group_manage_page.dart';
 import 'image_fallback.dart';
 import 'rss_widgets.dart';
+import 'swipe_back_scope.dart';
 import 'theme.dart';
 import 'weibo_login_dialog.dart';
 
@@ -110,6 +111,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    return SwipeBackScope(onBack: _close, child: _buildPage(context));
+  }
+
+  Widget _buildPage(BuildContext context) {
     final t = inkOf(context);
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     return CallbackShortcuts(
