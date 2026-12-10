@@ -460,6 +460,106 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('viewer pinch out zooms back, never swipes page', (tester) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/p0.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/p0.png', tag: 'p0'),
+            RssImageRef(url: 'https://x.example/p1.png', tag: 'p1'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
+        .transformationController!;
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.01));
+    final g1 = await tester.startGesture(
+      const Offset(300, 300),
+      pointer: 11,
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    final g2 = await tester.startGesture(
+      const Offset(500, 300),
+      pointer: 12,
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 8; i++) {
+      await g1.moveTo(Offset(300 + i * 24.0, 300));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(1.0, 0.01));
+    expect(find.text('1/2'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('viewer one-sided pinch in still zooms, not swipes', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/p0.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/p0.png', tag: 'p0'),
+            RssImageRef(url: 'https://x.example/p1.png', tag: 'p1'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final controller = tester
+        .widget<InteractiveViewer>(find.byType(InteractiveViewer).first)
+        .transformationController!;
+    final g1 = await tester.startGesture(
+      const Offset(380, 300),
+      pointer: 11,
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    final g2 = await tester.startGesture(
+      const Offset(420, 300),
+      pointer: 12,
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 1; i <= 8; i++) {
+      await g1.moveTo(Offset(380 - i * 24.0, 300));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await g1.up();
+    await g2.up();
+    await tester.pumpAndSettle();
+    expect(controller.value.getMaxScaleOnAxis(), greaterThan(2.0));
+    expect(find.text('1/2'), findsOneWidget);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('carousel thumb strip follows swipe', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1.0;
