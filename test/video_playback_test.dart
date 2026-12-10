@@ -15,6 +15,7 @@ import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bili_relay.dart';
 import 'package:rss_reader/data/video_source.dart';
+import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -1329,6 +1330,116 @@ void main() {
         fakePlatform.createdSources,
         contains('https://www.douyin.com/aweme/v1/play/?video_id=b'),
       );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('desktop pager pauses video when another article opens', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'Plain',
+          contentHtml: const Value('<p>plain body</p>'),
+          publishedAt: 2,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      await store.openArticle('mf-12');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('far article switch pauses evicted video before async dispose', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await store.db.insertArticlesBatch([
+        for (var i = 12; i <= 15; i++)
+          ArticlesCompanion.insert(
+            id: 'mf-$i',
+            feedId: 'f1',
+            title: 'Plain$i',
+            contentHtml: Value('<p>plain body $i</p>'),
+            publishedAt: i,
+            fetchedAt: 1,
+          ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      await store.openArticle('mf-15');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoBlock, skipOffstage: false), findsNothing);
+      expect(fakePlatform.pausedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

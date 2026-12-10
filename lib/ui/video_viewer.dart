@@ -170,6 +170,7 @@ class VideoSession extends ChangeNotifier {
         if (identical(_activeInlineController, old)) {
           _activeInlineController = null;
         }
+        unawaited(old.pause());
         unawaited(old.dispose());
       }
       deleteBiliManifest(oldManifest);
@@ -258,6 +259,7 @@ class VideoSession extends ChangeNotifier {
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;
       }
+      unawaited(c.pause());
     }
     unawaited(c?.dispose());
     deleteBiliManifest(stream?.manifestPath);
