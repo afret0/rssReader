@@ -409,6 +409,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('保存到相册'), findsOneWidget);
     expect(find.text('图片另存为'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('保存到相册')).dy,
+      lessThan(tester.getTopLeft(find.text('图片另存为')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('图片另存为')).dy,
+      lessThan(tester.getTopLeft(find.text('复制图片链接')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('复制图片链接')).dy,
+      lessThan(tester.getTopLeft(find.text('打开图片')).dy),
+    );
     await tester.tap(find.text('保存到相册'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
