@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -216,6 +217,48 @@ class _FakeHttpOverrides extends HttpOverrides {
   final HttpClient client;
   @override
   HttpClient createHttpClient(SecurityContext? context) => client;
+}
+
+class _GatedClient implements HttpClient {
+  _GatedClient(this._bytes);
+  final Uint8List _bytes;
+  final gate = Completer<void>();
+  final requestedL = <(String, Uri)>[];
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    requestedL.add((method, url));
+    await gate.future;
+    return _FakeRequest(_FakeResponse(_bytes));
+  }
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) => openUrl('GET', url);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _FakeSavePicker extends FilePickerPlatform {
+  final calls = <(String, Uint8List)>[];
+  Completer<Uri?>? gate;
+  Uri? result;
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    Function(FilePickerStatus)? onFileSaving,
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    calls.add((fileName, bytes));
+    final uri = gate == null ? result : await gate!.future;
+    if (uri != null) File(uri.toFilePath()).writeAsBytesSync(bytes);
+    return uri;
+  }
 }
 
 class _FakeLauncher extends UrlLauncherPlatform {
@@ -485,6 +528,187 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('图片另存为'), findsOneWidget);
     expect(find.text('保存到相册'), findsNothing);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('desktop save-as opens panel before download finishes', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final download = _GatedClient(png);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    HttpOverrides.global = _FakeHttpOverrides(download);
+    final picker = _FakeSavePicker();
+    final prevPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = picker;
+    final dir = Directory.systemTemp.createTempSync('rss_save_test');
+    final target = File('${dir.path}/pic.png');
+    picker.gate = Completer<Uri?>();
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/pic.png"/>');
+    await _warm(tester, 'https://x.example/pic.png');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('图片另存为'));
+    await tester.pump();
+    expect(
+      download.requestedL
+          .map((r) => r.$2.toString())
+          .where((u) => u.startsWith('https://')),
+      ['https://x.example/pic.png'],
+    );
+    expect(picker.calls, hasLength(1));
+    expect(picker.calls.single.$1, 'pic.png');
+    expect(picker.calls.single.$2, isEmpty);
+    download.gate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(target.existsSync(), isFalse);
+    picker.gate!.complete(Uri.file(target.path));
+    await tester.pump();
+    for (var i = 0; i < 4; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(target.readAsBytesSync(), png);
+    expect(find.text('已保存'), findsOneWidget);
+    dir.deleteSync(recursive: true);
+    FilePickerPlatform.instance = prevPicker;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('cancelled save-as swallows late download failure', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final download = _GatedClient(png);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    HttpOverrides.global = _FakeHttpOverrides(download);
+    final picker = _FakeSavePicker();
+    final prevPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = picker;
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/pic.png"/>');
+    await _warm(tester, 'https://x.example/pic.png');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('图片另存为'));
+    await tester.pump();
+    expect(picker.calls, hasLength(1));
+    download.gate.completeError(Exception('network down'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('保存失败'), findsNothing);
+    expect(find.text('已保存'), findsNothing);
+    FilePickerPlatform.instance = prevPicker;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('failed download after picking path removes empty placeholder', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final download = _GatedClient(png);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    HttpOverrides.global = _FakeHttpOverrides(download);
+    final picker = _FakeSavePicker();
+    final prevPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = picker;
+    final dir = Directory.systemTemp.createTempSync('rss_save_test');
+    final target = File('${dir.path}/pic.png');
+    picker.result = Uri.file(target.path);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/pic.png"/>');
+    await _warm(tester, 'https://x.example/pic.png');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('图片另存为'));
+    await tester.pump();
+    expect(target.existsSync(), isTrue);
+    expect(target.lengthSync(), 0);
+    download.gate.completeError(Exception('network down'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(target.existsSync(), isFalse);
+    expect(find.textContaining('保存失败'), findsOneWidget);
+    dir.deleteSync(recursive: true);
+    FilePickerPlatform.instance = prevPicker;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('android save-as still downloads bytes before SAF picker', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final png = await _png(tester, 8, 8);
+    final download = _GatedClient(png);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    HttpOverrides.global = _FakeHttpOverrides(download);
+    final picker = _FakeSavePicker();
+    final prevPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = picker;
+    final dir = Directory.systemTemp.createTempSync('rss_save_test');
+    final target = File('${dir.path}/pic.png');
+    picker.result = Uri.file(target.path);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/pic.png"/>');
+    await _warm(tester, 'https://x.example/pic.png');
+    await _pumpReader(tester, store);
+    await tester.longPress(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('图片另存为'));
+    await tester.pump();
+    expect(
+      download.requestedL
+          .map((r) => r.$2.toString())
+          .where((u) => u.startsWith('https://')),
+      ['https://x.example/pic.png'],
+    );
+    expect(picker.calls, isEmpty);
+    download.gate.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(picker.calls, hasLength(1));
+    expect(picker.calls.single.$2, png);
+    expect(find.text('已保存'), findsOneWidget);
+    dir.deleteSync(recursive: true);
+    FilePickerPlatform.instance = prevPicker;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
     await _teardown(tester, store);
     debugDefaultTargetPlatformOverride = null;
   });

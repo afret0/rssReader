@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:developer' as developer;
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -492,26 +493,93 @@ Future<void> showImageMenu(
         messenger.showSnackBar(SnackBar(content: Text('保存失败: $msg')));
       }
     case 'save':
-      final fileName = Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'image';
-      try {
-        final resp = await http.get(
-          Uri.parse(url),
-          headers: imageRequestHeaders(url),
-        );
-        if (resp.statusCode != 200) {
-          throw Exception('HTTP ${resp.statusCode}');
-        }
-        final target = await FilePicker.saveFile(
-          dialogTitle: '保存图片',
-          fileName: fileName.isEmpty ? 'image' : fileName,
-          bytes: resp.bodyBytes,
-        );
-        if (target != null) {
-          messenger.showSnackBar(const SnackBar(content: Text('已保存')));
-        }
-      } catch (e) {
-        messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+      final segment = Uri.tryParse(url)?.pathSegments.lastOrNull ?? '';
+      final name = segment.isEmpty ? 'image' : segment;
+      final panelFirst =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.macOS ||
+              defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.linux);
+      if (panelFirst) {
+        await _saveImagePanelFirst(messenger, url, name);
+      } else {
+        await _saveImageBytesFirst(messenger, url, name);
       }
+  }
+}
+
+Future<void> _saveImagePanelFirst(
+  ScaffoldMessengerState messenger,
+  String url,
+  String name,
+) async {
+  final download = http.get(Uri.parse(url), headers: imageRequestHeaders(url));
+  Uri? target;
+  try {
+    target = await FilePicker.saveFile(
+      dialogTitle: '保存图片',
+      fileName: name,
+      bytes: Uint8List(0),
+    );
+  } catch (e) {
+    unawaited(download.then((_) {}, onError: (_) {}));
+    developer.log('fail, 另存为保存面板打开失败, url: $url, err: $e');
+    messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+    return;
+  }
+  if (target == null) {
+    unawaited(download.then((_) {}, onError: (_) {}));
+    developer.log('skip, 另存为已取消, 在途下载作废, url: $url');
+    return;
+  }
+  final path = target.toFilePath();
+  try {
+    final resp = await download;
+    if (resp.statusCode != 200) {
+      throw Exception('HTTP ${resp.statusCode}');
+    }
+    await File(path).writeAsBytes(resp.bodyBytes);
+    messenger.showSnackBar(const SnackBar(content: Text('已保存')));
+  } catch (e) {
+    developer.log('fail, 图片另存为失败, url: $url, path: $path, err: $e');
+    _deleteEmptyPlaceholder(path);
+    messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+  }
+}
+
+Future<void> _saveImageBytesFirst(
+  ScaffoldMessengerState messenger,
+  String url,
+  String name,
+) async {
+  try {
+    final resp = await http.get(
+      Uri.parse(url),
+      headers: imageRequestHeaders(url),
+    );
+    if (resp.statusCode != 200) {
+      throw Exception('HTTP ${resp.statusCode}');
+    }
+    final target = await FilePicker.saveFile(
+      dialogTitle: '保存图片',
+      fileName: name,
+      bytes: resp.bodyBytes,
+    );
+    if (target != null) {
+      messenger.showSnackBar(const SnackBar(content: Text('已保存')));
+    }
+  } catch (e) {
+    developer.log('fail, 图片另存为失败, url: $url, err: $e');
+    messenger.showSnackBar(SnackBar(content: Text('保存失败: $e')));
+  }
+}
+
+void _deleteEmptyPlaceholder(String path) {
+  try {
+    final file = File(path);
+    if (file.existsSync() && file.lengthSync() == 0) file.deleteSync();
+  } catch (e) {
+    developer.log('skip, 另存为空占位文件清理失败, path: $path, err: $e');
   }
 }
 
