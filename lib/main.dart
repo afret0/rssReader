@@ -67,6 +67,35 @@ class _RssAppState extends State<RssApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   Timer? _updateTimer;
+  ThemeData? _lightTheme;
+  ThemeData? _darkTheme;
+  String? _themeSans;
+  double? _themeFontScale;
+  double? _themeArticleFontSize;
+
+  (ThemeData, ThemeData) _themes(AppStore store) {
+    if (_lightTheme == null ||
+        _themeSans != store.sans ||
+        _themeFontScale != store.fontScale ||
+        _themeArticleFontSize != store.articleFontSize) {
+      _themeSans = store.sans;
+      _themeFontScale = store.fontScale;
+      _themeArticleFontSize = store.articleFontSize;
+      _lightTheme = buildRssTheme(
+        Brightness.light,
+        sans: store.sans,
+        fontScale: store.fontScale,
+        articleFontSize: store.articleFontSize,
+      );
+      _darkTheme = buildRssTheme(
+        Brightness.dark,
+        sans: store.sans,
+        fontScale: store.fontScale,
+        articleFontSize: store.articleFontSize,
+      );
+    }
+    return (_lightTheme!, _darkTheme!);
+  }
 
   void _checkUpdate() {
     final context = _navigatorKey.currentContext;
@@ -95,23 +124,14 @@ class _RssAppState extends State<RssApp> {
       listenable: widget.store,
       builder: (context, _) {
         final store = widget.store;
+        final (light, dark) = _themes(store);
         return MaterialApp(
           title: 'rssReader',
           debugShowCheckedModeBanner: false,
           navigatorKey: _navigatorKey,
           scaffoldMessengerKey: _messengerKey,
-          theme: buildRssTheme(
-            Brightness.light,
-            sans: store.sans,
-            fontScale: store.fontScale,
-            articleFontSize: store.articleFontSize,
-          ),
-          darkTheme: buildRssTheme(
-            Brightness.dark,
-            sans: store.sans,
-            fontScale: store.fontScale,
-            articleFontSize: store.articleFontSize,
-          ),
+          theme: light,
+          darkTheme: dark,
           themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
           home: HomeShell(store: store, prefs: widget.prefs, bg: widget.bg),
         );

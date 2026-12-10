@@ -706,6 +706,27 @@ List<RssBlock> parseHtmlBlocks(
   return blocks;
 }
 
+class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
+  const _DampedFlingPhysics({super.parent});
+
+  static const double flingVelocityScale = 0.5;
+
+  @override
+  _DampedFlingPhysics applyTo(ScrollPhysics? ancestor) =>
+      _DampedFlingPhysics(parent: buildParent(ancestor));
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    return super.createBallisticSimulation(
+      position,
+      velocity * flingVelocityScale,
+    );
+  }
+}
+
 class ReaderPane extends StatefulWidget {
   final AppStore store;
   final bool showBack;
@@ -1280,7 +1301,9 @@ class _ReaderPaneState extends State<ReaderPane> {
               child: _maybeScrollbar(
                 SingleChildScrollView(
                   controller: _scroll,
-                  physics: widget.pagerMode || !widget.scrollable
+                  physics: widget.pagerMode
+                      ? const _DampedFlingPhysics()
+                      : !widget.scrollable
                       ? const NeverScrollableScrollPhysics()
                       : null,
                   padding: const EdgeInsets.fromLTRB(

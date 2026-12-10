@@ -359,6 +359,51 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('inner fling inertia is damped to half velocity', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 300);
+    await _openPager(tester, store);
+
+    final scrollView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    final position = inner().position;
+    expect(position.maxScrollExtent, greaterThan(3000));
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(PageView)),
+    );
+    for (var i = 1; i <= 60; i++) {
+      await gesture.moveBy(
+        const Offset(0, -3),
+        timeStamp: Duration(milliseconds: i),
+      );
+    }
+    await gesture.up();
+    await tester.pump();
+    final start = position.pixels;
+    expect(start, greaterThan(140));
+    await tester.pump(const Duration(milliseconds: 16));
+    final firstStep = position.pixels - start;
+    expect(firstStep, greaterThan(12));
+    expect(firstStep, lessThan(34));
+
+    await tester.pumpAndSettle();
+    final glide = position.pixels - start;
+    expect(glide, greaterThan(80));
+    expect(glide, lessThan(520));
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('vertical wheel burst tail at bottom does not flip', (
     tester,
   ) async {
