@@ -11,57 +11,68 @@ import 'update_installer.dart';
 import 'update_mirror.dart';
 import 'update_prefs.dart';
 
+bool _silentCheckRunning = false;
+
 Future<void> checkUpdateSilently(UpdatePrefs prefs, BuildContext context,
     {Future<UpdateRelease?> Function()? fetcher}) async {
   if (kIsWeb) return;
-  final current = await loadAppVersion();
-  final release = await (fetcher ?? fetchLatestRelease)();
-  if (release == null || !context.mounted) return;
+  if (_silentCheckRunning) {
+    developer.log('skip, 已有一轮静默检查在途, 不重叠检查');
+    return;
+  }
+  _silentCheckRunning = true;
+  try {
+    final current = await loadAppVersion();
+    final release = await (fetcher ?? fetchLatestRelease)();
+    if (release == null || !context.mounted) return;
+    final skipped = await prefs.read(updateSkippedVersionKey);
+    if (!shouldUpdate(current, release.version, skipped)) {
+      developer.log(
+          'skip, 启动检查无需提醒, current: $current, latest: ${release.version}, skipped: ${skipped ?? ''}');
+      return;
+    }
+    if (!context.mounted) return;
+    developer.log('hit, 检查发现新版本, 先静默下载, latest: ${release.version}');
+    final silent = SilentUpdateDownload.instance;
+    silent.ensureStarted(release);
+    if (!silent.matches(release)) {
+      developer.log(
+          'skip, 当前平台无应用内更新包, 直接提醒打开下载页, platform: $updatePlatform');
+      await _promptOnce(prefs, context, release,
+          () => showUpdateDialog(context, prefs: prefs, release: release));
+      return;
+    }
+    try {
+      await silent.waitReady();
+    } catch (err) {
+      developer.log(
+          'skip, 更新包未下载完成不提醒, version: ${release.version}, err: $err');
+      return;
+    }
+    if (!context.mounted) return;
+    await _promptOnce(prefs, context, release,
+        () => showUpdateDialog(context, prefs: prefs, release: release));
+  } finally {
+    _silentCheckRunning = false;
+  }
+}
+
+Future<void> _promptOnce(UpdatePrefs prefs, BuildContext context,
+    UpdateRelease release, Future<void> Function() show) async {
+  final prompted = await prefs.read(updatePromptedVersionKey);
+  if (prompted == release.version) {
+    developer.log('skip, 该版本已提醒过不重复弹, version: ${release.version}');
+    return;
+  }
   final skipped = await prefs.read(updateSkippedVersionKey);
-  if (!shouldUpdate(current, release.version, skipped)) {
-    developer.log(
-        'skip, 启动检查无需提醒, current: $current, latest: ${release.version}, skipped: ${skipped ?? ''}');
+  if (skipped != null && compareVersions(release.version, skipped) == 0) {
+    developer.log('skip, 该版本已被跳过不提醒, version: ${release.version}');
     return;
   }
   if (!context.mounted) return;
-  final already = SilentUpdateDownload.instance.matches(release);
-  developer.log(
-      'hit, 启动检查发现新版本, latest: ${release.version}, already: $already');
-  SilentUpdateDownload.instance.ensureStarted(release);
-  if (already) {
-    developer.log('skip, 该版本已提醒过且在途, 不重复弹提醒, version: ${release.version}');
-    return;
-  }
-  final colors = Theme.of(context).colorScheme;
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-    duration: const Duration(seconds: 12),
-    content: Row(
-      children: [
-        Expanded(child: Text('发现新版本 v${release.version}')),
-        TextButton(
-          onPressed: () async {
-            await prefs.write(updateSkippedVersionKey, release.version);
-            final silent = SilentUpdateDownload.instance;
-            if (silent.matches(release)) silent.cancel();
-            developer.log(
-                'done, 启动提醒里跳过版本, version: ${release.version}');
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).hideCurrentSnackBar();
-            }
-          },
-          child: Text('跳过',
-              style: TextStyle(color: colors.onSurfaceVariant)),
-        ),
-        TextButton(
-          onPressed: () {
-            ScaffoldMessenger.of(context).hideCurrentSnackBar();
-            showUpdateDialog(context, prefs: prefs, release: release);
-          },
-          child: Text('查看', style: TextStyle(color: colors.primary)),
-        ),
-      ],
-    ),
-  ));
+  await prefs.write(updatePromptedVersionKey, release.version);
+  developer.log('done, 更新包就绪弹升级提醒, version: ${release.version}');
+  await show();
 }
 
 Future<void> checkUpdateManually(BuildContext context, UpdatePrefs prefs) async {

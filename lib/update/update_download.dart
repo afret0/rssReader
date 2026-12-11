@@ -16,14 +16,18 @@ typedef ExistingDownloadCheck = Future<String?> Function(
 typedef MirrorResolve = Future<String?> Function(
     String version, UpdateAsset asset);
 
+typedef DeleteDownloadedPackage = Future<void> Function(String fileName);
+
 class SilentUpdateDownload extends ChangeNotifier {
   SilentUpdateDownload({
     UpdateDownloader? downloader,
     ExistingDownloadCheck? existingCheck,
+    DeleteDownloadedPackage? deletePackage,
     bool? installSupported,
     MirrorResolve? mirrorResolve,
   })  : _downloader = downloader ?? downloadUpdate,
         _existingCheck = existingCheck ?? existingDownloadPath,
+        _deletePackage = deletePackage ?? deleteDownloadedPackage,
         _installSupported = installSupported ?? canInstallInApp,
         _mirrorResolve = mirrorResolve ?? UpdateMirror.resolve;
 
@@ -31,6 +35,7 @@ class SilentUpdateDownload extends ChangeNotifier {
 
   final UpdateDownloader _downloader;
   final ExistingDownloadCheck _existingCheck;
+  final DeleteDownloadedPackage _deletePackage;
   final bool _installSupported;
   final MirrorResolve _mirrorResolve;
 
@@ -133,6 +138,14 @@ class SilentUpdateDownload extends ChangeNotifier {
 
   void cancel() {
     if (version == null) return;
+    final name = asset?.name;
+    if (name != null) {
+      _deletePackage(name).then((_) {
+        developer.log('done, 已删除被跳过版本的更新包, name: $name');
+      }).catchError((Object err) {
+        developer.log('fail, 删除更新包失败, name: $name, err: $err');
+      });
+    }
     _cancelled = true;
     _generation++;
     _running = false;

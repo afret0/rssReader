@@ -111,6 +111,29 @@ void main() {
     expect(silent.ready, isTrue);
   });
 
+  test('cancel 删除已下载完成的更新包', () async {
+    const asset = UpdateAsset(
+        name: 'rssReader_9.9.9.dmg', url: 'https://x/dmg', size: 100);
+    final deleted = <String>[];
+    final m = SilentUpdateDownload(
+      installSupported: true,
+      existingCheck: (name, size) async => '${tempDir.path}/$name',
+      mirrorResolve: (version, a) async => null,
+      deletePackage: (n) async => deleted.add(n),
+      downloader: (url, name,
+              {required void Function(int, int) onProgress,
+              required bool Function() isCancelled}) async =>
+          '${tempDir.path}/$name',
+    );
+    m.ensureStarted(const UpdateRelease(
+        version: '9.9.9', pageUrl: 'https://x', assets: [asset]));
+    await m.waitReady();
+    m.cancel();
+    await Future<void>.delayed(Duration.zero);
+    expect(deleted, ['rssReader_9.9.9.dmg']);
+    expect(m.readyPath, isNull);
+  });
+
   group('WebDAV 镜像', () {
     const asset = UpdateAsset(
         name: 'rssReader_9.9.9.dmg', url: 'https://github/x.dmg', size: 100);

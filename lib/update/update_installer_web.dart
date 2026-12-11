@@ -17,6 +17,8 @@ Future<String> downloadUpdate(String url, String fileName,
   throw UnsupportedError('web 端不支持应用内安装');
 }
 
+Future<void> deleteDownloadedPackage(String fileName) async {}
+
 Future<String> installUpdate(String path) async {
   throw UnsupportedError('web 端不支持应用内安装');
 }

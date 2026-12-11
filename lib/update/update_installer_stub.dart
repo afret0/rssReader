@@ -12,6 +12,8 @@ Future<String> downloadUpdate(String url, String fileName,
   throw UnsupportedError('当前平台不支持下载更新');
 }
 
+Future<void> deleteDownloadedPackage(String fileName) async {}
+
 Future<String> installUpdate(String path) async {
   throw UnsupportedError('当前平台不支持应用内安装');
 }

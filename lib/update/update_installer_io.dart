@@ -49,6 +49,12 @@ Future<String?> existingDownloadPath(String fileName, int expectedSize) async {
   return null;
 }
 
+Future<void> deleteDownloadedPackage(String fileName) async {
+  if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+  final file = await _updateDownloadTarget(fileName);
+  if (file != null && file.existsSync()) file.deleteSync();
+}
+
 Future<void> cleanupOldUpdatePackages() async {
   if (!Platform.isAndroid) return;
   try {
