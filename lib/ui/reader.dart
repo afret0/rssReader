@@ -728,6 +728,8 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 }
 
 class ReaderPane extends StatefulWidget {
+  static const double endSwipeFraction = 1 / 3;
+
   final AppStore store;
   final bool showBack;
   final ArticleWithFeed? item;
@@ -1000,19 +1002,24 @@ class _ReaderPaneState extends State<ReaderPane> {
     final position = _scroll.position;
     final idx = _lastMediaIndex();
     var next = 0.0;
-    if (idx != null && position.maxScrollExtent - _centerSpacer > 0) {
-      final box =
-          _paragraphKeys[idx].currentContext?.findRenderObject() as RenderBox?;
-      final viewport = box != null && box.attached && box.hasSize
-          ? RenderAbstractViewport.maybeOf(box)
-          : null;
-      if (viewport != null) {
-        final centered = viewport.getOffsetToReveal(box!, 0.5).offset;
-        next = clampDouble(
-          _centerSpacer + centered - position.maxScrollExtent,
-          0,
-          double.infinity,
-        );
+    if (position.maxScrollExtent - _centerSpacer > 0) {
+      if (idx != null) {
+        final box =
+            _paragraphKeys[idx].currentContext?.findRenderObject()
+                as RenderBox?;
+        final viewport = box != null && box.attached && box.hasSize
+            ? RenderAbstractViewport.maybeOf(box)
+            : null;
+        if (viewport != null) {
+          final centered = viewport.getOffsetToReveal(box!, 0.5).offset;
+          next = clampDouble(
+            _centerSpacer + centered - position.maxScrollExtent,
+            0,
+            double.infinity,
+          );
+        }
+      } else if (widget.pagerMode) {
+        next = position.viewportDimension * ReaderPane.endSwipeFraction;
       }
     }
     if ((next - _centerSpacer).abs() > 0.5) {

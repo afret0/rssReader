@@ -365,6 +365,7 @@ void main() {
     final store = await _store();
     await _seed(store, longFirst: 300);
     await _openPager(tester, store);
+    await tester.pumpAndSettle();
 
     final scrollView = find.descendant(
       of: find.byType(ReaderPane),
@@ -433,6 +434,7 @@ void main() {
       await tester.pump();
     }
 
+    await tester.pumpAndSettle();
     final max = inner().position.maxScrollExtent;
     expect(max, greaterThan(0));
 
@@ -497,6 +499,7 @@ void main() {
     );
     ScrollController inner() =>
         tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    await tester.pumpAndSettle();
     final max = inner().position.maxScrollExtent;
     inner().jumpTo(max - 150);
     await tester.pump();
@@ -530,6 +533,7 @@ void main() {
     );
     ScrollController inner() =>
         tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    await tester.pumpAndSettle();
     inner().jumpTo(inner().position.maxScrollExtent);
     await tester.pump();
 
@@ -566,6 +570,7 @@ void main() {
     );
     ScrollController inner() =>
         tester.widget<SingleChildScrollView>(scrollView.first).controller!;
+    await tester.pumpAndSettle();
     final max = inner().position.maxScrollExtent;
     inner().jumpTo(max);
     await tester.pump();
@@ -649,8 +654,15 @@ void main() {
           ),
         )
         .height;
-    expect(max, greaterThan(0), reason: 'max=$max title=$titleHeight');
-    expect(max, lessThan(titleHeight), reason: 'max=$max title=$titleHeight');
+    final spacer = tester.getSize(
+      find.descendant(
+        of: pane,
+        matching: find.byKey(const ValueKey('reader-center-spacer')),
+      ),
+    ).height;
+    final base = max - spacer;
+    expect(base, greaterThan(0), reason: 'base=$base title=$titleHeight');
+    expect(base, lessThan(titleHeight), reason: 'base=$base title=$titleHeight');
     expect((await store.db.articleById('mf-2'))!.isRead, isFalse);
 
     inner().jumpTo(max);
@@ -660,6 +672,75 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
+  });
+
+  testWidgets('text ending swipes end marker up a third of viewport', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store, longFirst: 40);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+
+    final pane = find.byKey(const ValueKey('mf-1'));
+    final scrollView = find.descendant(
+      of: pane,
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView).controller!;
+    final spacerFinder = find.descendant(
+      of: pane,
+      matching: find.byKey(const ValueKey('reader-center-spacer')),
+    );
+    expect(spacerFinder, findsOneWidget);
+    final viewport = tester.getRect(scrollView);
+    expect(
+      tester.getSize(spacerFinder).height,
+      closeTo(viewport.height * ReaderPane.endSwipeFraction, 1),
+    );
+
+    inner().jumpTo(inner().position.maxScrollExtent);
+    await tester.pump();
+    final markerLine = tester.getRect(
+      find.descendant(
+        of: find.descendant(
+          of: pane,
+          matching: find.byKey(const ValueKey('reader-end-marker')),
+        ),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(
+      markerLine.bottom,
+      closeTo(
+        viewport.bottom -
+            RssSpacing.xxl -
+            viewport.height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+
+    await tester.pumpWidget(const SizedBox());
+    final shortStore = await _store();
+    await _seed(shortStore);
+    await _openPager(tester, shortStore);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mf-1')),
+        matching: find.byKey(const ValueKey('reader-center-spacer')),
+      ),
+      findsNothing,
+    );
+
+    shortStore.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await shortStore.db.close();
   });
 
   testWidgets('swipe centers trailing video, fresh swipe at center flips', (
