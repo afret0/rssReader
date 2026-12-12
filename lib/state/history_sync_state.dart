@@ -10,6 +10,7 @@ class HistorySyncState extends ChangeNotifier {
   final AppDb db;
   Future<void> Function(String sessdata, int updatedAt)? onBiliSessdata;
   Future<void> Function(String cookie, int updatedAt)? onWeiboCookie;
+  Future<void> Function(String config, int updatedAt)? onMinifluxConfig;
 
   static const providerKey = 'sync.provider';
   static const s3EndpointKey = 'sync.s3.endpoint';
@@ -183,6 +184,7 @@ class HistorySyncState extends ChangeNotifier {
         db,
         onBiliSessdata: onBiliSessdata,
         onWeiboCookie: onWeiboCookie,
+        onMinifluxConfig: onMinifluxConfig,
       ).sync(client, device: await engine.ensureDevice());
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';

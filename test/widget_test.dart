@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bg_theme.dart';
+import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/bg_state.dart';
@@ -130,6 +131,51 @@ void main() {
     await tester.pump();
     expect(store.lossProtect, isFalse);
     expect(await db.readSetting(AppStore.lossProtectKey), 'false');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('同步来的 Miniflux 配置回填设置页, 聚焦草稿不被覆盖', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final urlField = find.widgetWithText(TextField, 'Miniflux 地址（如 http://121.40.66.234:18080）');
+    await tester.scrollUntilVisible(urlField, 200, scrollable: scrollable);
+    await tester.enterText(urlField, 'http://draft');
+    await store.applySyncedMinifluxConfig(
+      CredentialSync.encodeMinifluxConfig(
+        baseUrl: 'http://synced:18080',
+        username: 'su',
+        password: 'sp',
+      ),
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    await tester.pump();
+    expect(find.widgetWithText(TextField, 'http://draft'), findsOneWidget);
+    expect(find.text('http://synced:18080'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.widgetWithText(TextField, 'su'),
+      200,
+      scrollable: scrollable,
+    );
+    expect(find.widgetWithText(TextField, 'su'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'sp'), findsOneWidget);
+    expect(store.minifluxBaseUrl, 'http://synced:18080');
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();

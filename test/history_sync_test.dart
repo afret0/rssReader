@@ -9,7 +9,10 @@ import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
+import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/history_sync_state.dart';
+
+import 'fake_miniflux_server.dart';
 
 class FakeBucket {
   final objects = <String, String>{};
@@ -140,7 +143,16 @@ const dayMs = 24 * 3600 * 1000;
 const now = 100 * dayMs;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  Future<void> until(Future<bool> Function() cond) async {
+    for (var i = 0; i < 200; i++) {
+      if (await cond()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    fail('condition not met within timeout');
+  }
 
   Future<AppDb> newDb({String device = 'dev-a', int days = 30}) async {
     final db = AppDb(NativeDatabase.memory());
@@ -780,6 +792,190 @@ void main() {
     expect(applied, [('SUB-R', now + 1)]);
     expect(await db.readSetting(CredentialSync.weiboCookieKey), 'SUB-R');
     state.dispose();
+    await db.close();
+  });
+
+  Future<AppDb> mfDb({bool configured = true, int? at}) async {
+    final db = await newDb();
+    if (configured) {
+      await db.writeSetting(CredentialSync.minifluxBaseUrlKey, 'http://old:18080');
+      await db.writeSetting(CredentialSync.minifluxUsernameKey, 'u1');
+      await db.writeSetting(CredentialSync.minifluxPasswordKey, 'p1');
+    }
+    if (at != null) {
+      await db.writeSetting(CredentialSync.minifluxConfigAtKey, '$at');
+    }
+    return db;
+  }
+
+  const localPayload = '{"b":"http://old:18080","u":"u1","p":"p1"}';
+  final remotePayload = CredentialSync.encodeMinifluxConfig(
+    baseUrl: 'http://new:18080',
+    username: 'u2',
+    password: 'p2',
+  );
+
+  void putRemoteMiniflux(FakeBucket bucket, String payload, int at) {
+    bucket.objects['$syncRootDirName/${CredentialSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'miniflux': {'s': payload, 't': at}},
+      'device': 'dev-b',
+    });
+  }
+
+  test('credential sync: miniflux config uploads register', () async {
+    final db = await mfDb(at: now - 1000);
+    final bucket = FakeBucket();
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final entry = (credRegister(bucket)['a'] as Map)['miniflux'] as Map;
+    expect(entry['s'], localPayload);
+    expect(entry['t'], now - 1000);
+    await db.close();
+  });
+
+  test('credential sync: remote miniflux config applies to fresh device',
+      () async {
+    final db = await mfDb(configured: false);
+    final bucket = FakeBucket();
+    putRemoteMiniflux(bucket, remotePayload, now);
+    final applied = <(String, int)>[];
+    await CredentialSync(db, onMinifluxConfig: (v, t) async {
+      applied.add((v, t));
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      await db.readSetting(CredentialSync.minifluxBaseUrlKey),
+      'http://new:18080',
+    );
+    expect(await db.readSetting(CredentialSync.minifluxUsernameKey), 'u2');
+    expect(await db.readSetting(CredentialSync.minifluxPasswordKey), 'p2');
+    expect(await db.readSetting(CredentialSync.minifluxConfigAtKey), '$now');
+    expect(applied, [(remotePayload, now)]);
+    await db.close();
+  });
+
+  test('credential sync: newer local miniflux config wins', () async {
+    final db = await mfDb(at: now);
+    final bucket = FakeBucket();
+    putRemoteMiniflux(bucket, remotePayload, now - 5000);
+    final applied = <(String, int)>[];
+    await CredentialSync(db, onMinifluxConfig: (v, t) async {
+      applied.add((v, t));
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(applied, isEmpty);
+    expect(
+      await db.readSetting(CredentialSync.minifluxBaseUrlKey),
+      'http://old:18080',
+    );
+    final entry = (credRegister(bucket)['a'] as Map)['miniflux'] as Map;
+    expect(entry['s'], localPayload);
+    expect(entry['t'], now);
+    await db.close();
+  });
+
+  test('credential sync: legacy miniflux config stamps now', () async {
+    final db = await mfDb();
+    final bucket = FakeBucket();
+    await CredentialSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(CredentialSync.minifluxConfigAtKey), '$now');
+    final entry = (credRegister(bucket)['a'] as Map)['miniflux'] as Map;
+    expect(entry['s'], localPayload);
+    expect(entry['t'], now);
+    await db.close();
+  });
+
+  test('credential sync: malformed miniflux remote ignored', () async {
+    final db = await mfDb(at: now - 1000);
+    final bucket = FakeBucket();
+    for (final bad in [
+      'garbage',
+      '',
+      jsonEncode({'b': 'x', 'u': 'y'}),
+      jsonEncode({'b': '', 'u': 'y', 'p': 'z'}),
+    ]) {
+      putRemoteMiniflux(bucket, bad, now + 99999);
+      final applied = <(String, int)>[];
+      await CredentialSync(db, onMinifluxConfig: (v, t) async {
+        applied.add((v, t));
+      }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+      expect(applied, isEmpty);
+      expect(
+        await db.readSetting(CredentialSync.minifluxBaseUrlKey),
+        'http://old:18080',
+      );
+      final entry = (credRegister(bucket)['a'] as Map)['miniflux'] as Map;
+      expect(entry['s'], localPayload);
+      expect(entry['t'], now - 1000);
+    }
+    await db.close();
+  });
+
+  test('unconfigured store syncs and adopts remote miniflux config',
+      () async {
+    final db = await newDb();
+    final server = FakeMinifluxServer();
+    final fid = server.addFeed(url: 'https://e.com/f');
+    server.addEntry(feedId: fid, title: 'A');
+    final bucket = FakeBucket();
+    final s3Client = bucket.s3Client();
+    final combined = MockClient((req) async {
+      if (req.url.port == 1) {
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return http.Response.fromStream(await s3Client.send(copy));
+      }
+      return server.handle(req);
+    });
+    final store = AppStore(db, httpClient: combined);
+    await store.init();
+    await store.historySync.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: s3Client,
+    );
+    putRemoteMiniflux(
+      bucket,
+      CredentialSync.encodeMinifluxConfig(
+        baseUrl: 'http://fake',
+        username: 'u',
+        password: 'p',
+      ),
+      now,
+    );
+    expect(store.minifluxConfigured, isFalse);
+    await store.refreshAll(manual: false);
+    expect(store.minifluxConfigured, isTrue);
+    expect(store.minifluxBaseUrl, 'http://fake');
+    expect(await db.readSetting(AppStore.minifluxConfigAtKey), '$now');
+    await until(() async => store.feeds.isNotEmpty);
+    await until(() async => !store.refreshing);
+    expect(store.feeds.single.title, '源');
+    store.dispose();
+    await db.close();
+  });
+
+  test('saveMinifluxConfig stamps configAt for cloud sync', () async {
+    final db = await newDb();
+    final server = FakeMinifluxServer();
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    final before = DateTime.now().millisecondsSinceEpoch;
+    await store.saveMinifluxConfig(
+      baseUrl: 'http://fake',
+      username: 'u',
+      password: 'p',
+      httpClient: MockClient(server.handle),
+    );
+    final at =
+        int.tryParse(await db.readSetting(AppStore.minifluxConfigAtKey) ?? '') ??
+            0;
+    expect(at, greaterThanOrEqualTo(before));
+    await until(() async => !store.refreshing);
+    store.dispose();
     await db.close();
   });
 }

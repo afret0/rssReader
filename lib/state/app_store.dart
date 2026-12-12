@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../data/app_db.dart';
+import '../data/credential_sync.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
@@ -85,6 +86,7 @@ class AppStore extends ChangeNotifier {
   static const minifluxBaseUrlKey = 'miniflux.baseUrl';
   static const minifluxUsernameKey = 'miniflux.username';
   static const minifluxPasswordKey = 'miniflux.password';
+  static const minifluxConfigAtKey = 'miniflux.configAt';
 
   bool dark = true;
   double fontScale = 1.0;
@@ -152,6 +154,7 @@ class AppStore extends ChangeNotifier {
     historySync = HistorySyncState(db);
     historySync.onBiliSessdata = applySyncedBiliSessdata;
     historySync.onWeiboCookie = applySyncedWeiboCookie;
+    historySync.onMinifluxConfig = applySyncedMinifluxConfig;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -902,9 +905,9 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> onAppForeground() async {
-    if (!minifluxConfigured || refreshing) {
+    if ((!minifluxConfigured && !historySync.enabled) || refreshing) {
       debugPrint(
-          'skip, 前台拉取未执行, configured: $minifluxConfigured, refreshing: $refreshing');
+          'skip, 前台拉取未执行, configured: $minifluxConfigured, syncEnabled: ${historySync.enabled}, refreshing: $refreshing');
       return;
     }
     final sinceLast =
@@ -918,7 +921,14 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<PullSummary?> refreshAll({required bool manual}) async {
-    if (!minifluxConfigured || refreshing) return null;
+    if (refreshing) return null;
+    if (!minifluxConfigured) {
+      if (!historySync.enabled) return null;
+      _lastPullStartMs = DateTime.now().millisecondsSinceEpoch;
+      debugPrint('skip, 未配置 Miniflux 不拉取, 仅云同步');
+      await _syncHistory();
+      return null;
+    }
     refreshing = true;
     _lastPullStartMs = DateTime.now().millisecondsSinceEpoch;
     _safeNotify();
@@ -1325,6 +1335,10 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(minifluxUsernameKey, user);
     await db.writeSetting(minifluxPasswordKey, password);
     if (serverChanged) {
+      await db.writeSetting(
+        minifluxConfigAtKey,
+        '${DateTime.now().millisecondsSinceEpoch}',
+      );
       await db.wipeMirror();
       await setScope(ViewScope.all);
       unawaited(refreshAll(manual: false));
@@ -1417,6 +1431,30 @@ class AppStore extends ChangeNotifier {
     weiboCookie = cookie;
     await db.writeSetting(weiboCookieKey, cookie);
     await db.writeSetting(weiboCookieAtKey, '$updatedAt');
+    _safeNotify();
+  }
+
+  Future<void> applySyncedMinifluxConfig(String config, int updatedAt) async {
+    if (!CredentialSync.validMinifluxConfig(config)) return;
+    final m = jsonDecode(config) as Map<String, dynamic>;
+    final baseUrl = m['b'] as String;
+    final username = m['u'] as String;
+    final password = m['p'] as String;
+    final changed = baseUrl != minifluxBaseUrl ||
+        username != minifluxUsername ||
+        password != minifluxPassword;
+    minifluxBaseUrl = baseUrl;
+    minifluxUsername = username;
+    minifluxPassword = password;
+    await db.writeSetting(minifluxBaseUrlKey, baseUrl);
+    await db.writeSetting(minifluxUsernameKey, username);
+    await db.writeSetting(minifluxPasswordKey, password);
+    await db.writeSetting(minifluxConfigAtKey, '$updatedAt');
+    if (changed) {
+      await db.wipeMirror();
+      await setScope(ViewScope.all);
+      unawaited(refreshAll(manual: false));
+    }
     _safeNotify();
   }
 

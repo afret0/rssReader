@@ -45,6 +45,12 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
   late final TextEditingController _minifluxPass;
+  late final FocusNode _minifluxUrlFocus;
+  late final FocusNode _minifluxUserFocus;
+  late final FocusNode _minifluxPassFocus;
+  late String _seenMinifluxUrl;
+  late String _seenMinifluxUser;
+  late String _seenMinifluxPass;
   bool _hidePassword = true;
   bool _savingConfig = false;
   late final TextEditingController _historyDays;
@@ -72,6 +78,13 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
+    _minifluxUrlFocus = FocusNode();
+    _minifluxUserFocus = FocusNode();
+    _minifluxPassFocus = FocusNode();
+    _seenMinifluxUrl = store.minifluxBaseUrl;
+    _seenMinifluxUser = store.minifluxUsername;
+    _seenMinifluxPass = store.minifluxPassword;
+    store.addListener(_syncMinifluxFields);
     _historyDays = TextEditingController(
       text: '${store.historyRetentionDays}',
     );
@@ -89,10 +102,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    store.removeListener(_syncMinifluxFields);
     _focus.dispose();
     _minifluxUrl.dispose();
     _minifluxUser.dispose();
     _minifluxPass.dispose();
+    _minifluxUrlFocus.dispose();
+    _minifluxUserFocus.dispose();
+    _minifluxPassFocus.dispose();
     _historyDays.dispose();
     _s3Endpoint.dispose();
     _s3Region.dispose();
@@ -107,6 +124,30 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _close() {
     Navigator.of(context).maybePop();
+  }
+
+  void _syncMinifluxFields() {
+    void refresh(
+      TextEditingController controller,
+      FocusNode focus,
+      String value,
+    ) {
+      if (focus.hasFocus || controller.text == value) return;
+      controller.value = TextEditingValue(text: value);
+    }
+
+    if (store.minifluxBaseUrl != _seenMinifluxUrl) {
+      _seenMinifluxUrl = store.minifluxBaseUrl;
+      refresh(_minifluxUrl, _minifluxUrlFocus, _seenMinifluxUrl);
+    }
+    if (store.minifluxUsername != _seenMinifluxUser) {
+      _seenMinifluxUser = store.minifluxUsername;
+      refresh(_minifluxUser, _minifluxUserFocus, _seenMinifluxUser);
+    }
+    if (store.minifluxPassword != _seenMinifluxPass) {
+      _seenMinifluxPass = store.minifluxPassword;
+      refresh(_minifluxPass, _minifluxPassFocus, _seenMinifluxPass);
+    }
   }
 
   @override
@@ -538,6 +579,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _card(context, '服务器', [
         TextField(
           controller: _minifluxUrl,
+          focusNode: _minifluxUrlFocus,
           decoration: const InputDecoration(
             labelText: 'Miniflux 地址（如 http://121.40.66.234:18080）',
           ),
@@ -545,11 +587,13 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: RssSpacing.md),
         TextField(
           controller: _minifluxUser,
+          focusNode: _minifluxUserFocus,
           decoration: const InputDecoration(labelText: '账号'),
         ),
         const SizedBox(height: RssSpacing.md),
         TextField(
           controller: _minifluxPass,
+          focusNode: _minifluxPassFocus,
           obscureText: _hidePassword,
           decoration: InputDecoration(
             labelText: '密码',
