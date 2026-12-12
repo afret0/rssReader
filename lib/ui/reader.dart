@@ -12,6 +12,7 @@ import 'package:html/parser.dart' as html_parser;
 import '../data/app_db.dart';
 import '../data/html_plain.dart';
 import '../data/video_source.dart';
+import '../data/weibo_post.dart';
 import '../state/app_store.dart';
 import 'feed_manage_page.dart';
 import 'image_fallback.dart';
@@ -94,6 +95,7 @@ enum BlockKind {
   heading,
   listItem,
   quote,
+  quoteAuthor,
   pre,
   hr,
   image,
@@ -228,6 +230,67 @@ String pickSrcsetUrl(String srcset, String fallback, int targetWidth, Uri? base)
   return _absUrl(atLeast.isEmpty ? pool.last.$2 : pool.first.$2, base);
 }
 
+String? _quoteAuthorLabel(String text) {
+  if (text.length < 3 || !text.startsWith('\u0000') || !text.endsWith('\u0000')) {
+    return null;
+  }
+  final name = text.substring(1, text.length - 1);
+  return name.isEmpty || name.contains('\u0000') ? null : name;
+}
+
+String? _weiboChainAuthor(dom.Element node) {
+  final kids = node.nodes;
+  if (kids.length < 3) return null;
+  final lead = kids[0];
+  final anchor = kids[1];
+  final colon = kids[2];
+  if (lead is! dom.Text ||
+      !lead.text.contains(weiboQuoteLead) ||
+      anchor is! dom.Element ||
+      anchor.localName != 'a' ||
+      !anchor.text.trimLeft().startsWith('@') ||
+      colon is! dom.Text ||
+      !colon.text.trimLeft().startsWith(':')) {
+    return null;
+  }
+  final name = anchor.text.trimLeft().substring(1).trim();
+  if (name.isEmpty) return null;
+  lead.text = lead.text.substring(
+    lead.text.indexOf(weiboQuoteLead) + weiboQuoteLead.length,
+  );
+  anchor.remove();
+  colon.text = colon.text.trimLeft().substring(1).trimLeft();
+  return name;
+}
+
+List<dom.Node> _weiboChainLeads(List<dom.Node> nodes) {
+  final out = <dom.Node>[];
+  var i = 0;
+  while (i < nodes.length) {
+    final node = nodes[i];
+    final anchor = i + 1 < nodes.length ? nodes[i + 1] : null;
+    final colon = i + 2 < nodes.length ? nodes[i + 2] : null;
+    if (node is! dom.Text ||
+        !node.text.trimRight().endsWith(weiboChainLead) ||
+        anchor is! dom.Element ||
+        anchor.localName != 'a' ||
+        !anchor.text.trimLeft().startsWith('@') ||
+        colon is! dom.Text ||
+        !colon.text.trimLeft().startsWith(':')) {
+      out.add(node);
+      i++;
+      continue;
+    }
+    final name = anchor.text.trimLeft().substring(1).trim();
+    final lead = node.text.trimRight();
+    node.text = lead.substring(0, lead.length - weiboChainLead.length);
+    colon.text = colon.text.trimLeft().substring(1).trimLeft();
+    if (name.isNotEmpty) out.add(dom.Text('\u0000$name\u0000'));
+    i += 2;
+  }
+  return out;
+}
+
 List<RssBlock> parseHtmlBlocks(
   String html,
   LinkCursorHolder holder, {
@@ -236,6 +299,7 @@ List<RssBlock> parseHtmlBlocks(
   final fragment = html_parser.parseFragment(html);
   final blocks = <RssBlock>[];
   final base = Uri.tryParse(articleLink);
+  final weiboChain = isWeiboLink(articleLink);
   var weiboCardAdded = false;
 
   void addImageBlock(dom.Element node) {
@@ -425,7 +489,19 @@ List<RssBlock> parseHtmlBlocks(
 
   late final void Function(dom.Node node, {int depth, int quoteDepth})
   walkBlock;
-  void walkNodes(List<dom.Node> nodes, {int depth = 0, int quoteDepth = 0}) {
+  void addQuoteAuthor(String name, int depth) {
+    blocks.add(
+      RssBlock(
+        kind: BlockKind.quoteAuthor,
+        plainText: name,
+        depth: depth,
+        ordinal: blocks.length,
+      ),
+    );
+  }
+
+  void walkNodes(List<dom.Node> raw, {int depth = 0, int quoteDepth = 0}) {
+    final nodes = weiboChain ? _weiboChainLeads(raw) : raw;
     var pending = <InlineSpan>[];
     void flush() {
       while (pending.isNotEmpty && _isBlankSpan(pending.first)) {
@@ -441,6 +517,12 @@ List<RssBlock> parseHtmlBlocks(
 
     for (final node in nodes) {
       if (node is dom.Text) {
+        final label = _quoteAuthorLabel(node.text);
+        if (label != null) {
+          flush();
+          addQuoteAuthor(label, quoteDepth);
+          continue;
+        }
         pending.addAll(inline(node, const _InlineStyle()));
         continue;
       }
@@ -588,6 +670,8 @@ List<RssBlock> parseHtmlBlocks(
         }
         return;
       case 'blockquote':
+        final author = weiboChain ? _weiboChainAuthor(node) : null;
+        if (author != null) addQuoteAuthor(author, quoteDepth + 1);
         walkNodes(node.nodes, depth: depth, quoteDepth: quoteDepth + 1);
         return;
       case 'pre':
@@ -1331,7 +1415,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                                 KeyedSubtree(
                                   key: _titleKey,
                                   child: _titleWidget(
-                                    article.title,
+                                    weiboReaderTitle(
+                                      article.title,
+                                      article.link,
+                                    ),
                                     article.link,
                                   ),
                                 ),
@@ -1478,7 +1565,11 @@ class _ReaderPaneState extends State<ReaderPane> {
       final block = _blocks[i];
       if (block.kind != BlockKind.image) {
         final w = _blockWidget(t, block, i);
-        widgets.add(block.kind == BlockKind.video ? w : _measure(w));
+        widgets.add(switch (block.kind) {
+          BlockKind.video => w,
+          BlockKind.image => _measure(w),
+          _ => _measureText(w),
+        });
         i++;
         continue;
       }
@@ -1530,10 +1621,22 @@ class _ReaderPaneState extends State<ReaderPane> {
     return [for (final w in widgets) RepaintBoundary(child: w)];
   }
 
+  static const double _quoteBarWidth = 3;
+  static const double _quoteTextIndent =
+      RssSpacing.lg + RssSpacing.md + _quoteBarWidth;
+
   Widget _measure(Widget child) => Center(
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
       child: child,
+    ),
+  );
+
+  Widget _measureText(Widget child) => Align(
+    alignment: Alignment.centerLeft,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
+      child: SizedBox(width: double.infinity, child: child),
     ),
   );
 
@@ -1658,6 +1761,23 @@ class _ReaderPaneState extends State<ReaderPane> {
             ],
           ),
         );
+      case BlockKind.quoteAuthor:
+        return Padding(
+          key: key,
+          padding: EdgeInsets.only(
+            left: block.depth > 0 ? _quoteTextIndent : 0,
+            bottom: RssSpacing.xs,
+          ),
+          child: Text(
+            block.plainText,
+            style: TextStyle(
+              fontSize: bodySize - 2,
+              fontWeight: FontWeight.w600,
+              height: 1.6,
+              color: t.ink,
+            ),
+          ),
+        );
       case BlockKind.quote:
       case BlockKind.paragraph:
         final quote = block.depth > 0;
@@ -1680,7 +1800,9 @@ class _ReaderPaneState extends State<ReaderPane> {
               ? Container(
                   padding: const EdgeInsets.only(left: RssSpacing.md),
                   decoration: BoxDecoration(
-                    border: Border(left: BorderSide(color: t.accent, width: 3)),
+                    border: Border(
+                      left: BorderSide(color: t.accent, width: _quoteBarWidth),
+                    ),
                   ),
                   child: widget,
                 )
