@@ -1392,6 +1392,61 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('desktop next-article switch pauses cached previous page', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'Plain',
+          contentHtml: const Value('<p>plain body</p>'),
+          publishedAt: 0,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      await store.openArticle('mf-12');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoBlock, skipOffstage: false), findsOneWidget);
+      expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('far article switch pauses evicted video before async dispose', (
       tester,
     ) async {

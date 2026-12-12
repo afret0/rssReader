@@ -473,14 +473,19 @@ class _VideoBlockState extends State<VideoBlock>
 
   Rect _visibleRect() {
     var visible = Offset.zero & MediaQuery.sizeOf(context);
-    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-    if (viewport is RenderBox && viewport.hasSize) {
-      visible = visible.intersect(
-        MatrixUtils.transformRect(
-          viewport.getTransformTo(null),
-          Offset.zero & viewport.size,
-        ),
-      );
+    var scrollable = Scrollable.maybeOf(context);
+    while (scrollable != null) {
+      final viewport = scrollable.context.findRenderObject();
+      if (viewport is RenderBox && viewport.hasSize) {
+        visible = visible.intersect(
+          MatrixUtils.transformRect(
+            viewport.getTransformTo(null),
+            Offset.zero & viewport.size,
+          ),
+        );
+      }
+      scrollable = scrollable.context
+          .findAncestorStateOfType<ScrollableState>();
     }
     return visible;
   }
