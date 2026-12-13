@@ -245,6 +245,24 @@ class _GatedClient implements HttpClient {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+class _MultiSizeClient implements HttpClient {
+  _MultiSizeClient(this._byUrl);
+  final Map<String, HttpClient> _byUrl;
+  HttpClient _for(Uri url) {
+    final c = _byUrl[url.toString()];
+    if (c == null) throw StateError('unexpected image url: $url');
+    return c;
+  }
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) => _for(url).getUrl(url);
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) =>
+      _for(url).openUrl(method, url);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 class _FakeSavePicker extends FilePickerPlatform {
   final calls = <(String, Uint8List)>[];
   Completer<Uri?>? gate;
@@ -1432,6 +1450,180 @@ void main() {
 
     await _teardown(tester, store);
   });
+
+  testWidgets('carousel switch centers the new image in the viewport', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 640);
+    final short = await _png(tester, 400, 200);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/ctr-tall.png': _FakeClient(tall),
+      'https://x.example/ctr-short.png': _FakeClient(short),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(20, (i) => '<p>lead $i</p>').join()}'
+      '<img src="https://x.example/ctr-tall.png"/>'
+      '<img src="https://x.example/ctr-short.png"/>'
+      '${List.generate(20, (i) => '<p>tail $i</p>').join()}',
+    );
+    await _warm(tester, 'https://x.example/ctr-tall.png');
+    await _warm(tester, 'https://x.example/ctr-short.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final scrollView = find
+        .descendant(
+          of: find.byType(ReaderPane),
+          matching: find.byType(SingleChildScrollView),
+        )
+        .first;
+    final inner = tester.widget<SingleChildScrollView>(scrollView).controller!;
+    final pageView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    final viewportRect = tester.getRect(scrollView);
+    final bandOffset =
+        tester.getRect(pageView).top - viewportRect.top + inner.position.pixels;
+    inner.jumpTo(
+      (bandOffset - 250).clamp(0.0, inner.position.maxScrollExtent),
+    );
+    await tester.pump();
+    final before = inner.position.pixels;
+    await tester.drag(pageView, const Offset(-300, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner.position.pixels, greaterThan(before));
+    final shortRect = tester.getRect(
+      find
+          .descendant(of: pageView, matching: find.byType(RssFallbackImage))
+          .hitTestable()
+          .first,
+    );
+    expect(shortRect.height, closeTo(shortRect.width * 0.5, 1));
+    expect(shortRect.center.dy, closeTo(viewportRect.center.dy, 2));
+    expect(shortRect.top, greaterThan(viewportRect.top));
+    expect(shortRect.bottom, lessThan(viewportRect.bottom));
+    await tester.drag(pageView, const Offset(300, 0));
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('1/2'), findsOneWidget);
+    final tallRect = tester.getRect(
+      find
+          .descendant(of: pageView, matching: find.byType(RssFallbackImage))
+          .hitTestable()
+          .first,
+    );
+    expect(tallRect.height, closeTo(tallRect.width * 1.6, 1));
+    expect(tallRect.center.dy, closeTo(viewportRect.center.dy, 2));
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets(
+    'vertical carousel late load recenters unless the user scrolled away',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final tall = await _png(tester, 400, 640);
+      final short = await _png(tester, 400, 200);
+      final tallGate = _GatedClient(tall);
+      final lateGate = _GatedClient(short);
+      debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+        'https://x.example/vr-short.png': _FakeClient(short),
+        'https://x.example/vr-tall.png': tallGate,
+        'https://x.example/vr-late.png': lateGate,
+      });
+      final store = await _store();
+      await _seed(
+        store,
+        '${List.generate(20, (i) => '<p>lead $i</p>').join()}'
+        '<img src="https://x.example/vr-short.png"/>'
+        '<img src="https://x.example/vr-tall.png"/>'
+        '<img src="https://x.example/vr-late.png"/>'
+        '${List.generate(20, (i) => '<p>tail $i</p>').join()}',
+      );
+      await _warm(tester, 'https://x.example/vr-short.png');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final scrollView = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      final inner =
+          tester.widget<SingleChildScrollView>(scrollView).controller!;
+      final pageView = find.descendant(
+        of: find.byType(ReaderPane),
+        matching: find.byType(PageView),
+      );
+      final viewportRect = tester.getRect(scrollView);
+      final bandOffset =
+          tester.getRect(pageView).top -
+          viewportRect.top +
+          inner.position.pixels;
+      inner.jumpTo(
+        (bandOffset - 450).clamp(0.0, inner.position.maxScrollExtent),
+      );
+      await tester.pump();
+      await tester.drag(pageView, const Offset(-300, 0));
+      for (var k = 0; k < 8; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('2/3'), findsOneWidget);
+      tallGate.gate.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      for (var k = 0; k < 8; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final tallRect = tester.getRect(
+        find.descendant(of: pageView, matching: find.byType(RssFallbackImage)),
+      );
+      expect(tallRect.height, closeTo(tallRect.width * 1.6, 1));
+      expect(tallRect.center.dy, closeTo(viewportRect.center.dy, 2));
+      await tester.drag(pageView, const Offset(-300, 0));
+      for (var k = 0; k < 8; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('3/3'), findsOneWidget);
+      final parked = inner.position.pixels;
+      inner.jumpTo(parked + 150);
+      await tester.pump();
+      lateGate.gate.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      for (var k = 0; k < 8; k++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(inner.position.pixels, closeTo(parked + 150, 1));
+      debugNetworkImageHttpClientProvider = null;
+      await _teardown(tester, store);
+    },
+  );
 
   testWidgets('gallery trackpad swipe right closes only on first image', (
     tester,

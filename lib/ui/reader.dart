@@ -2159,6 +2159,9 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   int _hStartIndex = 0;
   bool _hDecided = false;
   bool _hHandoff = false;
+  final GlobalKey _bandKey = GlobalKey();
+  int _centerGen = 0;
+  double? _centerTarget;
 
   @override
   void didChangeDependencies() {
@@ -2168,6 +2171,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   @override
   void dispose() {
+    _centerGen++;
     _hDrag?.cancel();
     _page.dispose();
     super.dispose();
@@ -2304,6 +2308,40 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     return h > widget.capHeight ? widget.capHeight : h;
   }
 
+  void _scheduleCenter() {
+    final gen = ++_centerGen;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerCurrent(gen));
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _centerCurrent(int gen) async {
+    if (!mounted || gen != _centerGen) return;
+    final ctx = _bandKey.currentContext;
+    if (ctx == null) return;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    final scrollable = Scrollable.maybeOf(ctx);
+    if (viewport == null || scrollable == null) return;
+    final pos = scrollable.position;
+    final target = clampDouble(
+      viewport.getOffsetToReveal(box, 0.5).offset,
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    _centerTarget = target;
+    if ((pos.pixels - target).abs() < 1) return;
+    final nat = _natural[_index];
+    await pos.animateTo(
+      target,
+      duration: RssMotion.base,
+      curve: RssMotion.curve,
+    );
+    if (!mounted || gen != _centerGen) return;
+    if ((pos.pixels - target).abs() > 1) return;
+    if (_natural[_index] != nat) _scheduleCenter();
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
@@ -2323,6 +2361,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
               onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
               child: SizedBox(
+                key: _bandKey,
                 height: bandH,
                 child: Listener(
                   onPointerSignal: _onWheel,
@@ -2368,7 +2407,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                             controller: _page,
                             physics: const _CarouselPhysics(),
                             itemCount: widget.images.length,
-                            onPageChanged: (i) => setState(() => _index = i),
+                            onPageChanged: (i) {
+                              setState(() => _index = i);
+                              _scheduleCenter();
+                            },
                             itemBuilder: (context, i) {
                               final ref = widget.images[i];
                               final n = _natural[i];
@@ -2441,6 +2483,20 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                               old.width != s.width ||
                                               old.height != s.height) {
                                             setState(() => _natural[i] = s);
+                                            final target = _centerTarget;
+                                            final ctx = _bandKey.currentContext;
+                                            final pos = ctx == null
+                                                ? null
+                                                : Scrollable.maybeOf(
+                                                    ctx,
+                                                  )?.position;
+                                            if (i == _index &&
+                                                target != null &&
+                                                pos != null &&
+                                                (pos.pixels - target).abs() <
+                                                    1) {
+                                              _scheduleCenter();
+                                            }
                                           }
                                         },
                                         frameBuilder:
