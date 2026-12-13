@@ -125,6 +125,8 @@ class AppStore extends ChangeNotifier {
   Map<String, int> unreadByFeed = {};
   int starredCount = 0;
   ViewScope scope = ViewScope.all;
+  final List<ViewScope> _scopeBack = [];
+  bool get canGoBackScope => _scopeBack.any((s) => s != scope);
   String query = '';
   List<ArticleWithFeed> items = [];
   Map<String, int> historyViewedAt = {};
@@ -471,8 +473,9 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> setScope(ViewScope s) async {
+  Future<void> setScope(ViewScope s, {bool remember = true}) async {
     if (scope == s) return;
+    if (remember) _scopeBack.add(scope);
     scope = s;
     selected = null;
     selectedArticleId = null;
@@ -482,6 +485,15 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(scopeArticleKey, '');
     await reloadArticles();
     _safeNotify();
+  }
+
+  Future<void> backScope() async {
+    while (_scopeBack.isNotEmpty) {
+      final s = _scopeBack.removeLast();
+      if (s == scope) continue;
+      await setScope(s, remember: false);
+      return;
+    }
   }
 
   void setQuery(String raw) {
@@ -1059,8 +1071,11 @@ class AppStore extends ChangeNotifier {
       }
       await db.deleteFeed(id);
     });
+    _scopeBack.removeWhere(
+      (v) => v.kind == ScopeKind.feed && v.feedId == id,
+    );
     if (scope.kind == ScopeKind.feed && scope.feedId == id) {
-      await setScope(ViewScope.all);
+      await setScope(ViewScope.all, remember: false);
     }
     if (selected?.feed.id == id) {
       selected = null;
@@ -1092,6 +1107,12 @@ class AppStore extends ChangeNotifier {
     if (scope.kind == ScopeKind.group && scope.groupName == from) {
       scope = ViewScope(ScopeKind.group, groupName: target);
       await db.writeSetting(scopeGroupKey, target);
+    }
+    for (var i = 0; i < _scopeBack.length; i++) {
+      final v = _scopeBack[i];
+      if (v.kind == ScopeKind.group && v.groupName == from) {
+        _scopeBack[i] = ViewScope(ScopeKind.group, groupName: target);
+      }
     }
     if (collapsedGroups.remove(from)) {
       collapsedGroups.add(target);
@@ -1190,8 +1211,11 @@ class AppStore extends ChangeNotifier {
       await puller.pull(client);
     });
     debugPrint('done, 删除分组, group: $name, moveTo: $target, movedFeeds: $moved');
+    _scopeBack.removeWhere(
+      (v) => v.kind == ScopeKind.group && v.groupName == name,
+    );
     if (scope.kind == ScopeKind.group && scope.groupName == name) {
-      await setScope(ViewScope.all);
+      await setScope(ViewScope.all, remember: false);
     }
     if (collapsedGroups.remove(name)) {
       await db.writeSetting(
@@ -1340,7 +1364,8 @@ class AppStore extends ChangeNotifier {
         '${DateTime.now().millisecondsSinceEpoch}',
       );
       await db.wipeMirror();
-      await setScope(ViewScope.all);
+      _scopeBack.clear();
+      await setScope(ViewScope.all, remember: false);
       unawaited(refreshAll(manual: false));
     }
     _safeNotify();
@@ -1452,7 +1477,8 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(minifluxConfigAtKey, '$updatedAt');
     if (changed) {
       await db.wipeMirror();
-      await setScope(ViewScope.all);
+      _scopeBack.clear();
+      await setScope(ViewScope.all, remember: false);
       unawaited(refreshAll(manual: false));
     }
     _safeNotify();

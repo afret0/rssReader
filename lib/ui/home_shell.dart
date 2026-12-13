@@ -46,6 +46,7 @@ class _HomeShellState extends State<HomeShell> {
   static const double _wheelFlipAccumPx = 480;
 
   final _globalFocus = FocusNode(debugLabel: 'home');
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _queryController = TextEditingController();
   final _queryFocus = FocusNode(debugLabel: 'query');
   final _listScroll = ScrollController();
@@ -493,20 +494,37 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     } else {
-      body = Scaffold(
-        backgroundColor: bgTheme == null ? t.paper : Colors.transparent,
-        drawer: Drawer(
-          width: 300,
-          backgroundColor: t.paper,
-          child: _sidebar(onNavigated: () => Navigator.of(context).pop()),
-        ),
-        body: SafeArea(
-          child: _articleList(
-            leading: Builder(
-              builder: (inner) => RssIconButton(
-                icon: Icons.menu,
-                label: '订阅列表',
-                onPressed: () => Scaffold.of(inner).openDrawer(),
+      body = PopScope(
+        canPop: !store.canGoBackScope,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          final scaffold = _scaffoldKey.currentState;
+          if (scaffold != null && scaffold.isDrawerOpen) {
+            Navigator.of(context).pop();
+            return;
+          }
+          if (store.canGoBackScope) {
+            unawaited(store.backScope());
+          } else {
+            SystemNavigator.pop();
+          }
+        },
+        child: Scaffold(
+          key: _scaffoldKey,
+          backgroundColor: bgTheme == null ? t.paper : Colors.transparent,
+          drawer: Drawer(
+            width: 300,
+            backgroundColor: t.paper,
+            child: _sidebar(onNavigated: () => Navigator.of(context).pop()),
+          ),
+          body: SafeArea(
+            child: _articleList(
+              leading: Builder(
+                builder: (inner) => RssIconButton(
+                  icon: Icons.menu,
+                  label: '订阅列表',
+                  onPressed: () => Scaffold.of(inner).openDrawer(),
+                ),
               ),
             ),
           ),

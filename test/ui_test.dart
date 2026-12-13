@@ -1081,4 +1081,118 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  Future<void> systemBack(WidgetTester tester) async {
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+      'flutter/navigation',
+      const JSONMessageCodec().encodeMessage(<String, dynamic>{
+        'method': 'popRoute',
+      }),
+      (ByteData? _) {},
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+
+  testWidgets('system back walks scope history then exits app', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store);
+    final exits = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') exits.add(call);
+      return null;
+    });
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+
+    Future<void> tapDrawerRow(String label) async {
+      await tester.tap(find.byIcon(Icons.menu));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(
+        find
+            .descendant(of: find.byType(Drawer), matching: find.text(label))
+            .last,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await tapDrawerRow('F');
+    expect(store.scope.kind, ScopeKind.feed);
+    await tapDrawerRow('未读');
+    expect(store.scope, ViewScope.unread);
+
+    await tester.tap(find.byIcon(Icons.menu));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await systemBack(tester);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.byType(Drawer), findsNothing);
+    expect(store.scope, ViewScope.unread);
+    expect(exits, isEmpty);
+
+    await systemBack(tester);
+    expect(store.scope.kind, ScopeKind.feed);
+    expect(exits, isEmpty);
+    await systemBack(tester);
+    expect(store.scope, ViewScope.all);
+    expect(exits, isEmpty);
+    await systemBack(tester);
+    expect(exits, hasLength(1));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('reader feed chip jump returns to previous list on back', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store);
+    final exits = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemNavigator.pop') exits.add(call);
+      return null;
+    });
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.text('T').first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('reader-feed-chip')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.scope.kind, ScopeKind.feed);
+    expect(store.scope.feedId, 'f1');
+
+    await systemBack(tester);
+    expect(store.scope, ViewScope.all);
+    expect(exits, isEmpty);
+    await systemBack(tester);
+    expect(exits, hasLength(1));
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }
