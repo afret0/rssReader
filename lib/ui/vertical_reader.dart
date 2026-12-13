@@ -8,6 +8,7 @@ import '../data/app_db.dart';
 import '../state/app_store.dart';
 import 'floating_pager.dart';
 import 'reader.dart';
+import 'reader_boundary.dart';
 import 'theme.dart';
 
 class _PagerPhysics extends PageScrollPhysics {
@@ -19,42 +20,6 @@ class _PagerPhysics extends PageScrollPhysics {
 
   @override
   bool shouldAcceptUserOffset(ScrollMetrics position) => false;
-}
-
-class _HorizontalFlipRecognizer extends HorizontalDragGestureRecognizer {
-  _HorizontalFlipRecognizer({super.supportedDevices});
-
-  static const double _dominance = 2;
-  double _verticalDistance = 0;
-  double _horizontalDistance = 0;
-
-  @override
-  void handleEvent(PointerEvent event) {
-    if (event is PointerDownEvent) {
-      _verticalDistance = 0;
-      _horizontalDistance = 0;
-    }
-    if (event is PointerMoveEvent) {
-      _verticalDistance += event.delta.dy.abs();
-      _horizontalDistance += event.delta.dx.abs();
-      if (_verticalDistance >
-          _horizontalDistance + computeHitSlop(event.kind, gestureSettings)) {
-        resolve(GestureDisposition.rejected);
-        return;
-      }
-    }
-    super.handleEvent(event);
-  }
-
-  @override
-  bool hasSufficientGlobalDistanceToAccept(
-    PointerDeviceKind pointerDeviceKind,
-    double? deviceTouchSlop,
-  ) {
-    final horizontal = globalDistanceMoved.abs();
-    return horizontal > computeHitSlop(pointerDeviceKind, gestureSettings) &&
-        horizontal >= _dominance * _verticalDistance;
-  }
 }
 
 class VerticalReaderPage extends StatefulWidget {
@@ -109,6 +74,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   bool _extending = false;
   bool _noMore = false;
+  late final _VerticalBoundaryHost _boundaryHost = _VerticalBoundaryHost(this);
 
   AppStore get store => widget.store;
 
@@ -521,7 +487,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
           DragUpdateDetails(
             delta: Offset(buffered, 0),
             primaryDelta: buffered,
-            globalPosition: last?.globalPosition ?? _hStartDetails!.globalPosition,
+            globalPosition:
+                last?.globalPosition ?? _hStartDetails!.globalPosition,
             localPosition: last?.localPosition ?? _hStartDetails!.localPosition,
             sourceTimeStamp: last?.sourceTimeStamp,
           ),
@@ -587,10 +554,10 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     }
   }
 
-  GestureRecognizerFactoryWithHandlers<_HorizontalFlipRecognizer>
+  GestureRecognizerFactoryWithHandlers<ReaderHorizontalFlipRecognizer>
   _horizontalFlipFactory() {
-    return GestureRecognizerFactoryWithHandlers<_HorizontalFlipRecognizer>(
-      () => _HorizontalFlipRecognizer(
+    return GestureRecognizerFactoryWithHandlers<ReaderHorizontalFlipRecognizer>(
+      () => ReaderHorizontalFlipRecognizer(
         supportedDevices: const {
           PointerDeviceKind.touch,
           PointerDeviceKind.trackpad,
@@ -608,7 +575,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   Widget _wrapPageGestures(Widget child) {
     return RawGestureDetector(
       behavior: HitTestBehavior.translucent,
-      gestures: {_HorizontalFlipRecognizer: _horizontalFlipFactory()},
+      gestures: {ReaderHorizontalFlipRecognizer: _horizontalFlipFactory()},
       child: child,
     );
   }
@@ -688,28 +655,31 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                             ..onEnd = _onDragEnd
                             ..onCancel = _onDragCancel,
                         ),
-                    _HorizontalFlipRecognizer: _horizontalFlipFactory(),
+                    ReaderHorizontalFlipRecognizer: _horizontalFlipFactory(),
                   },
-                  child: PageView.builder(
-                    controller: _page,
-                    scrollDirection: _axis,
-                    allowImplicitScrolling: true,
-                    physics: const _PagerPhysics(),
-                    itemCount: _items.length,
-                    onPageChanged: _onPageChanged,
-                    itemBuilder: (context, index) => ReaderPane(
-                      key: ValueKey(_items[index].article.id),
-                      store: store,
-                      item: _items[index],
-                      showBack: true,
-                      pagerMode: true,
-                      scrollController: _controllerFor(
-                        _items[index].article.id,
+                  child: ReaderBoundaryScope(
+                    host: _boundaryHost,
+                    child: PageView.builder(
+                      controller: _page,
+                      scrollDirection: _axis,
+                      allowImplicitScrolling: true,
+                      physics: const _PagerPhysics(),
+                      itemCount: _items.length,
+                      onPageChanged: _onPageChanged,
+                      itemBuilder: (context, index) => ReaderPane(
+                        key: ValueKey(_items[index].article.id),
+                        store: store,
+                        item: _items[index],
+                        showBack: true,
+                        pagerMode: true,
+                        scrollController: _controllerFor(
+                          _items[index].article.id,
+                        ),
+                        readActive: index == _index,
+                        onReadThreshold: () =>
+                            unawaited(store.markRead(_items[index].article.id)),
+                        contentGestureWrapper: _wrapPageGestures,
                       ),
-                      readActive: index == _index,
-                      onReadThreshold: () =>
-                          unawaited(store.markRead(_items[index].article.id)),
-                      contentGestureWrapper: _wrapPageGestures,
                     ),
                   ),
                 ),
@@ -734,4 +704,24 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       ),
     );
   }
+}
+
+class _VerticalBoundaryHost implements ReaderBoundaryHost {
+  _VerticalBoundaryHost(this._state);
+
+  final _VerticalReaderPageState _state;
+
+  @override
+  void boundaryStart(DragStartDetails details) =>
+      _state._onHorizontalStart(details);
+
+  @override
+  void boundaryUpdate(DragUpdateDetails details) =>
+      _state._onHorizontalUpdate(details);
+
+  @override
+  void boundaryEnd(DragEndDetails details) => _state._onHorizontalEnd(details);
+
+  @override
+  void boundaryCancel() => _state._onHorizontalCancel();
 }

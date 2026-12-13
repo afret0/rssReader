@@ -258,7 +258,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('desktop horizontal swipe over carousel does not flip article', (
+  testWidgets('desktop carousel swipe pages images, fresh edge swipe flips', (
     tester,
   ) async {
     final store = await _store();
@@ -313,7 +313,18 @@ void main() {
     await gesture.up();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
+    expect(find.text('2/2'), findsOneWidget);
     expect(store.selectedArticleId, 'mf-1');
+
+    final edge = await tester.startGesture(
+      band,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await edge.panZoomUpdate(band, pan: const Offset(-420, 0));
+    await tester.pump();
+    await edge.up();
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
@@ -416,7 +427,9 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('feed manage right swipe clears search then pops', (tester) async {
+  testWidgets('feed manage right swipe clears search then pops', (
+    tester,
+  ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final db = AppDb(NativeDatabase.memory());
     final server = FakeMinifluxServer();

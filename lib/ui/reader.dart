@@ -17,6 +17,7 @@ import '../state/app_store.dart';
 import 'feed_manage_page.dart';
 import 'image_fallback.dart';
 import 'image_viewer.dart';
+import 'reader_boundary.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -212,12 +213,19 @@ String _absUrl(String raw, Uri? base) {
 const int imageDisplaySrcsetTarget = 1200;
 const int imageThumbSrcsetTarget = 168;
 
-String pickSrcsetUrl(String srcset, String fallback, int targetWidth, Uri? base) {
+String pickSrcsetUrl(
+  String srcset,
+  String fallback,
+  int targetWidth,
+  Uri? base,
+) {
   final candidates = <(int, String)>[];
   for (final part in srcset.split(',')) {
     final tokens = part.trim().split(RegExp(r'\s+'));
     if (tokens.length < 2 || !tokens.last.endsWith('w')) continue;
-    final width = int.tryParse(tokens.last.substring(0, tokens.last.length - 1));
+    final width = int.tryParse(
+      tokens.last.substring(0, tokens.last.length - 1),
+    );
     if (width == null || width <= 0) continue;
     final url = tokens.sublist(0, tokens.length - 1).join(' ');
     if (url.isEmpty) continue;
@@ -231,7 +239,9 @@ String pickSrcsetUrl(String srcset, String fallback, int targetWidth, Uri? base)
 }
 
 String? _quoteAuthorLabel(String text) {
-  if (text.length < 3 || !text.startsWith('\u0000') || !text.endsWith('\u0000')) {
+  if (text.length < 3 ||
+      !text.startsWith('\u0000') ||
+      !text.endsWith('\u0000')) {
     return null;
   }
   final name = text.substring(1, text.length - 1);
@@ -2120,6 +2130,17 @@ class _ImageCarousel extends StatefulWidget {
   State<_ImageCarousel> createState() => _ImageCarouselState();
 }
 
+class _CarouselPhysics extends PageScrollPhysics {
+  const _CarouselPhysics({super.parent});
+
+  @override
+  _CarouselPhysics applyTo(ScrollPhysics? ancestor) =>
+      _CarouselPhysics(parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) => false;
+}
+
 class _ImageCarouselState extends State<_ImageCarousel> {
   static const int _wheelBurstGapMs = 150;
 
@@ -2132,11 +2153,85 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   bool _wheelFlipped = false;
   double _panDy = 0;
   bool _panFlipped = false;
+  ReaderBoundaryHost? _boundaryHost;
+  DragStartDetails? _hStart;
+  Drag? _hDrag;
+  int _hStartIndex = 0;
+  bool _hDecided = false;
+  bool _hHandoff = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _boundaryHost = ReaderBoundaryScope.of(context);
+  }
 
   @override
   void dispose() {
+    _hDrag?.cancel();
     _page.dispose();
     super.dispose();
+  }
+
+  void _onHorizontalStart(DragStartDetails details) {
+    _hStart = details;
+    _hDecided = false;
+    _hHandoff = false;
+    _hStartIndex = _index;
+  }
+
+  void _onHorizontalUpdate(DragUpdateDetails details) {
+    final dx = details.delta.dx;
+    if (dx == 0 || !_page.hasClients) return;
+    if (!_hDecided) {
+      _hDecided = true;
+      final position = _page.position;
+      final atLeft = _hStartIndex == 0;
+      final atRight = _hStartIndex == widget.images.length - 1;
+      final outward = (dx > 0 && atLeft) || (dx < 0 && atRight);
+      final host = _boundaryHost;
+      _hHandoff = outward && host != null;
+      if (host != null && _hHandoff) {
+        host.boundaryStart(_hStart!);
+      } else {
+        _hDrag = position.drag(_hStart!, () => _hDrag = null);
+      }
+    }
+    if (_hHandoff) {
+      _boundaryHost?.boundaryUpdate(details);
+      return;
+    }
+    _hDrag?.update(
+      DragUpdateDetails(
+        delta: Offset(dx, 0),
+        primaryDelta: dx,
+        globalPosition: details.globalPosition,
+        localPosition: details.localPosition,
+        sourceTimeStamp: details.sourceTimeStamp,
+      ),
+    );
+  }
+
+  void _onHorizontalEnd(DragEndDetails details) {
+    if (_hHandoff) {
+      _boundaryHost?.boundaryEnd(details);
+    } else {
+      _hDrag?.end(details);
+      _hDrag = null;
+    }
+    _hDecided = false;
+    _hHandoff = false;
+  }
+
+  void _onHorizontalCancel() {
+    if (_hHandoff) {
+      _boundaryHost?.boundaryCancel();
+    } else {
+      _hDrag?.cancel();
+      _hDrag = null;
+    }
+    _hDecided = false;
+    _hHandoff = false;
   }
 
   void _go(int delta) {
@@ -2248,12 +2343,30 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                               ..onEnd = _onPanEnd
                               ..onCancel = _onPanCancel,
                           ),
+                      ReaderHorizontalFlipRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            ReaderHorizontalFlipRecognizer
+                          >(
+                            () => ReaderHorizontalFlipRecognizer(
+                              supportedDevices: const {
+                                PointerDeviceKind.touch,
+                                PointerDeviceKind.trackpad,
+                              },
+                            ),
+                            (r) => r
+                              ..dragStartBehavior = DragStartBehavior.down
+                              ..onStart = _onHorizontalStart
+                              ..onUpdate = _onHorizontalUpdate
+                              ..onEnd = _onHorizontalEnd
+                              ..onCancel = _onHorizontalCancel,
+                          ),
                     },
                     child: Stack(
                       children: [
                         Positioned.fill(
                           child: PageView.builder(
                             controller: _page,
+                            physics: const _CarouselPhysics(),
                             itemCount: widget.images.length,
                             onPageChanged: (i) => setState(() => _index = i),
                             itemBuilder: (context, i) {

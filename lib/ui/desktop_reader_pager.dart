@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../state/app_store.dart';
 import 'reader.dart';
+import 'reader_boundary.dart';
 
 class _PagerPhysics extends PageScrollPhysics {
   const _PagerPhysics({super.parent});
@@ -51,6 +52,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   bool _hSkip = false;
   bool _snapping = false;
   int _hGen = 0;
+  late final _DesktopBoundaryHost _boundaryHost = _DesktopBoundaryHost(this);
 
   AppStore get store => widget.store;
 
@@ -86,7 +88,9 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   void _exposeScroll() {
     final idx = _selectedIdx;
     if (idx < 0) return;
-    widget.onScrollController?.call(_controllerFor(store.items[idx].article.id));
+    widget.onScrollController?.call(
+      _controllerFor(store.items[idx].article.id),
+    );
   }
 
   void _retirePage(PageController page) {
@@ -204,19 +208,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
       if (dx.abs() <= _startSlop || dx.abs() < _dominance * _hPan.dy.abs()) {
         return;
       }
-      _hActive = true;
-      _hDragStartPixels = page.position.pixels;
-      final origin = (_hDragStartPixels / page.position.viewportDimension)
-          .round()
-          .clamp(0, store.items.length - 1);
-      _hOriginId = store.items[origin].article.id;
-      _hDrag = page.position.drag(
-        DragStartDetails(globalPosition: event.position),
-        () {
-          _hDrag = null;
-        },
-      );
-      setState(() {});
+      _beginHorizontal(event.position);
       _drive(dx);
       return;
     }
@@ -241,6 +233,10 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
       return;
     }
     _hPan = Offset.zero;
+    _finishHorizontal();
+  }
+
+  void _finishHorizontal() {
     final drag = _hDrag;
     final page = _page;
     _hActive = false;
@@ -280,6 +276,59 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
     );
   }
 
+  void _beginHorizontal(Offset globalPosition) {
+    final page = _page;
+    if (_snapping || page == null || !page.hasClients || store.items.isEmpty) {
+      return;
+    }
+    _hActive = true;
+    _hLastPos = globalPosition;
+    _hDragStartPixels = page.position.pixels;
+    final origin = (_hDragStartPixels / page.position.viewportDimension)
+        .round()
+        .clamp(0, store.items.length - 1);
+    _hOriginId = store.items[origin].article.id;
+    _hDrag = page.position.drag(
+      DragStartDetails(globalPosition: globalPosition),
+      () {
+        _hDrag = null;
+      },
+    );
+    setState(() {});
+  }
+
+  void boundaryStart(DragStartDetails details) =>
+      _beginHorizontal(details.globalPosition);
+
+  void boundaryUpdate(DragUpdateDetails details) {
+    if (!_hActive) return;
+    _hLastPos = details.globalPosition;
+    _drive(details.delta.dx);
+  }
+
+  void boundaryEnd(DragEndDetails details) {
+    if (!_hActive) return;
+    _finishHorizontal();
+  }
+
+  void boundaryCancel() {
+    if (!_hActive) return;
+    final page = _page;
+    _hDrag?.cancel();
+    _hDrag = null;
+    _hActive = false;
+    _hOriginId = null;
+    setState(() {});
+    if (page == null || !page.hasClients || store.items.isEmpty) return;
+    final viewport = page.position.viewportDimension;
+    if (viewport <= 0) return;
+    final origin = (_hDragStartPixels / viewport).round().clamp(
+      0,
+      store.items.length - 1,
+    );
+    unawaited(_snapTo(origin));
+  }
+
   @override
   Widget build(BuildContext context) {
     final idx = _selectedIdx;
@@ -300,23 +349,45 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
       onPointerPanZoomStart: _onPanStart,
       onPointerPanZoomUpdate: _onPanUpdate,
       onPointerPanZoomEnd: _onPanEnd,
-      child: PageView.builder(
-        controller: page,
-        physics: const _PagerPhysics(),
-        allowImplicitScrolling: true,
-        itemCount: store.items.length,
-        onPageChanged: _onPageChanged,
-        itemBuilder: (context, index) {
-          final item = store.items[index];
-          return ReaderPane(
-            key: ValueKey(item.article.id),
-            store: store,
-            item: item,
-            scrollable: !_hActive,
-            scrollController: _controllerFor(item.article.id),
-          );
-        },
+      child: ReaderBoundaryScope(
+        host: _boundaryHost,
+        child: PageView.builder(
+          controller: page,
+          physics: const _PagerPhysics(),
+          allowImplicitScrolling: true,
+          itemCount: store.items.length,
+          onPageChanged: _onPageChanged,
+          itemBuilder: (context, index) {
+            final item = store.items[index];
+            return ReaderPane(
+              key: ValueKey(item.article.id),
+              store: store,
+              item: item,
+              scrollable: !_hActive,
+              scrollController: _controllerFor(item.article.id),
+            );
+          },
+        ),
       ),
     );
   }
+}
+
+class _DesktopBoundaryHost implements ReaderBoundaryHost {
+  _DesktopBoundaryHost(this._state);
+
+  final _DesktopReaderPagerState _state;
+
+  @override
+  void boundaryStart(DragStartDetails details) => _state.boundaryStart(details);
+
+  @override
+  void boundaryUpdate(DragUpdateDetails details) =>
+      _state.boundaryUpdate(details);
+
+  @override
+  void boundaryEnd(DragEndDetails details) => _state.boundaryEnd(details);
+
+  @override
+  void boundaryCancel() => _state.boundaryCancel();
 }

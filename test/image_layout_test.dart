@@ -60,7 +60,8 @@ Future<void> _seed(
 Future<void> _warm(WidgetTester tester, String url) async {
   await tester.pumpWidget(const SizedBox());
   await tester.runAsync(
-    () => precacheImage(NetworkImage(url), tester.element(find.byType(SizedBox))),
+    () =>
+        precacheImage(NetworkImage(url), tester.element(find.byType(SizedBox))),
   );
 }
 
@@ -85,7 +86,9 @@ Future<void> _teardown(WidgetTester tester, AppStore store) async {
 }
 
 String _sinaProxy(String origin) {
-  final digest = base64Url.encode(utf8.encode('0123456789abcdef0123456789abcdef'));
+  final digest = base64Url.encode(
+    utf8.encode('0123456789abcdef0123456789abcdef'),
+  );
   return 'http://192.168.31.122:8080/proxy/$digest/${base64Url.encode(utf8.encode(origin))}';
 }
 
@@ -158,7 +161,11 @@ class _FakeResponse implements HttpClientResponse {
   final String? _contentType;
   @override
   HttpHeaders get headers => _FakeHeaders(
-    _contentType == null ? const {} : {'content-type': [_contentType]},
+    _contentType == null
+        ? const {}
+        : {
+            'content-type': [_contentType],
+          },
   );
   @override
   bool get isRedirect => false;
@@ -790,9 +797,7 @@ void main() {
       MaterialApp(
         theme: buildRssTheme(Brightness.dark),
         home: ImageViewerPage(
-          images: [
-            RssImageRef(url: 'https://x.example/z.png', tag: 'z'),
-          ],
+          images: [RssImageRef(url: 'https://x.example/z.png', tag: 'z')],
           initialIndex: 0,
           onOpen: (_) {},
         ),
@@ -931,10 +936,7 @@ void main() {
     final store = await _store();
     await _seed(
       store,
-      List.generate(
-        10,
-        (i) => '<img src="https://x.example/c$i.jpg"/>',
-      ).join(),
+      List.generate(10, (i) => '<img src="https://x.example/c$i.jpg"/>').join(),
     );
     await _pumpReader(tester, store);
     final strip = find.byType(RssImageThumbStrip);
@@ -1177,10 +1179,7 @@ void main() {
     );
     await _pumpReader(tester, store);
     await tester.pump();
-    expect(
-      find.byKey(const ValueKey('reader-center-spacer')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
     final scrollView = find.byType(SingleChildScrollView).first;
     final controller = tester
         .widget<SingleChildScrollView>(scrollView)
@@ -1209,10 +1208,7 @@ void main() {
     await _pumpReader(tester, store);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(
-      find.byKey(const ValueKey('reader-center-spacer')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
     final scrollView = find.byType(SingleChildScrollView).first;
     final controller = tester
         .widget<SingleChildScrollView>(scrollView)
@@ -1242,10 +1238,7 @@ void main() {
     );
     await _pumpReader(tester, store);
     await tester.pump();
-    expect(
-      find.byKey(const ValueKey('reader-center-spacer')),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('reader-center-spacer')), findsNothing);
     await _teardown(tester, store);
 
     final shortStore = await _store();
@@ -1258,10 +1251,7 @@ void main() {
     );
     await _pumpReader(tester, shortStore);
     await tester.pump();
-    expect(
-      find.byKey(const ValueKey('reader-center-spacer')),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('reader-center-spacer')), findsNothing);
     await _teardown(tester, shortStore);
   });
 
@@ -1292,7 +1282,8 @@ void main() {
     );
     expect(image, findsOneWidget);
     final size = tester.getSize(image);
-    final cap = tester.view.physicalSize.height / tester.view.devicePixelRatio * 0.8;
+    final cap =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio * 0.8;
     expect(size.height, lessThanOrEqualTo(cap + 0.5));
     expect(size.width, closeTo(size.height / 4, 0.5));
     expect(size.width, lessThan(700));
@@ -1300,7 +1291,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('horizontal swipe on last carousel image never flips article', (
+  testWidgets('carousel edge swipe flips article only on a fresh gesture', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -1344,10 +1335,166 @@ void main() {
 
     await tester.drag(carousel, const Offset(-300, 0));
     await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-12');
+
+    await _teardown(tester, store);
+  });
+
+  testWidgets('carousel first image right swipe flips to previous article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-10',
+        feedId: 'f1',
+        title: 'T0',
+        contentHtml: const Value('<p>previous article</p>'),
+        publishedAt: 2,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    final carousel = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.drag(carousel, const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-10');
+
+    await _teardown(tester, store);
+  });
+
+  testWidgets('reaching carousel edge mid-gesture never flips article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-12',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>next article</p>'),
+        publishedAt: 0,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    final carousel = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    final gesture = await tester.startGesture(tester.getCenter(carousel));
+    await gesture.moveBy(const Offset(-40, 0));
+    await gesture.moveBy(const Offset(-300, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(-300, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
     expect(find.text('2/2'), findsOneWidget);
     expect(store.selectedArticleId, 'mf-11');
 
     await _teardown(tester, store);
+  });
+
+  testWidgets('gallery trackpad swipe right closes only on first image', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/s.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ImageViewerPage(
+                      images: [
+                        RssImageRef(url: 'https://x.example/s.png', tag: 's0'),
+                        RssImageRef(url: 'https://x.example/s.png', tag: 's1'),
+                      ],
+                      initialIndex: 0,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/2'), findsOneWidget);
+
+    Future<void> swipeRight() async {
+      final gesture = await tester.startGesture(
+        const Offset(200, 300),
+        kind: PointerDeviceKind.trackpad,
+      );
+      await gesture.moveBy(const Offset(60, 0));
+      await gesture.moveBy(const Offset(60, 0));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await swipeRight();
+    expect(find.byType(ImageViewerPage), findsNothing);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    await swipeRight();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.text('2/2'), findsOneWidget);
+
+    debugNetworkImageHttpClientProvider = null;
+    debugDefaultTargetPlatformOverride = null;
   });
 
   group('srcset variant selection', () {
@@ -1382,7 +1529,7 @@ void main() {
       expect(
         pickSrcsetUrl(
           'https://x.example/a.jpg?width=400 400w, '
-          'https://x.example/a.jpg?width=800 800w',
+              'https://x.example/a.jpg?width=800 800w',
           'https://x.example/a.jpg',
           imageDisplaySrcsetTarget,
           null,
@@ -1433,77 +1580,78 @@ void main() {
     });
   });
 
-  testWidgets('srcset: carousel display variant, strip thumb, viewer original', (
-    tester,
-  ) async {
-    final png = await _png(tester, 120, 60);
-    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
-    const setA =
-        'https://x.example/a.jpg?width=400 400w, '
-        'https://x.example/a.jpg?width=1200 1200w';
-    const setB =
-        'https://x.example/b.jpg?width=400 400w, '
-        'https://x.example/b.jpg?width=1200 1200w';
-    final store = await _store();
-    await _seed(
-      store,
-      '<img src="https://x.example/a.jpg" srcset="$setA"/>'
-      '<img src="https://x.example/b.jpg" srcset="$setB"/>',
-    );
-    for (final u in [
-      'https://x.example/a.jpg',
-      'https://x.example/b.jpg',
-      'https://x.example/a.jpg?width=1200',
-      'https://x.example/b.jpg?width=1200',
-      'https://x.example/a.jpg?width=400',
-      'https://x.example/b.jpg?width=400',
-    ]) {
-      await _warm(tester, u);
-    }
-    debugNetworkImageHttpClientProvider = null;
-    await _pumpReader(tester, store);
-    List<String> urls() => tester
-        .widgetList<RssFallbackImage>(find.byType(RssFallbackImage))
-        .map((w) => w.url)
-        .toList();
-    expect(
-      urls(),
-      containsAll([
+  testWidgets(
+    'srcset: carousel display variant, strip thumb, viewer original',
+    (tester) async {
+      final png = await _png(tester, 120, 60);
+      debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+      const setA =
+          'https://x.example/a.jpg?width=400 400w, '
+          'https://x.example/a.jpg?width=1200 1200w';
+      const setB =
+          'https://x.example/b.jpg?width=400 400w, '
+          'https://x.example/b.jpg?width=1200 1200w';
+      final store = await _store();
+      await _seed(
+        store,
+        '<img src="https://x.example/a.jpg" srcset="$setA"/>'
+        '<img src="https://x.example/b.jpg" srcset="$setB"/>',
+      );
+      for (final u in [
+        'https://x.example/a.jpg',
+        'https://x.example/b.jpg',
         'https://x.example/a.jpg?width=1200',
+        'https://x.example/b.jpg?width=1200',
         'https://x.example/a.jpg?width=400',
-      ]),
-    );
-    expect(urls(), isNot(contains('https://x.example/a.jpg')));
-    await tester.tap(find.byType(RssFallbackImage).hitTestable().first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(ImageViewerPage), findsOneWidget);
-    final viewerHero = tester.widget<Hero>(
-      find.descendant(
-        of: find.byType(ImageViewerPage),
-        matching: find.byType(Hero),
-      ),
-    );
-    expect(
-      (viewerHero.child as RssFallbackImage).url,
-      'https://x.example/a.jpg',
-    );
-    final stripUrls = tester
-        .widgetList<RssFallbackImage>(
-          find.descendant(
-            of: find.byType(RssImageThumbStrip),
-            matching: find.byType(RssFallbackImage),
-          ),
-        )
-        .map((w) => w.url)
-        .toList();
-    expect(stripUrls.toSet(), {
-      'https://x.example/a.jpg?width=400',
-      'https://x.example/b.jpg?width=400',
-    });
-    await _teardown(tester, store);
-  });
+        'https://x.example/b.jpg?width=400',
+      ]) {
+        await _warm(tester, u);
+      }
+      debugNetworkImageHttpClientProvider = null;
+      await _pumpReader(tester, store);
+      List<String> urls() => tester
+          .widgetList<RssFallbackImage>(find.byType(RssFallbackImage))
+          .map((w) => w.url)
+          .toList();
+      expect(
+        urls(),
+        containsAll([
+          'https://x.example/a.jpg?width=1200',
+          'https://x.example/a.jpg?width=400',
+        ]),
+      );
+      expect(urls(), isNot(contains('https://x.example/a.jpg')));
+      await tester.tap(find.byType(RssFallbackImage).hitTestable().first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(ImageViewerPage), findsOneWidget);
+      final viewerHero = tester.widget<Hero>(
+        find.descendant(
+          of: find.byType(ImageViewerPage),
+          matching: find.byType(Hero),
+        ),
+      );
+      expect(
+        (viewerHero.child as RssFallbackImage).url,
+        'https://x.example/a.jpg',
+      );
+      final stripUrls = tester
+          .widgetList<RssFallbackImage>(
+            find.descendant(
+              of: find.byType(RssImageThumbStrip),
+              matching: find.byType(RssFallbackImage),
+            ),
+          )
+          .map((w) => w.url)
+          .toList();
+      expect(stripUrls.toSet(), {
+        'https://x.example/a.jpg?width=400',
+        'https://x.example/b.jpg?width=400',
+      });
+      await _teardown(tester, store);
+    },
+  );
 
   testWidgets('srcset: menu and cmd+tap give original url', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -1548,7 +1696,10 @@ void main() {
     const origin = 'https://tvax2.sinaimg.cn/mw2000/cmd.jpg';
     await _seed(store, '<img src="${_sinaProxy(origin)}"/>');
     await _pumpReader(tester, store);
-    expect(_imageUrls(tester), contains('https://tvax2.sinaimg.cn/mw690/cmd.jpg'));
+    expect(
+      _imageUrls(tester),
+      contains('https://tvax2.sinaimg.cn/mw690/cmd.jpg'),
+    );
     await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await tester.tap(find.byType(RssFallbackImage));
     await tester.pump();
