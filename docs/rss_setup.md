@@ -273,6 +273,14 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - cron `*/30` 跑 `fulltext_fallback.sh`（flock + docker python + psql 应用 `.sql`，done 守卫防空跑落库）；`.state` 记死链/不可修条目 id 防每轮重试；SQL 用 `$tag$...$tag$` dollar-quoting 防正文单引号炸。落库同时抬 changed_at，设备增量自动带回。
 - 公式重文（KaTeX）全文可达 244KB（4900 号条目），是公式标记非模板噪音，属正常。
 
+### 聚合源相对路径图片：extract 落库前补全+代理（2026-12-16，240/242 号源）
+
+症状 = 聚合源文章阅读页「图片加载失败」。根因 = **兜底脚本的 extract/wp 路径经 psql 直写正文，绕过了 Miniflux sanitizer**：原博客（如 tortorse.com）正文里的 `<img src="/wp-content/...">` 是根相对路径，原样落库；Miniflux 代理改写只处理绝对地址，相对地址不进代理。App `parseHtmlBlocks` 以 articleLink（聚合域 foreverblog.cn / blogsclub.org）为 base 补全 → `https://www.foreverblog.cn/wp-content/...` → **404**（实测），且该 URL 非 `/proxy/` 地址、兜底链为空 → 必坏。正确地址在原博客域（实测 200）。
+
+- **Miniflux 原生路径无此问题**（2.3.6 源码核实）：crawler 与 fetch-content 都走 `scraper.ScrapeWebsite` 拿**跟随 302 后的最终 URL** 作 `webpageBaseURL`，`sanitizer.SanitizeHTML` 按它把相对地址补成绝对（`internal/reader/processor` + `sanitizer`），再 `MEDIA_PROXY_MODE=all` 代理化。所以 crawler 抓的多数文章正常，**只有兜底脚本直写的条目带相对路径**。（早前「fetch-content 不补相对地址」为旧版实测，2.3.6 已按最终 URL 补全。）
+- **修法 = 兜底脚本落库前自己补全+代理**（`fulltext_fallback.py` 的 `proxify_images`，事件驱动、不新增 cron）：以 `external()` 跟随 302 得到的最终 URL 为 base，img `src`/`srcset` 与 video `poster` 补全后**用 `MEDIA_PROXY_PRIVATE_KEY` 签名成代理 URL**（进 imgcache 磁盘缓存与 img_warm 预热）；video/audio/source 的 `src` 只补全为绝对地址**不代理**（视频不走服务器代理，直连播放）。代理 URL 格式 = `BASE_URL/proxy/<b64url(HMAC-SHA256(key,原址))>/<b64url(原址)>`，与 Miniflux `internal/mediaproxy.ProxifyRelativeURL` 一致（openssl 与 Python 双实现签名逐字相符）。key 从 `.env` 读，缺 key 时只补全不代理。
+- **存量 8 条已修**（4900/7513/7517/7524/7525/7535/5053/5077，240×6+242×2）：取现有正文按最终 URL 补全+代理后 `UPDATE entries ... changed_at=now()`，设备增量重拉即生效；7517 封面经公网代理实测 200（缓存命中 0.47s）。5077 的 blogsclub `/jump` 302 首轮偶发断连，重试即通。修完全库 `content LIKE '%src="/%'` 计数 = 0。
+
 ### 路径 B：rssReader App（本仓库客户端，1.0.6 起 Miniflux 后端模式）
 
 **2026-12-06 拍板：App 不再客户端直抓，改为 app ← Miniflux ← RSSHub。** 服务器是唯一权威：订阅、分组、已读状态都在 Miniflux 上，App 只从服务器拉取镜像到本地 SQLite（离线可读、中文搜索走本地 plainLower+instr——服务器 Postgres english 分词对中文无效）。多设备一致性由服务器天然保证，原 S3/WebDAV 云同步已随 1.0.6 撤下。
