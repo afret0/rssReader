@@ -812,14 +812,27 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(FloatingPager), findsOneWidget);
-    expect(find.byIcon(Icons.drag_indicator), findsOneWidget);
-    final grip = tester.getCenter(find.byIcon(Icons.drag_indicator));
+    expect(find.byIcon(Icons.drag_indicator), findsNothing);
     final up = tester.getCenter(find.byIcon(Icons.keyboard_arrow_up));
     final down = tester.getCenter(find.byIcon(Icons.keyboard_arrow_down));
-    expect(grip.dy, lessThan(up.dy));
     expect(up.dy, lessThan(down.dy));
-    expect((grip.dx - up.dx).abs(), lessThan(1));
     expect((up.dx - down.dx).abs(), lessThan(1));
+    final grip = up + const Offset(0, -30);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(grip);
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.grab,
+    );
+    await mouse.moveTo(down);
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.click,
+    );
 
     await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
     await tester.pumpAndSettle();
@@ -862,8 +875,7 @@ void main() {
       28,
     );
 
-    final pill = find.byIcon(Icons.keyboard_arrow_up);
-    await tester.drag(pill, const Offset(-120, -80));
+    await tester.dragFrom(grip, const Offset(-120, -80));
     await tester.pumpAndSettle();
     expect(store.readerPagerX, lessThan(1));
     expect(store.readerPagerY, lessThan(1));
@@ -1252,12 +1264,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(find.byType(VerticalReaderPage), findsOneWidget);
-    final grip = tester.getCenter(find.byIcon(Icons.drag_indicator));
+    expect(find.byIcon(Icons.drag_indicator), findsNothing);
     final up = tester.getCenter(find.byIcon(Icons.keyboard_arrow_up));
     final down = tester.getCenter(find.byIcon(Icons.keyboard_arrow_down));
-    expect(grip.dy, lessThan(up.dy));
     expect(up.dy, lessThan(down.dy));
-    expect((grip.dx - up.dx).abs(), lessThan(1));
     expect((up.dx - down.dx).abs(), lessThan(1));
 
     store.dispose();

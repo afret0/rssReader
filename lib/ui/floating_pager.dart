@@ -68,59 +68,48 @@ class FloatingPagerState extends State<FloatingPager> {
         onPanUpdate: _onPanUpdate,
         onPanEnd: _onPanEnd,
         onPanCancel: _onPanCancel,
-        child: Material(
-          key: _pillKey,
-          color: t.surface,
-          borderRadius: BorderRadius.circular(RssRadius.lg),
-          child: Container(
-            decoration: BoxDecoration(
+        child: MouseRegion(
+          cursor: _dragging
+              ? SystemMouseCursors.grabbing
+              : SystemMouseCursors.grab,
+          child: Semantics(
+            label: '拖动翻页控件',
+            child: Material(
+              key: _pillKey,
+              color: t.surface,
               borderRadius: BorderRadius.circular(RssRadius.lg),
-              border: Border.all(color: t.hairline),
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: RssSpacing.xs / 2,
-              vertical: RssSpacing.xs,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                MouseRegion(
-                  cursor: _dragging
-                      ? SystemMouseCursors.grabbing
-                      : SystemMouseCursors.grab,
-                  child: Semantics(
-                    label: '拖动翻页控件',
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: RssSpacing.sm,
-                        vertical: RssSpacing.xs,
-                      ),
-                      child: Icon(
-                        Icons.drag_indicator,
-                        size: 18,
-                        color: t.inkFaint,
-                      ),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(RssRadius.lg),
+                  border: Border.all(color: t.hairline),
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: RssSpacing.xs / 2,
+                  vertical: RssSpacing.xs,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RssIconButton(
+                      icon: Icons.keyboard_arrow_up,
+                      label: '上一篇',
+                      size: 28,
+                      minHit: 56,
+                      density: VisualDensity.standard,
+                      onPressed: widget.onPrev,
                     ),
-                  ),
+                    Container(width: 24, height: 1, color: t.hairline),
+                    RssIconButton(
+                      icon: Icons.keyboard_arrow_down,
+                      label: '下一篇',
+                      size: 28,
+                      minHit: 56,
+                      density: VisualDensity.standard,
+                      onPressed: widget.onNext,
+                    ),
+                  ],
                 ),
-                RssIconButton(
-                  icon: Icons.keyboard_arrow_up,
-                  label: '上一篇',
-                  size: 28,
-                  minHit: 56,
-                  density: VisualDensity.standard,
-                  onPressed: widget.onPrev,
-                ),
-                Container(width: 24, height: 1, color: t.hairline),
-                RssIconButton(
-                  icon: Icons.keyboard_arrow_down,
-                  label: '下一篇',
-                  size: 28,
-                  minHit: 56,
-                  density: VisualDensity.standard,
-                  onPressed: widget.onNext,
-                ),
-              ],
+              ),
             ),
           ),
         ),
