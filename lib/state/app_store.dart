@@ -15,6 +15,7 @@ import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
+import '../video_gain.dart';
 import 'history_sync_state.dart';
 
 enum ScopeKind { all, unread, starred, history, feed, group }
@@ -255,13 +256,13 @@ class AppStore extends ChangeNotifier {
     videoVolume = _clampScale(
       double.tryParse(await db.readSetting(videoVolumeKey) ?? ''),
       0,
-      1,
+      videoVolumeMax,
       1,
     );
     _videoLastVolume = _clampScale(
       double.tryParse(await db.readSetting(videoLastVolumeKey) ?? ''),
       0,
-      1,
+      videoVolumeMax,
       1,
     );
     if (_videoLastVolume <= 0) _videoLastVolume = 1;
@@ -1476,7 +1477,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> setVideoVolume(double volume) async {
-    final v = volume.isNaN ? 1.0 : volume.clamp(0.0, 1.0);
+    final v = volume.isNaN ? 1.0 : volume.clamp(0.0, videoVolumeMax);
     videoVolume = v;
     await db.writeSetting(videoVolumeKey, '$v');
     if (v > 0 && v != _videoLastVolume) {

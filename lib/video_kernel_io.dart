@@ -1,9 +1,56 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:video_player/video_player.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 void installVideoKernel() {
   if (Platform.isMacOS || Platform.isAndroid) {
     VideoPlayerMediaKit.ensureInitialized(android: true, macOS: true);
   }
+}
+
+bool get videoGainSupported => Platform.isMacOS || Platform.isAndroid;
+
+final _volumeMaxReady = Expando<bool>();
+
+Player? _mediaKitPlayer(VideoPlayerController controller) {
+  try {
+    final view = VideoPlayerPlatform.instance.buildViewWithOptions(
+      // ignore: invalid_use_of_visible_for_testing_member
+      VideoViewOptions(playerId: controller.playerId),
+    );
+    if (view is Video) return view.controller.player;
+  } catch (e) {
+    debugPrint('skip, 取 media_kit player 失败, err: $e');
+  }
+  return null;
+}
+
+Future<void> platformApplyVideoGain(
+  VideoPlayerController controller,
+  double gain,
+  double maxGain,
+) async {
+  if (!controller.value.isInitialized) return;
+  if (videoGainSupported) {
+    final player = _mediaKitPlayer(controller);
+    final platform = player?.platform;
+    if (player != null && platform is NativePlayer) {
+      if (_volumeMaxReady[player] != true) {
+        await platform.setProperty('volume-max', '${maxGain * 100}');
+        _volumeMaxReady[player] = true;
+      }
+      await player.setVolume(gain * 100);
+      return;
+    }
+    debugPrint(
+      'skip, 音量放大不可用回落 100% 封顶, gain: $gain, max: $maxGain, '
+      'player: ${player != null}, native: ${platform is NativePlayer}',
+    );
+  }
+  await controller.setVolume(gain.clamp(0.0, 1.0));
 }

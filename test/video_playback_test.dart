@@ -21,6 +21,7 @@ import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/video_progress.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
+import 'package:rss_reader/video_gain.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 import 'package:video_player/video_player.dart';
@@ -2739,7 +2740,7 @@ void main() {
       expect(find.byType(Slider), findsOneWidget);
 
       final rect = tester.getRect(find.byType(Slider));
-      await tester.dragFrom(rect.center, Offset(-rect.width * 0.25, 0));
+      await tester.dragFrom(rect.center, Offset(-rect.width * 0.35, 0));
       await tester.pump();
       final v = store.videoVolume;
       expect(v, greaterThan(0.05));
@@ -2867,6 +2868,135 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('slider boosts past 100% and survives restart', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gains = <double>[];
+      videoGainApplierOverride = (c, gain) async => gains.add(gain);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.longPress(find.byIcon(Icons.volume_up));
+      await tester.pump();
+      expect(find.text('100%'), findsOneWidget);
+
+      final rect = tester.getRect(find.byType(Slider));
+      await tester.dragFrom(rect.center, Offset(rect.width, 0));
+      await tester.pump();
+      expect(store.videoVolume, videoVolumeMax);
+      expect(gains.last, videoVolumeMax);
+      expect(find.text('300%'), findsOneWidget);
+      expect(
+        await store.db.readSetting(AppStore.videoVolumeKey),
+        '$videoVolumeMax',
+      );
+
+      final store2 = AppStore(
+        store.db,
+        httpClient: MockClient((req) async => _json(_weiboOk)),
+      );
+      await store2.init();
+      expect(store2.videoVolume, videoVolumeMax);
+      expect(store2.videoLastVolume, videoVolumeMax);
+      store2.dispose();
+
+      await tester.tap(find.byIcon(Icons.volume_up));
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      await tester.tap(find.byIcon(Icons.volume_off));
+      await tester.pump();
+      expect(store.videoVolume, videoVolumeMax);
+      expect(gains.last, videoVolumeMax);
+      videoGainApplierOverride = null;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('boot and quality switch apply boosted volume', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gains = <double>[];
+      videoGainApplierOverride = (c, gain) async => gains.add(gain);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(2.5);
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      expect(gains, [2.5]);
+      await session.switchQuality(480);
+      expect(gains.last, 2.5);
+      videoGainApplierOverride = null;
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('gain caps at 100% when kernel exposes no media_kit player', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(2.5);
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      expect(store.videoVolume, 2.5);
+      expect(fakePlatform.volumes.last.$2, 1.0);
+      session.release();
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

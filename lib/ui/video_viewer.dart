@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 import '../data/bili_manifest.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
+import '../video_gain.dart';
 import 'asset_resize.dart';
 import 'image_fallback.dart';
 import 'rss_image.dart';
@@ -143,7 +144,7 @@ class VideoSession extends ChangeNotifier {
         deleteBiliManifest(stream.manifestPath);
         return;
       }
-      await next.setVolume(store.videoVolume);
+      await applyVideoGain(next, store.videoVolume);
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
@@ -242,10 +243,12 @@ class VideoSession extends ChangeNotifier {
   }
 
   void setVolume(double v) {
-    final volume = v.clamp(0.0, 1.0);
+    final volume = v.clamp(0.0, videoVolumeMax);
     unawaited(store.setVideoVolume(volume));
     final c = controller;
-    if (c != null && c.value.isInitialized) unawaited(c.setVolume(volume));
+    if (c != null && c.value.isInitialized) {
+      unawaited(applyVideoGain(c, volume));
+    }
   }
 
   void toggleMute() {
@@ -1791,9 +1794,10 @@ class RssVideoVolume extends StatefulWidget {
 }
 
 class _RssVideoVolumeState extends State<RssVideoVolume> {
-  static const _panelWidth = 148.0;
+  static const _panelWidth = 196.0;
   static const _panelHeight = 36.0;
   static const _panelGap = 8.0;
+  static const _labelWidth = 40.0;
   final _link = LayerLink();
   final _overlay = OverlayPortalController();
   Timer? _showTimer;
@@ -1855,6 +1859,8 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     if (!_overlay.isShowing) _overlay.show();
   }
 
+  double get _max => videoGainSupported ? videoVolumeMax : 1.0;
+
   IconData get _icon {
     final v = videoVolumeNotifier.value;
     if (v <= 0) return Icons.volume_off;
@@ -1896,27 +1902,46 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
                 child: SizedBox(
                   width: _panelWidth,
                   height: _panelHeight,
-                  child: SliderTheme(
-                    data: SliderThemeData(
-                      trackHeight: 3,
-                      activeTrackColor: Colors.white,
-                      inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
-                      overlayColor: Colors.white12,
-                      thumbShape: const RoundSliderThumbShape(
-                        enabledThumbRadius: 6,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 3,
+                            activeTrackColor: Colors.white,
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: Colors.white,
+                            overlayColor: Colors.white12,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 6,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 12,
+                            ),
+                          ),
+                          child: Slider(
+                            value: videoVolumeNotifier.value.clamp(0.0, _max),
+                            max: _max,
+                            onChanged: (v) {
+                              widget.onInteract?.call();
+                              widget.session.setVolume(v);
+                            },
+                          ),
+                        ),
                       ),
-                      overlayShape: const RoundSliderOverlayShape(
-                        overlayRadius: 12,
+                      SizedBox(
+                        width: _labelWidth,
+                        child: Text(
+                          '${(videoVolumeNotifier.value * 100).round()}%',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                          ),
+                        ),
                       ),
-                    ),
-                    child: Slider(
-                      value: videoVolumeNotifier.value,
-                      onChanged: (v) {
-                        widget.onInteract?.call();
-                        widget.session.setVolume(v);
-                      },
-                    ),
+                      const SizedBox(width: RssSpacing.sm),
+                    ],
                   ),
                 ),
               ),
