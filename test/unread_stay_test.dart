@@ -103,6 +103,68 @@ void main() {
     );
   });
 
+  test('cold start does not resurrect the read selected article', () async {
+    final a = server.addEntry(feedId: fid, title: 'a', publishedAtMs: base);
+    final b = server.addEntry(
+      feedId: fid,
+      title: 'b',
+      publishedAtMs: base - 60000,
+    );
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    await store.openArticle('mf-$a', markRead: false);
+    await store.openArticle('mf-$b');
+    expect(ids(), ['mf-$a', 'mf-$b']);
+
+    store.dispose();
+    store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
+
+    expect(store.scope.kind, ScopeKind.unread);
+    expect(store.selectedArticleId, 'mf-$b');
+    expect(ids(), ['mf-$a']);
+
+    await store.refreshAll(manual: true);
+    expect(ids(), ['mf-$a']);
+
+    await store.openArticle('mf-$b');
+    await store.refreshAll(manual: true);
+    expect(ids(), ['mf-$a', 'mf-$b']);
+  });
+
+  test('restored selection read on another device drops after pull', () async {
+    final a = server.addEntry(feedId: fid, title: 'a', publishedAtMs: base);
+    final b = server.addEntry(
+      feedId: fid,
+      title: 'b',
+      publishedAtMs: base - 60000,
+    );
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    await store.openArticle('mf-$b', markRead: false);
+
+    server.entries[b]!['status'] = 'read';
+    server.entries[b]!['changed_at'] =
+        iso(DateTime.now().millisecondsSinceEpoch);
+
+    store.dispose();
+    store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
+
+    expect(store.selectedArticleId, 'mf-$b');
+
+    await store.refreshAll(manual: true);
+    await until(() => !has(b));
+    expect(ids(), ['mf-$a']);
+    expect(store.selectedArticleId, 'mf-$b');
+  });
+
   test('re-clicking unread resets stay; leaving and re-entering clears it',
       () async {
     final a = server.addEntry(feedId: fid, title: 'a', publishedAtMs: base);

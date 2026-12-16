@@ -139,6 +139,7 @@ class AppStore extends ChangeNotifier {
   bool refreshing = false;
   String? selectedArticleId;
   ArticleWithFeed? selected;
+  bool _selectedFromRestore = false;
   PullSummary? lastRefresh;
   String lastRefreshError = '';
 
@@ -471,12 +472,14 @@ class AppStore extends ChangeNotifier {
         if (feed != null) {
           selected = ArticleWithFeed(row, feed);
           selectedArticleId = row.id;
+          _selectedFromRestore = true;
         }
       }
     }
   }
 
   Future<void> setScope(ViewScope s, {bool remember = true}) async {
+    _selectedFromRestore = false;
     if (scope == s) {
       if (s.kind == ScopeKind.unread) {
         _unreadReadStay.clear();
@@ -557,7 +560,7 @@ class AppStore extends ChangeNotifier {
           collected.isEmpty ? null : collected.last.article.publishedAt;
       final queryIds = {for (final e in collected) e.article.id};
       final candidates = {..._unreadReadStay};
-      if (keepSelected && selectedArticleId != null) {
+      if (keepSelected && !_selectedFromRestore && selectedArticleId != null) {
         candidates.add(selectedArticleId!);
       }
       candidates.removeAll(queryIds);
@@ -762,6 +765,7 @@ class AppStore extends ChangeNotifier {
     if (feed == null) return;
     selected = ArticleWithFeed(row, feed);
     selectedArticleId = id;
+    _selectedFromRestore = false;
     await db.writeSetting(scopeArticleKey, id);
     if (markRead && !row.isRead) {
       await db.setRead(id, true);
