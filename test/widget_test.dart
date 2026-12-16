@@ -4,12 +4,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bg_theme.dart';
 import 'package:rss_reader/data/credential_sync.dart';
+import 'package:rss_reader/data/video_cache.dart';
+import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/bg_state.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/shell_background.dart';
 import 'package:rss_reader/ui/theme.dart';
+
+class _FakeVideoCache extends VideoCache {
+  int clears = 0;
+  int size = 2 * 1073741824;
+
+  @override
+  Future<int> bytes() async => size;
+
+  @override
+  Future<void> clear() async {
+    clears++;
+    size = 0;
+  }
+
+  @override
+  Future<VideoCacheHit?> lookup(String videoKey, {int? quality}) async => null;
+
+  @override
+  void enqueue(VideoCacheSpec spec) {}
+}
 
 void main() {
   testWidgets('app boots into empty home shell', (tester) async {
@@ -176,6 +198,73 @@ void main() {
     expect(find.widgetWithText(TextField, 'su'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'sp'), findsOneWidget);
     expect(store.minifluxBaseUrl, 'http://synced:18080');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('视频预加载缺省开, 设置页开关落库, 清理按钮清空缓存', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final cache = _FakeVideoCache();
+    videoCacheOverride = cache;
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    expect(store.videoPreload, isTrue);
+    expect(store.videoPreloadLimit, 3);
+    expect(store.videoCacheCellular, isTrue);
+    expect(videoCache.maxConcurrent, 3);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: ListenableBuilder(
+        listenable: store,
+        builder: (_, _) => SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+      ),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final tile = find.widgetWithText(SwitchListTile, '视频预加载');
+    await tester.scrollUntilVisible(tile, 200, scrollable: scrollable);
+    expect(find.text('预加载并发'), findsOneWidget);
+    await tester.tap(tile);
+    await tester.pump();
+    await tester.pump();
+    expect(store.videoPreload, isFalse);
+    expect(await db.readSetting(AppStore.videoPreloadKey), 'false');
+    expect(find.text('预加载并发'), findsNothing);
+    await tester.tap(tile);
+    await tester.pump();
+    await tester.pump();
+    expect(store.videoPreload, isTrue);
+    expect(find.text('预加载并发'), findsOneWidget);
+    await store.setVideoPreloadLimit(9);
+    expect(store.videoPreloadLimit, 5);
+    expect(videoCache.maxConcurrent, 5);
+    expect(await db.readSetting(AppStore.videoPreloadLimitKey), '5');
+    final cellular = find.widgetWithText(SwitchListTile, '蜂窝网络也缓存');
+    await tester.scrollUntilVisible(cellular, 200, scrollable: scrollable);
+    await tester.tap(cellular);
+    await tester.pump();
+    expect(store.videoCacheCellular, isFalse);
+    expect(videoCache.allowCellular, isFalse);
+    expect(await db.readSetting(AppStore.videoCacheCellularKey), 'false');
+    expect(find.text('2.00 GB'), findsOneWidget);
+    final clear = find.widgetWithText(TextButton, '清理');
+    await tester.scrollUntilVisible(clear, 200, scrollable: scrollable);
+    await tester.tap(clear);
+    await tester.pump();
+    await tester.pump();
+    expect(cache.clears, 1);
+    expect(find.text('0.0 MB'), findsOneWidget);
+    expect(find.text('已清理视频缓存'), findsOneWidget);
+    videoCacheOverride = null;
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();

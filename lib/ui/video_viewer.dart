@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../data/bili_manifest.dart';
+import '../data/video_cache.dart';
+import '../data/video_cache_engine.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import '../video_gain.dart';
@@ -33,6 +35,8 @@ class VideoSession extends ChangeNotifier {
   VideoPlayerController? controller;
   VideoStream? stream;
   bool starting = false;
+  bool preloading = false;
+  Future<void>? _preloadRun;
   bool switching = false;
   bool userPaused = false;
   bool autoPaused = false;
@@ -54,9 +58,43 @@ class VideoSession extends ChangeNotifier {
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
-  Future<void> boot() {
+  Future<void> boot() async {
+    final run = _preloadRun;
+    if (run != null) {
+      await run;
+      final c = controller;
+      if (c != null && c.value.isInitialized) {
+        _playingIntent = true;
+        userPaused = false;
+        autoPaused = false;
+        claimPlayback();
+        notifyListeners();
+        await c.play();
+        return;
+      }
+    }
     _playingIntent = true;
     return _load(null, Duration.zero, autoplay: true);
+  }
+
+  Future<void> preload() async {
+    if (preloading || controller != null) return;
+    preloading = true;
+    final run = _load(
+      null,
+      Duration.zero,
+      autoplay: false,
+      claim: false,
+      stage: '预加载',
+    );
+    _preloadRun = run;
+    try {
+      await run;
+    } catch (_) {
+    } finally {
+      _preloadRun = null;
+      preloading = false;
+    }
   }
 
   Future<void> switchQuality(int q) async {
@@ -81,21 +119,33 @@ class VideoSession extends ChangeNotifier {
     })?
   >
   _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
+    final cacheKey = '${ref.provider.name}:${ref.id}';
     for (var attempt = 1; ; attempt++) {
-      final stream = await _resolver.resolve(
-        ref,
-        quality: quality,
-        biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
-        weiboCookie: store.weiboCookie.isEmpty ? null : store.weiboCookie,
-      );
+      var stream = await _resolveStream(quality, cacheKey);
       if (gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
       }
-      final next = VideoPlayerController.networkUrl(
-        Uri.parse(stream.url),
-        httpHeaders: stream.headers,
-      );
+      final spec = stream.cache;
+      if (spec != null) {
+        final hit = await videoCache.lookup(cacheKey, quality: stream.quality);
+        if (gen != _gen) {
+          deleteBiliManifest(stream.manifestPath);
+          return null;
+        }
+        if (hit != null) {
+          deleteBiliManifest(stream.manifestPath);
+          stream = _cachedStream(hit);
+        } else {
+          videoCache.enqueue(spec);
+        }
+      }
+      final next = stream.url.startsWith('file:')
+          ? videoCacheController(stream.url)
+          : VideoPlayerController.networkUrl(
+              Uri.parse(stream.url),
+              httpHeaders: stream.headers,
+            );
       try {
         await next.initialize().timeout(initTimeout);
         return (
@@ -123,10 +173,39 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
+  Future<VideoStream> _resolveStream(int? quality, String cacheKey) async {
+    try {
+      return await _resolver.resolve(
+        ref,
+        quality: quality,
+        biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
+        weiboCookie: store.weiboCookie.isEmpty ? null : store.weiboCookie,
+      );
+    } catch (e) {
+      final hit = await videoCache.lookup(cacheKey, quality: quality);
+      if (hit == null) rethrow;
+      debugPrint(
+        'done, 取流失败回落本地缓存, provider: ${ref.provider.name}, '
+        'id: ${ref.id}, quality: ${hit.quality}, err: $e',
+      );
+      return _cachedStream(hit);
+    }
+  }
+
+  VideoStream _cachedStream(VideoCacheHit hit) => VideoStream(
+    url: hit.url,
+    qualities: [
+      for (final q in hit.qualities) VideoQuality(id: q.id, label: q.label),
+    ],
+    quality: hit.quality,
+  );
+
   Future<void> _load(
     int? quality,
     Duration startAt, {
     required bool autoplay,
+    bool claim = true,
+    String stage = '起播',
   }) async {
     final gen = ++_gen;
     VideoPlayerController? next;
@@ -175,11 +254,11 @@ class VideoSession extends ChangeNotifier {
         unawaited(old.dispose());
       }
       deleteBiliManifest(oldManifest);
-      claimPlayback();
+      if (claim) claimPlayback();
       unawaited(store.clearVideoGone('${ref.provider.name}:${ref.id}'));
       notifyListeners();
       debugPrint(
-        'done, 视频起播, provider: ${ref.provider.name}, id: ${ref.id}, '
+        'done, 视频$stage, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
       if (autoplay) await next.play();
@@ -188,7 +267,7 @@ class VideoSession extends ChangeNotifier {
       deleteBiliManifest(stream?.manifestPath);
       if (gen != _gen) return;
       debugPrint(
-        'fail, 视频起播失败, provider: ${ref.provider.name}, id: ${ref.id}, '
+        'fail, 视频$stage失败, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, cost: ${sw.elapsedMilliseconds}ms, err: $e',
       );
       starting = false;
@@ -299,7 +378,10 @@ class _VideoBlockState extends State<VideoBlock>
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
+  bool _preloadFailed = false;
   bool _goneShown = false;
+  static int _preloadsRunning = 0;
+  static final Set<_VideoBlockState> _preloadWaiting = {};
   Ticker? _visibilityTicker;
   Timer? _hideTimer;
   VideoPlayerController? _listened;
@@ -323,7 +405,7 @@ class _VideoBlockState extends State<VideoBlock>
     _goneShown = store.isVideoGone(_videoKey);
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
-    _queueAutoplayCheck();
+    _queueMediaCheck();
   }
 
   @override
@@ -337,7 +419,7 @@ class _VideoBlockState extends State<VideoBlock>
         unawaited(c.pause());
       }
     } else if (!oldWidget.active && widget.active) {
-      _queueAutoplayCheck();
+      _queueMediaCheck();
     }
   }
 
@@ -357,6 +439,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   @override
   void dispose() {
+    _preloadWaiting.remove(this);
     _landscapeEntry?.remove();
     _landscapeEntry = null;
     _hideTimer?.cancel();
@@ -389,7 +472,7 @@ class _VideoBlockState extends State<VideoBlock>
     _scrollPositions
       ..clear()
       ..addAll(found);
-    _queueAutoplayCheck();
+    _queueMediaCheck();
   }
 
   void _onSession() {
@@ -448,7 +531,7 @@ class _VideoBlockState extends State<VideoBlock>
       _hideTimer?.cancel();
       _hideTimer = null;
       _controlsVisible = true;
-      _queueAutoplayCheck();
+      _queueMediaCheck();
     }
     setState(() {});
   }
@@ -526,28 +609,66 @@ class _VideoBlockState extends State<VideoBlock>
     if (gone != _goneShown) {
       setState(() => _goneShown = gone);
     }
-    _queueAutoplayCheck();
+    _queueMediaCheck();
   }
 
   void _onScrollActivity() {
-    _queueAutoplayCheck();
+    _queueMediaCheck();
   }
 
-  void _queueAutoplayCheck() {
+  void _queueMediaCheck() {
     if (!mounted || _autoplayCheckQueued) return;
     _autoplayCheckQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoplayCheckQueued = false;
+      _maybePreload();
       _maybeAutoplay();
     });
     WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _maybePreload() {
+    if (!mounted || _lent || !store.videoPreload || !_playableHere) return;
+    if (!widget.active) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    if (_controller != null ||
+        _session.starting ||
+        _session.preloading ||
+        _session.switching) {
+      return;
+    }
+    if (_preloadFailed || store.isVideoGone(_videoKey)) return;
+    if (_preloadsRunning >= store.videoPreloadLimit) {
+      _preloadWaiting.add(this);
+      return;
+    }
+    final rect = _globalRect();
+    if (rect == null || !rect.overlaps(_visibleRect())) return;
+    _preloadsRunning++;
+    unawaited(
+      _session.preload().whenComplete(() {
+        _preloadsRunning--;
+        _wakePreloadWaiting();
+        if (!mounted) return;
+        if (_controller == null) _preloadFailed = true;
+        _queueMediaCheck();
+      }),
+    );
+  }
+
+  static void _wakePreloadWaiting() {
+    final waiting = _preloadWaiting.toList();
+    _preloadWaiting.clear();
+    for (final state in waiting) {
+      if (state.mounted) state._queueMediaCheck();
+    }
   }
 
   void _maybeAutoplay() {
     if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
-    if (_session.starting || _session.switching) return;
+    if (_session.starting || _session.preloading || _session.switching) return;
     final c = _controller;
     if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
     if (c != null &&
@@ -571,7 +692,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (c == null) {
       setState(() => _session.starting = true);
       unawaited(_boot());
-    } else if (_session.autoPaused) {
+    } else if (!_session.displayPlaying && !_session.userPaused) {
       _session.autoPaused = false;
       _session.claimPlayback();
       unawaited(c.play());
@@ -670,7 +791,7 @@ class _VideoBlockState extends State<VideoBlock>
         final hi = aspect == null
             ? constraints.maxWidth
             : math.min(constraints.maxWidth, widget.capHeight * aspect);
-        if (store.videoAutoplay) _queueAutoplayCheck();
+        if (store.videoAutoplay || store.videoPreload) _queueMediaCheck();
         return ResizableAssetBox(
           assetId: videoKey,
           maxWidth: hi,
@@ -784,7 +905,7 @@ class _VideoBlockState extends State<VideoBlock>
                                 _posterNatural!.height != s.height) {
                               setState(() => _posterNatural = s);
                               widget.onNatural?.call(s);
-                              _queueAutoplayCheck();
+                              _queueMediaCheck();
                             }
                           },
                           loadingBuilder: (context, child, progress) {

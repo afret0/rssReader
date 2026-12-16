@@ -1,7 +1,9 @@
 package com.afreto.rss_reader
 
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -58,6 +60,12 @@ class MainActivity : FlutterFragmentActivity() {
                         call.argument<ByteArray>("bytes")!!,
                         result,
                     )
+                    return@setMethodCallHandler
+                }
+                if (call.method == "isNetworkMetered") {
+                    val cm = getSystemService(Context.CONNECTIVITY_SERVICE)
+                        as ConnectivityManager
+                    result.success(cm.isActiveNetworkMetered)
                     return@setMethodCallHandler
                 }
                 if (call.method == "openUrl") {

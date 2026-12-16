@@ -13,6 +13,8 @@ import '../data/credential_sync.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
+import '../data/video_cache.dart';
+import '../data/video_cache_engine.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
 import '../video_gain.dart';
@@ -66,6 +68,9 @@ class AppStore extends ChangeNotifier {
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
   static const videoAutoplayKey = 'video.autoplay';
+  static const videoPreloadKey = 'video.preload';
+  static const videoPreloadLimitKey = 'video.preloadLimit';
+  static const videoCacheCellularKey = 'video.cacheCellular';
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
@@ -106,6 +111,9 @@ class AppStore extends ChangeNotifier {
   double verticalPagerY = 1;
   bool pagerEnabled = true;
   bool videoAutoplay = false;
+  bool videoPreload = true;
+  int videoPreloadLimit = videoPreloadDefaultLimit;
+  bool videoCacheCellular = true;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
   double videoVolume = 1;
@@ -252,6 +260,16 @@ class AppStore extends ChangeNotifier {
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
+    videoPreload = (await db.readSetting(videoPreloadKey)) != 'false';
+    videoPreloadLimit =
+        (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
+                videoPreloadDefaultLimit)
+            .clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
+    videoCacheCellular =
+        (await db.readSetting(videoCacheCellularKey)) != 'false';
+    videoCache.client = httpClient;
+    videoCache.maxConcurrent = videoPreloadLimit;
+    videoCache.allowCellular = videoCacheCellular;
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
     videoVolume = _clampScale(
@@ -1457,6 +1475,27 @@ class AppStore extends ChangeNotifier {
   Future<void> setVideoAutoplay(bool enabled) async {
     videoAutoplay = enabled;
     await db.writeSetting(videoAutoplayKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoPreload(bool enabled) async {
+    videoPreload = enabled;
+    await db.writeSetting(videoPreloadKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoPreloadLimit(int limit) async {
+    final n = limit.clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
+    videoPreloadLimit = n;
+    videoCache.maxConcurrent = n;
+    await db.writeSetting(videoPreloadLimitKey, '$n');
+    _safeNotify();
+  }
+
+  Future<void> setVideoCacheCellular(bool enabled) async {
+    videoCacheCellular = enabled;
+    videoCache.allowCellular = enabled;
+    await db.writeSetting(videoCacheCellularKey, '$enabled');
     _safeNotify();
   }
 

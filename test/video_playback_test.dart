@@ -14,6 +14,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bili_relay.dart';
+import 'package:rss_reader/data/video_cache.dart';
+import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/data/video_source.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
@@ -41,6 +43,29 @@ class _FakeLauncher extends UrlLauncherPlatform {
     launched.add(url);
     return true;
   }
+}
+
+class _FakeVideoCache extends VideoCache {
+  final enqueued = <VideoCacheSpec>[];
+  final hits = <String, VideoCacheHit>{};
+  VideoCacheHit? anyHit;
+  int clears = 0;
+
+  @override
+  Future<VideoCacheHit?> lookup(String videoKey, {int? quality}) async =>
+      quality == null ? anyHit : hits['$videoKey:$quality'];
+
+  @override
+  void enqueue(VideoCacheSpec spec) => enqueued.add(spec);
+
+  @override
+  Future<void> idle() async {}
+
+  @override
+  Future<int> bytes() async => 0;
+
+  @override
+  Future<void> clear() async => clears++;
 }
 
 class _FakeVideoPlatform extends VideoPlayerPlatform {
@@ -182,6 +207,14 @@ void main() {
   });
   tearDownAll(() async {
     await biliRelay.close();
+  });
+
+  setUp(() {
+    videoCacheOverride = _FakeVideoCache();
+  });
+
+  tearDown(() {
+    videoCacheOverride = null;
   });
 
   group('id extraction', () {
@@ -1131,6 +1164,7 @@ void main() {
       ]);
       await store.reloadArticles();
       await store.openArticle('mf-11');
+      store.videoPreload = false;
       return store;
     }
 
@@ -3288,6 +3322,299 @@ void main() {
       );
       expect(stream.url, 'https://cdn.example/fallback.mp4');
       expect(stream.manifestPath, isNull);
+    });
+
+    testWidgets('preload initializes a visible video without playing it', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(store.videoPreload, isTrue);
+      expect(store.videoPreloadLimit, 3);
+      expect(store.videoCacheCellular, isTrue);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(
+        fakePlatform.createdSources,
+        contains('https://f.video.weibocdn.com/fresh720.mp4'),
+      );
+      expect(fakePlatform.playedIds, isEmpty);
+      final cache = videoCacheOverride as _FakeVideoCache;
+      expect(cache.enqueued.single.videoKey, 'weibo:Ru4TwcDrj');
+      expect(cache.enqueued.single.parts.single.urls, [
+        'https://f.video.weibocdn.com/fresh720.mp4',
+      ]);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('tapping a preloaded video plays it without a second resolve', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(fakePlatform.createdSources, hasLength(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preload off keeps the poster until the card is tapped', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      expect(find.byType(VideoPlayer), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      expect((videoCacheOverride as _FakeVideoCache).enqueued, isEmpty);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preload plays the cached file when the whole video is local', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final cache = videoCacheOverride as _FakeVideoCache;
+      cache.hits['weibo:Ru4TwcDrj:720'] = VideoCacheHit(
+        url: Uri.file('/tmp/rss_cached_video.mp4').toString(),
+        quality: 720,
+        qualities: const [VideoCacheQuality(id: 720, label: '720p')],
+      );
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources.single,
+        Uri.file('/tmp/rss_cached_video.mp4').toString(),
+      );
+      expect(cache.enqueued, isEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preload failure stays silent and a manual tap still plays', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var failing = true;
+      final store = await seedStore(
+        MockClient(
+          (req) async => failing
+              ? http.Response('', 500)
+              : _json(_weiboOk),
+        ),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(VideoPlayer), findsNothing);
+      expect(find.text('视频加载失败'), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      failing = false;
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preload never exceeds the concurrency limit', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gates = <Completer<void>>[];
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.path.contains('/view')) {
+            final gate = Completer<void>();
+            gates.add(gate);
+            await gate.future;
+            return _json({
+              'code': 0,
+              'data': {'cid': 999, 'bvid': 'BV1vJkez1Eec', 'aid': 117},
+            });
+          }
+          return _json({
+            'code': 0,
+            'data': {
+              'quality': 64,
+              'durl': [
+                {'url': 'https://cdn.example/fallback.mp4'},
+              ],
+            },
+          });
+        }),
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV1"></iframe>'
+        '<p>隔开两个视频</p>'
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV2"></iframe>',
+        'https://example.com/post',
+      );
+      store.videoPreload = true;
+      store.videoPreloadLimit = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(gates, hasLength(1));
+      expect(fakePlatform.createdSources, isEmpty);
+      gates.first.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(gates, hasLength(2));
+      gates.last.complete();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay plays the preloaded video with a single controller', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      store.videoAutoplay = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 

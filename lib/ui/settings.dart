@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
 import '../data/bg_theme.dart';
+import '../data/video_cache_engine.dart';
 import '../state/app_store.dart';
 import '../state/bg_state.dart';
 import '../update/app_version.dart';
@@ -41,6 +43,9 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _articleSize;
   late double _starDays;
   late double _hedgeSecs;
+  late double _preloadLimit;
+  int _videoCacheBytes = 0;
+  bool _clearingCache = false;
   final _focus = FocusNode();
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
@@ -75,6 +80,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _articleSize = store.articleFontSize;
     _starDays = store.starRetentionDays.toDouble();
     _hedgeSecs = store.imageHedgeSeconds.toDouble();
+    _preloadLimit = store.videoPreloadLimit.toDouble();
+    unawaited(_loadVideoCacheBytes());
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
@@ -124,6 +131,26 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _close() {
     Navigator.of(context).maybePop();
+  }
+
+  Future<void> _loadVideoCacheBytes() async {
+    final bytes = await videoCache.bytes();
+    if (!mounted) return;
+    setState(() => _videoCacheBytes = bytes);
+  }
+
+  String _cacheSize(int bytes) => bytes >= 1073741824
+      ? '${(bytes / 1073741824).toStringAsFixed(2)} GB'
+      : '${(bytes / 1048576).toStringAsFixed(1)} MB';
+
+  Future<void> _clearVideoCache() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _clearingCache = true);
+    await videoCache.clear();
+    if (!mounted) return;
+    setState(() => _clearingCache = false);
+    await _loadVideoCacheBytes();
+    messenger.showSnackBar(const SnackBar(content: Text('已清理视频缓存')));
   }
 
   void _syncMinifluxFields() {
@@ -407,6 +434,64 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: store.setVideoAutoplay,
             contentPadding: EdgeInsets.zero,
           ),
+        if (!kIsWeb) ...[
+          SwitchListTile(
+            title: Text(
+              '视频预加载',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；缓存上限 5GB，超限删最旧',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.videoPreload,
+            onChanged: store.setVideoPreload,
+            contentPadding: EdgeInsets.zero,
+          ),
+          if (store.videoPreload)
+            _slider(
+              context,
+              '预加载并发',
+              _preloadLimit,
+              1,
+              5,
+              4,
+              '${_preloadLimit.round()} 个',
+              (v) => setState(() => _preloadLimit = v),
+              (v) => store.setVideoPreloadLimit(v.round()),
+            ),
+          SwitchListTile(
+            title: Text(
+              '蜂窝网络也缓存',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '关闭后用手机流量时只提前取流，不下载整片；Wi-Fi 不受影响',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.videoCacheCellular,
+            onChanged: store.setVideoCacheCellular,
+            contentPadding: EdgeInsets.zero,
+          ),
+          _row(
+            context,
+            '视频缓存',
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _cacheSize(_videoCacheBytes),
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _clearingCache ? null : _clearVideoCache,
+                  child: const Text('清理'),
+                ),
+              ],
+            ),
+          ),
+        ],
         _row(
           context,
           '图片加载',

@@ -26,6 +26,7 @@ Future<AppStore> _store() async {
   final db = AppDb(NativeDatabase.memory());
   final store = AppStore(db);
   await store.init();
+  store.videoPreload = false;
   return store;
 }
 

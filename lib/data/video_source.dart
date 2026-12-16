@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'bili_manifest.dart';
 import 'bili_relay.dart';
+import 'video_cache.dart';
 
 enum VideoProvider { weibo, bilibili, douyin, youtube }
 
@@ -55,12 +56,14 @@ class VideoStream {
   final List<VideoQuality> qualities;
   final int quality;
   final String? manifestPath;
+  final VideoCacheSpec? cache;
   const VideoStream({
     required this.url,
     this.headers = const {},
     this.qualities = const [],
     this.quality = 0,
     this.manifestPath,
+    this.cache,
   });
 }
 
@@ -236,7 +239,18 @@ class VideoResolver {
           'cdn: ${Uri.parse(verified).host}, '
           'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
         );
-        return VideoStream(url: verified, headers: headers);
+        return VideoStream(
+          url: verified,
+          headers: headers,
+          cache: VideoCacheSpec(
+            videoKey: '${ref.provider.name}:${ref.id}',
+            quality: 0,
+            parts: [
+              VideoCachePart(role: videoCacheRoleMedia, urls: [verified]),
+            ],
+            headers: headers,
+          ),
+        );
       }
       failures.add('line$i ${r.err}');
     }
@@ -350,16 +364,29 @@ class VideoResolver {
     if (byId.isEmpty) throw VideoResolveException('weibo no stream url');
     final ids = byId.keys.toList()..sort((a, b) => b.compareTo(a));
     final pick = ids.contains(quality) ? quality! : ids.first;
+    const streamHeaders = {
+      'User-Agent': _desktopUa,
+      'Referer': 'https://weibo.com/',
+    };
     return VideoStream(
       url: byId[pick]!,
       qualities: [
         for (final id in ids) VideoQuality(id: id, label: '${id}p'),
       ],
       quality: pick,
-      headers: const {
-        'User-Agent': _desktopUa,
-        'Referer': 'https://weibo.com/',
-      },
+      headers: streamHeaders,
+      cache: VideoCacheSpec(
+        videoKey: '${VideoProvider.weibo.name}:$bid',
+        quality: pick,
+        parts: [
+          VideoCachePart(role: videoCacheRoleMedia, urls: [byId[pick]!]),
+        ],
+        headers: streamHeaders,
+        qualities: [
+          for (final id in ids)
+            VideoCacheQuality(id: id, label: '${id}p'),
+        ],
+      ),
     );
   }
 
@@ -395,6 +422,7 @@ class VideoResolver {
         quality,
         headers,
         bvid.isNotEmpty ? bvid : 'av$aid',
+        '${VideoProvider.bilibili.name}:$id',
       );
       if (dash != null) return dash;
     }
@@ -424,11 +452,28 @@ class VideoResolver {
           : '$q';
       qualities.add(VideoQuality(id: q, label: label));
     }
+    final picked = (playData?['quality'] as int?) ?? (quality ?? 64);
+    const cdnHeaders = {
+      'User-Agent': _desktopUa,
+      'Referer': 'https://www.bilibili.com',
+    };
     return VideoStream(
       url: url,
       headers: headers,
       qualities: qualities,
-      quality: (playData?['quality'] as int?) ?? (quality ?? 64),
+      quality: picked,
+      cache: VideoCacheSpec(
+        videoKey: '${VideoProvider.bilibili.name}:$id',
+        quality: picked,
+        parts: [
+          VideoCachePart(role: videoCacheRoleMedia, urls: [url]),
+        ],
+        headers: cdnHeaders,
+        qualities: [
+          for (final q in qualities)
+            VideoCacheQuality(id: q.id, label: q.label),
+        ],
+      ),
     );
   }
 
@@ -438,6 +483,7 @@ class VideoResolver {
     int? quality,
     Map<String, String> headers,
     String nameKey,
+    String videoKey,
   ) async {
     final play = await _getJson(
       Uri.parse(
@@ -497,13 +543,16 @@ class VideoResolver {
       }
     }
     final durationMs = (playData?['timelength'] as int?) ?? 0;
-    final mpd = _biliMpd(
+    final template = _biliMpd(
       durationMs: durationMs,
       video: v,
       audio: a,
-      videoUrl: vUrl,
-      audioUrl: aUrl,
+      videoUrl: videoCacheVideoToken,
+      audioUrl: videoCacheAudioToken,
     );
+    final mpd = template
+        .replaceAll(videoCacheVideoToken, vUrl)
+        .replaceAll(videoCacheAudioToken, aUrl);
     final path = writeBiliManifest(
       'rss_bili_${nameKey}_${cid}_${pick}_'
       '${DateTime.now().millisecondsSinceEpoch}.mp4',
@@ -516,6 +565,23 @@ class VideoResolver {
       ],
       quality: pick,
       manifestPath: path,
+      cache: VideoCacheSpec(
+        videoKey: videoKey,
+        quality: pick,
+        parts: [
+          VideoCachePart(role: videoCacheRoleVideo, urls: vUrls),
+          VideoCachePart(role: videoCacheRoleAudio, urls: aUrls),
+        ],
+        headers: const {
+          'User-Agent': _desktopUa,
+          'Referer': 'https://www.bilibili.com',
+        },
+        manifestTemplate: template,
+        qualities: [
+          for (final q in tiers)
+            VideoCacheQuality(id: q, label: descById[q] ?? '$q'),
+        ],
+      ),
     );
   }
 }
