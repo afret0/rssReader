@@ -1663,7 +1663,7 @@ void main() {
       VideoPlayerPlatform.instance = fakePlatform;
       final store = await seedStore(
         MockClient((req) async => _json(_weiboOk)),
-        '$_weiboHtml$_weiboHtml',
+        '$_weiboHtml<p>中间文字</p>$_weiboHtml',
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
       await tester.pumpWidget(
@@ -1691,6 +1691,117 @@ void main() {
       expect(fakePlatform.createdSources, hasLength(2));
       expect(fakePlatform.pausedIds, contains(1));
       expect(fakePlatform.playedIds, contains(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('adjacent videos merge into one carousel with counter', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PageView), findsOneWidget);
+      expect(find.text('1/2'), findsOneWidget);
+      expect(find.byType(ListView), findsOneWidget);
+      expect(find.byType(VideoBlock), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('carousel page switch pauses the playing video immediately', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      await tester.drag(find.byType(PageView), const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(find.byType(VideoPlayer), findsNothing);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.playedIds, contains(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('video separated by text or image stays standalone', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml<p>中间文字</p>$_weiboHtml'
+        '<img src="https://x.example/a.jpg"/>$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(PageView), findsNothing);
+      expect(find.byType(VideoBlock), findsNWidgets(3));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

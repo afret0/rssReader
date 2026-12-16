@@ -272,11 +272,17 @@ class VideoBlock extends StatefulWidget {
   final AppStore store;
   final RssVideoRef ref;
   final double capHeight;
+  final bool active;
+  final bool resizable;
+  final void Function(Size size)? onNatural;
   const VideoBlock({
     super.key,
     required this.store,
     required this.ref,
     required this.capHeight,
+    this.active = true,
+    this.resizable = true,
+    this.onNatural,
   });
 
   @override
@@ -321,6 +327,15 @@ class _VideoBlockState extends State<VideoBlock>
   void didUpdateWidget(VideoBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ref.posterUrl != widget.ref.posterUrl) _posterNatural = null;
+    if (oldWidget.active && !widget.active) {
+      final c = _controller;
+      if (c != null && c.value.isPlaying) {
+        _session.autoPaused = true;
+        unawaited(c.pause());
+      }
+    } else if (!oldWidget.active && widget.active) {
+      _queueAutoplayCheck();
+    }
   }
 
   @override
@@ -527,6 +542,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   void _maybeAutoplay() {
     if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
+    if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
     if (_session.starting || _session.switching) return;
     final c = _controller;
@@ -655,8 +671,10 @@ class _VideoBlockState extends State<VideoBlock>
         return ResizableAssetBox(
           assetId: videoKey,
           maxWidth: hi,
-          storedWidth: store.videoWidths[videoKey],
-          onResize: (w) => unawaited(store.setVideoWidth(videoKey, w)),
+          storedWidth: widget.resizable ? store.videoWidths[videoKey] : null,
+          onResize: widget.resizable
+              ? (w) => unawaited(store.setVideoWidth(videoKey, w))
+              : null,
           builder: (context, width) => _card(width),
         );
       },
@@ -762,6 +780,7 @@ class _VideoBlockState extends State<VideoBlock>
                                 _posterNatural!.width != s.width ||
                                 _posterNatural!.height != s.height) {
                               setState(() => _posterNatural = s);
+                              widget.onNatural?.call(s);
                               _queueAutoplayCheck();
                             }
                           },

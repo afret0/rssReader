@@ -1076,10 +1076,8 @@ class _ReaderPaneState extends State<ReaderPane> {
     if (i < 0) return null;
     final kind = _blocks[i].kind;
     if (kind != BlockKind.video && kind != BlockKind.image) return null;
-    if (kind == BlockKind.image) {
-      while (i > 0 && _blocks[i - 1].kind == BlockKind.image) {
-        i--;
-      }
+    while (i > 0 && _blocks[i - 1].kind == kind) {
+      i--;
     }
     return i;
   }
@@ -1573,6 +1571,31 @@ class _ReaderPaneState extends State<ReaderPane> {
     var i = 0;
     while (i < _blocks.length) {
       final block = _blocks[i];
+      if (block.kind == BlockKind.video) {
+        var j = i;
+        while (j < _blocks.length && _blocks[j].kind == BlockKind.video) {
+          j++;
+        }
+        if (j - i == 1) {
+          widgets.add(_blockWidget(t, block, i));
+        } else {
+          widgets.add(
+            Padding(
+              key: _paragraphKeys[i],
+              padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+              child: _VideoCarousel(
+                key: ValueKey('video-carousel:$articleId:${block.ordinal}'),
+                store: store,
+                articleId: articleId,
+                videos: [for (var k = i; k < j; k++) _blocks[k].video!],
+                capHeight: cap,
+              ),
+            ),
+          );
+        }
+        i = j;
+        continue;
+      }
       if (block.kind != BlockKind.image) {
         final w = _blockWidget(t, block, i);
         widgets.add(switch (block.kind) {
@@ -2632,6 +2655,491 @@ class _ImageCarouselState extends State<_ImageCarousel> {
             child: Icon(icon, color: Colors.white, size: 20),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _VideoCarousel extends StatefulWidget {
+  final AppStore store;
+  final String articleId;
+  final List<RssVideoRef> videos;
+  final double capHeight;
+  const _VideoCarousel({
+    super.key,
+    required this.store,
+    required this.articleId,
+    required this.videos,
+    required this.capHeight,
+  });
+
+  @override
+  State<_VideoCarousel> createState() => _VideoCarouselState();
+}
+
+class _VideoCarouselState extends State<_VideoCarousel> {
+  static const int _wheelBurstGapMs = 150;
+
+  final PageController _page = PageController();
+  final Map<int, Size> _natural = {};
+  int _index = 0;
+  bool _hover = false;
+  double _bandH = 120;
+  DateTime? _lastWheelTs;
+  bool _wheelFlipped = false;
+  double _panDy = 0;
+  bool _panFlipped = false;
+  ReaderBoundaryHost? _boundaryHost;
+  DragStartDetails? _hStart;
+  Drag? _hDrag;
+  int _hStartIndex = 0;
+  bool _hDecided = false;
+  bool _hHandoff = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _boundaryHost = ReaderBoundaryScope.of(context);
+  }
+
+  @override
+  void dispose() {
+    _hDrag?.cancel();
+    _page.dispose();
+    super.dispose();
+  }
+
+  void _onHorizontalStart(DragStartDetails details) {
+    _hStart = details;
+    _hDecided = false;
+    _hHandoff = false;
+    _hStartIndex = _index;
+  }
+
+  void _onHorizontalUpdate(DragUpdateDetails details) {
+    final dx = details.delta.dx;
+    if (dx == 0 || !_page.hasClients) return;
+    if (!_hDecided) {
+      _hDecided = true;
+      final position = _page.position;
+      final atLeft = _hStartIndex == 0;
+      final atRight = _hStartIndex == widget.videos.length - 1;
+      final outward = (dx > 0 && atLeft) || (dx < 0 && atRight);
+      final host = _boundaryHost;
+      _hHandoff = outward && host != null;
+      if (host != null && _hHandoff) {
+        host.boundaryStart(_hStart!);
+      } else {
+        _hDrag = position.drag(_hStart!, () => _hDrag = null);
+      }
+    }
+    if (_hHandoff) {
+      _boundaryHost?.boundaryUpdate(details);
+      return;
+    }
+    _hDrag?.update(
+      DragUpdateDetails(
+        delta: Offset(dx, 0),
+        primaryDelta: dx,
+        globalPosition: details.globalPosition,
+        localPosition: details.localPosition,
+        sourceTimeStamp: details.sourceTimeStamp,
+      ),
+    );
+  }
+
+  void _onHorizontalEnd(DragEndDetails details) {
+    if (_hHandoff) {
+      _boundaryHost?.boundaryEnd(details);
+    } else {
+      _hDrag?.end(details);
+      _hDrag = null;
+    }
+    _hDecided = false;
+    _hHandoff = false;
+  }
+
+  void _onHorizontalCancel() {
+    if (_hHandoff) {
+      _boundaryHost?.boundaryCancel();
+    } else {
+      _hDrag?.cancel();
+      _hDrag = null;
+    }
+    _hDecided = false;
+    _hHandoff = false;
+  }
+
+  void _go(int delta) {
+    final target = _index + delta;
+    if (target < 0 || target >= widget.videos.length) return;
+    _page.animateToPage(
+      target,
+      duration: RssMotion.base,
+      curve: RssMotion.curve,
+    );
+  }
+
+  void _onWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    final dy = event.scrollDelta.dy;
+    if (dy == 0) return;
+    final down = dy > 0;
+    final target = _index + (down ? 1 : -1);
+    if (target < 0 || target >= widget.videos.length) return;
+    markReaderPointerConsumed(event);
+    final now = clock.now();
+    final newBurst =
+        _lastWheelTs == null ||
+        now.difference(_lastWheelTs!) >
+            const Duration(milliseconds: _wheelBurstGapMs);
+    _lastWheelTs = now;
+    if (newBurst) {
+      _wheelFlipped = false;
+    }
+    if (_wheelFlipped) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+      return;
+    }
+    _wheelFlipped = true;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _go(down ? 1 : -1),
+    );
+  }
+
+  void _onPanStart(DragStartDetails details) {
+    _panDy = 0;
+    _panFlipped = false;
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    _panDy += details.delta.dy;
+    if (_panFlipped || _panDy.abs() < _bandH * 0.25) return;
+    final dir = _panDy < 0 ? 1 : -1;
+    final target = _index + dir;
+    if (target < 0 || target >= widget.videos.length) return;
+    _panFlipped = true;
+    _go(dir);
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _onPanCancel();
+  }
+
+  void _onPanCancel() {
+    _panDy = 0;
+    _panFlipped = false;
+  }
+
+  double _displayHeight(int i, double width) {
+    final n = _natural[i];
+    if (n == null || n.height <= 0 || n.width <= 0) return 120;
+    final aspect = n.width / n.height;
+    final capW = widget.capHeight * aspect;
+    final targetW = capW < width ? capW : width;
+    return targetW / aspect;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        var bandH = 120.0;
+        for (var i = 0; i < widget.videos.length; i++) {
+          final h = _displayHeight(i, width);
+          if (h > bandH) bandH = h;
+        }
+        _bandH = bandH;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MouseRegion(
+              onEnter: (_) => setState(() => _hover = true),
+              onExit: (_) => setState(() => _hover = false),
+              child: SizedBox(
+                height: bandH,
+                child: Listener(
+                  onPointerSignal: _onWheel,
+                  onPointerPanZoomStart: markReaderPointerConsumed,
+                  child: RawGestureDetector(
+                    gestures: {
+                      VerticalDragGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            VerticalDragGestureRecognizer
+                          >(
+                            () => VerticalDragGestureRecognizer()
+                              ..supportedDevices = const {
+                                PointerDeviceKind.trackpad,
+                              },
+                            (r) => r
+                              ..onStart = _onPanStart
+                              ..onUpdate = _onPanUpdate
+                              ..onEnd = _onPanEnd
+                              ..onCancel = _onPanCancel,
+                          ),
+                      ReaderHorizontalFlipRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            ReaderHorizontalFlipRecognizer
+                          >(
+                            () => ReaderHorizontalFlipRecognizer(
+                              supportedDevices: const {
+                                PointerDeviceKind.touch,
+                                PointerDeviceKind.trackpad,
+                              },
+                            ),
+                            (r) => r
+                              ..dragStartBehavior = DragStartBehavior.down
+                              ..onStart = _onHorizontalStart
+                              ..onUpdate = _onHorizontalUpdate
+                              ..onEnd = _onHorizontalEnd
+                              ..onCancel = _onHorizontalCancel,
+                          ),
+                    },
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: PageView.builder(
+                            controller: _page,
+                            physics: const _CarouselPhysics(),
+                            itemCount: widget.videos.length,
+                            onPageChanged: (i) => setState(() => _index = i),
+                            itemBuilder: (context, i) {
+                              final video = widget.videos[i];
+                              return Center(
+                                child: VideoBlock(
+                                  key: ValueKey(
+                                    '${widget.articleId}/${video.provider.name}'
+                                    '/${video.id}/${video.streamUrl}',
+                                  ),
+                                  store: widget.store,
+                                  ref: video,
+                                  capHeight: widget.capHeight,
+                                  active: i == _index,
+                                  resizable: false,
+                                  onNatural: (s) {
+                                    if (!mounted) return;
+                                    final old = _natural[i];
+                                    if (old == null ||
+                                        old.width != s.width ||
+                                        old.height != s.height) {
+                                      setState(() => _natural[i] = s);
+                                    }
+                                  },
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                        Positioned(
+                          top: RssSpacing.sm,
+                          left: RssSpacing.sm,
+                          child: IgnorePointer(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: RssSpacing.sm,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '${_index + 1}/${widget.videos.length}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_hover && widget.videos.length > 1) ...[
+                          Positioned(
+                            left: RssSpacing.sm,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: _carouselArrow(
+                                icon: Icons.chevron_left,
+                                enabled: _index > 0,
+                                onTap: () => _go(-1),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            right: RssSpacing.sm,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: _carouselArrow(
+                                icon: Icons.chevron_right,
+                                enabled: _index < widget.videos.length - 1,
+                                onTap: () => _go(1),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: RssSpacing.sm),
+            _VideoThumbStrip(
+              videos: widget.videos,
+              activeIndex: _index,
+              onTap: (i) => _page.animateToPage(
+                i,
+                duration: RssMotion.base,
+                curve: RssMotion.curve,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _carouselArrow({
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.35,
+          child: Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.45),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, color: Colors.white, size: 20),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoThumbStrip extends StatefulWidget {
+  final List<RssVideoRef> videos;
+  final int activeIndex;
+  final void Function(int index) onTap;
+  const _VideoThumbStrip({
+    required this.videos,
+    required this.activeIndex,
+    required this.onTap,
+  });
+
+  @override
+  State<_VideoThumbStrip> createState() => _VideoThumbStripState();
+}
+
+class _VideoThumbStripState extends State<_VideoThumbStrip> {
+  static const double _thumb = 56;
+  static const double _step = _thumb + RssSpacing.sm;
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _follow(false));
+  }
+
+  @override
+  void didUpdateWidget(_VideoThumbStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeIndex != widget.activeIndex) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _follow(true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _follow(bool animate) {
+    if (!mounted || !_scroll.hasClients) return;
+    final pos = _scroll.position;
+    final center = widget.activeIndex * _step + _thumb / 2;
+    final target = (center - pos.viewportDimension / 2).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    if (target == pos.pixels) return;
+    if (animate) {
+      _scroll.animateTo(
+        target,
+        duration: RssMotion.base,
+        curve: RssMotion.curve,
+      );
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = inkOf(context);
+    return SizedBox(
+      height: _thumb,
+      child: ListView.separated(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        itemCount: widget.videos.length,
+        separatorBuilder: (_, _) => const SizedBox(width: RssSpacing.sm),
+        itemBuilder: (context, i) {
+          final active = i == widget.activeIndex;
+          final poster = widget.videos[i].posterUrl;
+          return MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => widget.onTap(i),
+              child: Container(
+                width: _thumb,
+                height: _thumb,
+                decoration: BoxDecoration(
+                  borderRadius: RssRadius.field,
+                  border: Border.all(
+                    color: active ? t.accent : t.hairline,
+                    width: active ? 2 : 1,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(RssRadius.sm - 2),
+                  child: poster.isEmpty
+                      ? ColoredBox(
+                          color: t.surfaceAlt,
+                          child: Icon(
+                            Icons.play_arrow,
+                            size: 24,
+                            color: t.inkFaint,
+                          ),
+                        )
+                      : RssFallbackImage(
+                          url: poster,
+                          tier: RssImageTier.thumb,
+                          width: _thumb,
+                          height: _thumb,
+                          fit: BoxFit.cover,
+                        ),
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

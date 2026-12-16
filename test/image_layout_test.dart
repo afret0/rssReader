@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/drift.dart' hide isNull, isNotNull, Column;
 import 'package:drift/native.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -1208,6 +1208,45 @@ void main() {
     final viewport = tester.getRect(scrollView);
     final video = tester.getRect(find.byType(VideoBlock));
     expect(video.center.dy, closeTo(viewport.center.dy, 1));
+    await _teardown(tester, store);
+  });
+
+  testWidgets('article ending with video carousel centers the carousel', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v1"></source>'
+      '</video>'
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v2"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('1/2'), findsOneWidget);
+    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
+    final scrollView = find.byType(SingleChildScrollView).first;
+    final controller = tester
+        .widget<SingleChildScrollView>(scrollView)
+        .controller!;
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+    final viewport = tester.getRect(scrollView);
+    final carousel = find
+        .ancestor(of: find.byType(PageView), matching: find.byType(Column))
+        .first;
+    expect(
+      tester.getRect(carousel).center.dy,
+      closeTo(viewport.center.dy, 1),
+    );
     await _teardown(tester, store);
   });
 
