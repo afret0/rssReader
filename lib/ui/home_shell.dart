@@ -249,11 +249,6 @@ class _HomeShellState extends State<HomeShell> {
     _panActive = true;
     _panDy = 0;
     _panDx = 0;
-    if (readerPointerConsumed(event)) {
-      _panEdgeDown = false;
-      _panEdgeUp = false;
-      return;
-    }
     final scroll = _readerScroll;
     if (scroll == null || !scroll.hasClients) {
       _panEdgeDown = false;
@@ -266,7 +261,6 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _onReaderPanUpdate(PointerPanZoomUpdateEvent event) {
-    if (readerPointerConsumed(event)) return;
     _panDy += event.panDelta.dy;
     _panDx += event.panDelta.dx;
   }

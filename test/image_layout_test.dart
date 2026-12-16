@@ -336,7 +336,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('tall image is capped to 0.8 viewport with 长图 badge', (
+  testWidgets('tall image shrinks to fit fully within 0.8 viewport', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -351,10 +351,66 @@ void main() {
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(find.text('长图'), findsOneWidget);
+    expect(find.text('长图'), findsNothing);
     final box = tester.getSize(find.byType(RssFallbackImage));
-    expect(box.height, lessThanOrEqualTo(800 * 0.8 + 0.5));
-    expect(box.height, greaterThan(800 * 0.8 - 0.5));
+    expect(box.height, closeTo(800 * 0.8, 0.5));
+    expect(box.width, closeTo(800 * 0.8 / 4, 0.5));
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
+  testWidgets('carousel tall image shrinks to fit instead of cropping', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final wide = await _png(tester, 800, 400);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/fit-wide.png': _FakeClient(wide),
+      'https://x.example/fit-tall.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/fit-wide.png"/>'
+      '<img src="https://x.example/fit-tall.png"/>',
+    );
+    await _warm(tester, 'https://x.example/fit-wide.png');
+    await _warm(tester, 'https://x.example/fit-tall.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final pageView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    final wideRect = tester.getRect(
+      find
+          .descendant(of: pageView, matching: find.byType(RssFallbackImage))
+          .hitTestable()
+          .first,
+    );
+    expect(wideRect.height, closeTo(wideRect.width / 2, 1));
+    await tester.drag(pageView, const Offset(-300, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('2/2'), findsOneWidget);
+    final tallRect = tester.getRect(
+      find
+          .descendant(of: pageView, matching: find.byType(RssFallbackImage))
+          .hitTestable()
+          .first,
+    );
+    expect(tallRect.height, closeTo(800 * 0.8, 1));
+    expect(tallRect.width, closeTo(800 * 0.8 / 4, 1));
     debugNetworkImageHttpClientProvider = null;
     await _teardown(tester, store);
   });
@@ -1091,7 +1147,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('wheel over carousel pages images and falls through at end', (
+  testWidgets('vertical wheel over carousel scrolls article, horizontal pages', (
     tester,
   ) async {
     final store = await _store();
@@ -1112,35 +1168,30 @@ void main() {
               .first,
         )
         .controller!;
-    Future<void> wheel(double dy) async {
+    Future<void> wheel(Offset delta) async {
       await tester.sendEventToBinding(
         PointerScrollEvent(
           position: tester.getCenter(find.byType(PageView).first),
-          scrollDelta: Offset(0, dy),
+          scrollDelta: delta,
         ),
       );
       await tester.pump();
     }
 
     expect(inner().position.pixels, 0);
-    await wheel(120);
-    await wheel(120);
+    await wheel(const Offset(120, 0));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('2/3'), findsOneWidget);
     expect(inner().position.pixels, 0);
-    await tester.pump(const Duration(milliseconds: 350));
-    await wheel(120);
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('3/3'), findsOneWidget);
-    expect(inner().position.pixels, 0);
-    await tester.pump(const Duration(milliseconds: 350));
-    await wheel(120);
-    expect(find.text('3/3'), findsOneWidget);
+
+    await wheel(const Offset(0, 120));
+    await wheel(const Offset(0, 120));
+    expect(find.text('2/3'), findsOneWidget);
     expect(inner().position.pixels, greaterThan(0));
     await _teardown(tester, store);
   });
 
-  testWidgets('trackpad swipe over carousel pages images not article', (
+  testWidgets('vertical trackpad swipe over carousel scrolls article not images', (
     tester,
   ) async {
     final store = await _store();
@@ -1165,14 +1216,14 @@ void main() {
       band,
       kind: PointerDeviceKind.trackpad,
     );
-    await gesture.moveBy(const Offset(0, -60));
-    await gesture.moveBy(const Offset(0, -60));
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -180));
+    await tester.pump();
     await gesture.up();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump();
-    expect(find.text('2/2'), findsOneWidget);
-    expect(inner().position.pixels, 0);
+    expect(find.text('1/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
     expect(find.byType(ImageViewerPage), findsNothing);
     await _teardown(tester, store);
   });

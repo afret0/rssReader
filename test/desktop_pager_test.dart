@@ -331,6 +331,81 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('desktop vertical trackpad over carousel scrolls article, not images', (
+    tester,
+  ) async {
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-1',
+        feedId: 'f1',
+        title: 'T1',
+        contentHtml: Value(
+          '<img src="https://x.example/a.jpg"/>'
+          '<img src="https://x.example/b.jpg"/>'
+          '${List.generate(40, (i) => '<p>body $i</p>').join()}',
+        ),
+        publishedAt: 999,
+        fetchedAt: 1,
+      ),
+      ArticlesCompanion.insert(
+        id: 'mf-2',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>body 2</p>'),
+        publishedAt: 998,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-1');
+    await _wide(tester, store);
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getCenter(
+      find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(PageView),
+          )
+          .first,
+    );
+    final gesture = await tester.startGesture(
+      band,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -180));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(find.text('1/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   Future<void> pushSettings(WidgetTester tester, AppStore store) async {
     await tester.pumpWidget(
       MaterialApp(

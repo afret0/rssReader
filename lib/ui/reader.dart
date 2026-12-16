@@ -2019,14 +2019,16 @@ class _ImageBlockState extends State<_ImageBlock> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final natural = _natural;
-        final targetW = natural == null
+        var targetW = natural == null
             ? width
             : (natural.width < width ? natural.width : width);
-        final displayH = natural == null
+        var boxH = natural == null
             ? 120.0
             : targetW * natural.height / natural.width;
-        final capped = natural != null && displayH > widget.capHeight;
-        final boxH = capped ? widget.capHeight : displayH;
+        if (natural != null && boxH > widget.capHeight) {
+          targetW = widget.capHeight * natural.width / natural.height;
+          boxH = widget.capHeight;
+        }
         final image = SizedBox(
           width: targetW,
           height: boxH,
@@ -2036,8 +2038,7 @@ class _ImageBlockState extends State<_ImageBlock> {
             cacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).ceil(),
             width: targetW,
             height: boxH,
-            fit: BoxFit.cover,
-            alignment: capped ? Alignment.topCenter : Alignment.center,
+            fit: BoxFit.contain,
             onNatural: (s) {
               if (!mounted) return;
               if (_natural == null ||
@@ -2097,41 +2098,12 @@ class _ImageBlockState extends State<_ImageBlock> {
               _menuUrl(),
               onOpen: widget.onOpen,
             ),
-            child: Center(
-              child: Hero(
-                tag: widget.tag,
-                child: Stack(
-                  children: [
-                    image,
-                    if (capped)
-                      Positioned(
-                        top: RssSpacing.sm,
-                        right: RssSpacing.sm,
-                        child: _longImageBadge(t),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+            child: Center(child: Hero(tag: widget.tag, child: image)),
           ),
         );
       },
     );
   }
-}
-
-Widget _longImageBadge(RssTokens t) {
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: RssSpacing.sm, vertical: 2),
-    decoration: BoxDecoration(
-      color: Colors.black.withValues(alpha: 0.55),
-      borderRadius: BorderRadius.circular(999),
-    ),
-    child: const Text(
-      '长图',
-      style: TextStyle(color: Colors.white, fontSize: 11),
-    ),
-  );
 }
 
 class _ImageCarousel extends StatefulWidget {
@@ -2172,11 +2144,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   final Map<int, Size> _natural = {};
   int _index = 0;
   bool _hover = false;
-  double _bandH = 120;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
-  double _panDy = 0;
-  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -2274,10 +2243,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final dy = event.scrollDelta.dy;
-    if (dy == 0) return;
-    final down = dy > 0;
-    final target = _index + (down ? 1 : -1);
+    final dx = event.scrollDelta.dx;
+    if (dx == 0 || dx.abs() <= event.scrollDelta.dy.abs()) return;
+    final next = dx > 0;
+    final target = _index + (next ? 1 : -1);
     if (target < 0 || target >= widget.images.length) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
@@ -2296,32 +2265,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _go(down ? 1 : -1),
+      (_) => _go(next ? 1 : -1),
     );
-  }
-
-  void _onPanStart(DragStartDetails details) {
-    _panDy = 0;
-    _panFlipped = false;
-  }
-
-  void _onPanUpdate(DragUpdateDetails details) {
-    _panDy += details.delta.dy;
-    if (_panFlipped || _panDy.abs() < _bandH * 0.25) return;
-    final dir = _panDy < 0 ? 1 : -1;
-    final target = _index + dir;
-    if (target < 0 || target >= widget.images.length) return;
-    _panFlipped = true;
-    _go(dir);
-  }
-
-  void _onPanEnd(DragEndDetails details) {
-    _onPanCancel();
-  }
-
-  void _onPanCancel() {
-    _panDy = 0;
-    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -2377,7 +2322,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
           final h = _displayHeight(i, width);
           if (h > bandH) bandH = h;
         }
-        _bandH = bandH;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2392,20 +2336,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                   onPointerPanZoomStart: markReaderPointerConsumed,
                   child: RawGestureDetector(
                     gestures: {
-                      VerticalDragGestureRecognizer:
-                          GestureRecognizerFactoryWithHandlers<
-                            VerticalDragGestureRecognizer
-                          >(
-                            () => VerticalDragGestureRecognizer()
-                              ..supportedDevices = const {
-                                PointerDeviceKind.trackpad,
-                              },
-                            (r) => r
-                              ..onStart = _onPanStart
-                              ..onUpdate = _onPanUpdate
-                              ..onEnd = _onPanEnd
-                              ..onCancel = _onPanCancel,
-                          ),
                       ReaderHorizontalFlipRecognizer:
                           GestureRecognizerFactoryWithHandlers<
                             ReaderHorizontalFlipRecognizer
@@ -2438,15 +2368,16 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                             itemBuilder: (context, i) {
                               final ref = widget.images[i];
                               final n = _natural[i];
-                              final targetW = n == null
+                              var targetW = n == null
                                   ? width
                                   : (n.width < width ? n.width : width);
                               final h = _displayHeight(i, width);
-                              final displayH = n == null
-                                  ? 120.0
-                                  : targetW * n.height / n.width;
-                              final capped =
-                                  n != null && displayH > widget.capHeight;
+                              if (n != null &&
+                                  targetW * n.height / n.width >
+                                      widget.capHeight) {
+                                targetW =
+                                    widget.capHeight * n.width / n.height;
+                              }
                               return GestureDetector(
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () {
@@ -2496,10 +2427,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                                 .ceil(),
                                         width: targetW,
                                         height: h,
-                                        fit: BoxFit.cover,
-                                        alignment: capped
-                                            ? Alignment.topCenter
-                                            : Alignment.center,
+                                        fit: BoxFit.contain,
                                         onNatural: (s) {
                                           if (!mounted) return;
                                           final old = _natural[i];
@@ -2691,11 +2619,8 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   final Map<int, Size> _natural = {};
   int _index = 0;
   bool _hover = false;
-  double _bandH = 120;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
-  double _panDy = 0;
-  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -2789,10 +2714,10 @@ class _VideoCarouselState extends State<_VideoCarousel> {
 
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    final dy = event.scrollDelta.dy;
-    if (dy == 0) return;
-    final down = dy > 0;
-    final target = _index + (down ? 1 : -1);
+    final dx = event.scrollDelta.dx;
+    if (dx == 0 || dx.abs() <= event.scrollDelta.dy.abs()) return;
+    final next = dx > 0;
+    final target = _index + (next ? 1 : -1);
     if (target < 0 || target >= widget.videos.length) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
@@ -2811,32 +2736,8 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _go(down ? 1 : -1),
+      (_) => _go(next ? 1 : -1),
     );
-  }
-
-  void _onPanStart(DragStartDetails details) {
-    _panDy = 0;
-    _panFlipped = false;
-  }
-
-  void _onPanUpdate(DragUpdateDetails details) {
-    _panDy += details.delta.dy;
-    if (_panFlipped || _panDy.abs() < _bandH * 0.25) return;
-    final dir = _panDy < 0 ? 1 : -1;
-    final target = _index + dir;
-    if (target < 0 || target >= widget.videos.length) return;
-    _panFlipped = true;
-    _go(dir);
-  }
-
-  void _onPanEnd(DragEndDetails details) {
-    _onPanCancel();
-  }
-
-  void _onPanCancel() {
-    _panDy = 0;
-    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -2858,7 +2759,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
           final h = _displayHeight(i, width);
           if (h > bandH) bandH = h;
         }
-        _bandH = bandH;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2872,20 +2772,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                   onPointerPanZoomStart: markReaderPointerConsumed,
                   child: RawGestureDetector(
                     gestures: {
-                      VerticalDragGestureRecognizer:
-                          GestureRecognizerFactoryWithHandlers<
-                            VerticalDragGestureRecognizer
-                          >(
-                            () => VerticalDragGestureRecognizer()
-                              ..supportedDevices = const {
-                                PointerDeviceKind.trackpad,
-                              },
-                            (r) => r
-                              ..onStart = _onPanStart
-                              ..onUpdate = _onPanUpdate
-                              ..onEnd = _onPanEnd
-                              ..onCancel = _onPanCancel,
-                          ),
                       ReaderHorizontalFlipRecognizer:
                           GestureRecognizerFactoryWithHandlers<
                             ReaderHorizontalFlipRecognizer
