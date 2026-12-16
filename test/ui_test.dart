@@ -482,6 +482,85 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('article list footer: no-more hint only when pages exhausted', (
+    tester,
+  ) async {
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    Future<void> seed(int count, int offset) async {
+      await store.db.insertArticlesBatch([
+        for (var i = offset; i < offset + count; i++)
+          ArticlesCompanion.insert(
+            id: 'mf-$i',
+            feedId: 'f1',
+            title: 'T$i',
+            contentHtml: const Value('<p>body</p>'),
+            publishedAt: 100000 - i,
+            fetchedAt: 1,
+          ),
+      ]);
+      await store.reloadArticles();
+    }
+
+    await seed(1, 0);
+    final query = TextEditingController();
+    final focus = FocusNode();
+    final scroll = ScrollController();
+    Future<void> pumpPane() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(
+            body: ArticleListPane(
+              store: store,
+              queryController: query,
+              queryFocus: focus,
+              scrollController: scroll,
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    await pumpPane();
+    expect(store.hasMore, isFalse);
+    expect(find.byKey(const ValueKey('article-list-end')), findsOneWidget);
+    expect(find.text('没有更多文章了'), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
+
+    await seed(articlePageLength, 1);
+    await pumpPane();
+    expect(store.hasMore, isTrue);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.text('加载更多'), findsOneWidget);
+    expect(find.byKey(const ValueKey('article-list-end')), findsNothing);
+
+    await store.loadMore();
+    await pumpPane();
+    expect(store.hasMore, isFalse);
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    expect(find.text('没有更多文章了'), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+    query.dispose();
+    focus.dispose();
+    scroll.dispose();
+  });
+
   testWidgets('narrow home toolbar stays below status bar inset', (
     tester,
   ) async {

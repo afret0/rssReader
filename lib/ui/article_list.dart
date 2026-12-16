@@ -166,13 +166,22 @@ class ArticleListPane extends StatelessWidget {
                       horizontal: RssSpacing.sm,
                       vertical: RssSpacing.xs,
                     ),
-                    itemCount: store.items.length + (store.hasMore ? 1 : 0),
+                    itemCount: store.items.length + 1,
                     itemBuilder: (context, index) {
                       if (index >= store.items.length) {
                         return Padding(
                           padding: const EdgeInsets.all(RssSpacing.md),
                           child: Center(
-                            child: store.loadingPage
+                            child: !store.hasMore
+                                ? Text(
+                                    '没有更多文章了',
+                                    key: const ValueKey('article-list-end'),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: t.inkFaint,
+                                    ),
+                                  )
+                                : store.loadingPage
                                 ? const SizedBox(
                                     width: 20,
                                     height: 20,

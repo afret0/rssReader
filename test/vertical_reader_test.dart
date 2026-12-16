@@ -622,6 +622,35 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('no-more hint shows on the last page only', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+    expect(find.text('没有更多文章了'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+    expect(find.text('没有更多文章了'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-3');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mf-3')),
+        matching: find.byKey(const ValueKey('reader-end-of-list')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('没有更多文章了'), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('medium article marks read at bottom shorter than title', (
     tester,
   ) async {

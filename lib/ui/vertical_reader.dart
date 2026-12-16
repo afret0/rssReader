@@ -149,7 +149,10 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         kept.add(item);
       }
     }
-    if (!store.hasMore) _noMore = true;
+    if (!store.hasMore && !_noMore) {
+      _noMore = true;
+      changed = true;
+    }
     if (kept.length != _items.length) {
       _drag?.cancel();
       _drag = null;
@@ -229,7 +232,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
           _seenIds.addAll(known);
         });
       }
+      final wasNoMore = _noMore;
       if (!store.hasMore || _items.length == before) _noMore = true;
+      if (_noMore != wasNoMore && mounted && added.isEmpty) setState(() {});
     } finally {
       _extending = false;
     }
@@ -672,6 +677,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
                         item: _items[index],
                         showBack: true,
                         pagerMode: true,
+                        endOfList: index == _items.length - 1 && _noMore,
                         scrollController: _controllerFor(
                           _items[index].article.id,
                         ),

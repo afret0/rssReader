@@ -829,6 +829,7 @@ class ReaderPane extends StatefulWidget {
   final ArticleWithFeed? item;
   final ScrollController? scrollController;
   final bool pagerMode;
+  final bool endOfList;
   final bool scrollable;
   final void Function(ScrollController controller)? onScrollController;
   final VoidCallback? onReadThreshold;
@@ -841,6 +842,7 @@ class ReaderPane extends StatefulWidget {
     this.item,
     this.scrollController,
     this.pagerMode = false,
+    this.endOfList = false,
     this.scrollable = true,
     this.onScrollController,
     this.onReadThreshold,
@@ -1506,6 +1508,22 @@ class _ReaderPaneState extends State<ReaderPane> {
                                       color: t.inkFaint,
                                       borderRadius: BorderRadius.circular(1),
                                     ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (widget.pagerMode && widget.endOfList)
+                            Padding(
+                              key: const ValueKey('reader-end-of-list'),
+                              padding: const EdgeInsets.only(
+                                top: RssSpacing.md,
+                              ),
+                              child: _measureText(
+                                Text(
+                                  '没有更多文章了',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: t.inkFaint,
                                   ),
                                 ),
                               ),
