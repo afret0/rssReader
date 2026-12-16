@@ -129,6 +129,8 @@ class AppStore extends ChangeNotifier {
   bool get canGoBackScope => _scopeBack.any((s) => s != scope);
   String query = '';
   List<ArticleWithFeed> items = [];
+  final Set<String> _unreadReadStay = {};
+  int? _unreadQueryCursor;
   Map<String, int> historyViewedAt = {};
   Set<String> historyOrphans = {};
   bool hasMore = false;
@@ -474,9 +476,18 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> setScope(ViewScope s, {bool remember = true}) async {
-    if (scope == s) return;
+    if (scope == s) {
+      if (s.kind == ScopeKind.unread) {
+        _unreadReadStay.clear();
+        await reloadArticles();
+        _safeNotify();
+      }
+      return;
+    }
     if (remember) _scopeBack.add(scope);
     scope = s;
+    _unreadReadStay.clear();
+    _unreadQueryCursor = null;
     selected = null;
     selectedArticleId = null;
     await db.writeSetting(scopeKindKey, s.kind.name);
@@ -518,7 +529,7 @@ class AppStore extends ChangeNotifier {
       ? (historyViewedAt[e.article.id] ?? e.article.publishedAt)
       : e.article.publishedAt;
 
-  Future<void> reloadArticles() async {
+  Future<void> reloadArticles({bool keepSelected = true}) async {
     final seq = ++_pageSeq;
     final pages = (items.length / articlePageLength).ceil().clamp(1, 10);
     final collected = <ArticleWithFeed>[];
@@ -539,6 +550,42 @@ class AppStore extends ChangeNotifier {
       cursor = scope.kind == ScopeKind.history
           ? (viewed[page.last.article.id] ?? page.last.article.publishedAt)
           : page.last.article.publishedAt;
+    }
+    if (scope.kind == ScopeKind.unread) {
+      final queryCursor =
+          collected.isEmpty ? null : collected.last.article.publishedAt;
+      final queryIds = {for (final e in collected) e.article.id};
+      final candidates = {..._unreadReadStay};
+      if (keepSelected && selectedArticleId != null) {
+        candidates.add(selectedArticleId!);
+      }
+      candidates.removeAll(queryIds);
+      final kept = <ArticleWithFeed>[];
+      final stale = <String>{};
+      for (final id in candidates) {
+        final row = await db.articleById(id);
+        final feed = row == null ? null : await db.feedById(row.feedId);
+        if (row == null || feed == null || !row.isRead) {
+          stale.add(id);
+          continue;
+        }
+        if (query.isNotEmpty && !row.plainLower.contains(query)) continue;
+        kept.add(ArticleWithFeed(row, feed));
+      }
+      if (seq != _pageSeq) return;
+      _unreadReadStay
+        ..removeAll(queryIds)
+        ..removeAll(stale);
+      if (kept.isNotEmpty) {
+        collected
+          ..addAll(kept)
+          ..sort(
+            (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
+          );
+      }
+      _unreadQueryCursor = queryCursor;
+    } else {
+      _unreadQueryCursor = null;
     }
     items = collected;
     historyViewedAt = viewed;
@@ -659,12 +706,22 @@ class AppStore extends ChangeNotifier {
     final viewed = <String, int>{};
     final orphans = <String>{};
     final page = await _fetchPage(
-      before: items.isEmpty ? null : _cursorOf(items.last),
+      before: scope.kind == ScopeKind.unread
+          ? _unreadQueryCursor
+          : (items.isEmpty ? null : _cursorOf(items.last)),
       viewedOut: viewed,
       orphansOut: orphans,
     );
     if (seq == _pageSeq) {
       items = [...items, ...page];
+      if (scope.kind == ScopeKind.unread) {
+        items.sort(
+          (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
+        );
+        if (page.isNotEmpty) {
+          _unreadQueryCursor = page.last.article.publishedAt;
+        }
+      }
       historyViewedAt = {...historyViewedAt, ...viewed};
       historyOrphans = {...historyOrphans, ...orphans};
       hasMore = page.length == articlePageLength;
@@ -711,6 +768,7 @@ class AppStore extends ChangeNotifier {
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
+    if (scope.kind == ScopeKind.unread) _unreadReadStay.add(id);
     _safeNotify();
   }
 
@@ -786,6 +844,7 @@ class AppStore extends ChangeNotifier {
     await db.setRead(id, true);
     await _pushEntryStatus(int.parse(id.substring(3)), 'read');
     _patchItemRead(id, true);
+    if (scope.kind == ScopeKind.unread) _unreadReadStay.add(id);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
         selected!.article.copyWith(isRead: true),
@@ -809,8 +868,9 @@ class AppStore extends ChangeNotifier {
         selected!.feed,
       );
     }
-    if (scope.kind == ScopeKind.unread && target) {
-      await reloadArticles();
+    if (scope.kind == ScopeKind.unread) {
+      _unreadReadStay.remove(id);
+      if (target) await reloadArticles(keepSelected: false);
     }
     _safeNotify();
   }
@@ -905,7 +965,8 @@ class AppStore extends ChangeNotifier {
         }
       }));
     }
-    await reloadArticles();
+    if (scope.kind == ScopeKind.unread) _unreadReadStay.clear();
+    await reloadArticles(keepSelected: false);
     _safeNotify();
     return changedIds.length;
   }
