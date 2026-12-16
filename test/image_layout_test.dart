@@ -495,6 +495,7 @@ void main() {
     expect(find.text('打开图片'), findsOneWidget);
     expect(find.text('复制图片链接'), findsOneWidget);
     expect(find.text('图片另存为'), findsOneWidget);
+    expect(find.text('复制图片'), findsOneWidget);
     expect(find.byType(ImageViewerPage), findsNothing);
     await tester.tap(find.text('打开图片'));
     await tester.pumpAndSettle();
@@ -533,6 +534,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('保存到相册'), findsOneWidget);
     expect(find.text('图片另存为'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('复制图片')).dy,
+      lessThan(tester.getTopLeft(find.text('保存到相册')).dy),
+    );
     expect(
       tester.getTopLeft(find.text('保存到相册')).dy,
       lessThan(tester.getTopLeft(find.text('图片另存为')).dy),
@@ -609,6 +614,88 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('图片另存为'), findsOneWidget);
     expect(find.text('保存到相册'), findsNothing);
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('desktop menu copies original image bytes first', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final client = _FakeClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    HttpOverrides.global = _FakeHttpOverrides(client);
+    final copied = <Uint8List>[];
+    rssClipboardImageOverride = (bytes) async {
+      copied.add(bytes);
+    };
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/copy.png"/>');
+    await _warm(tester, 'https://x.example/copy.png');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      tester.getTopLeft(find.text('复制图片')).dy,
+      lessThan(tester.getTopLeft(find.text('图片另存为')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('图片另存为')).dy,
+      lessThan(tester.getTopLeft(find.text('复制图片链接')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('复制图片链接')).dy,
+      lessThan(tester.getTopLeft(find.text('打开图片')).dy),
+    );
+    await tester.tap(find.text('复制图片'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      client.requestedL
+          .map((r) => r.$2.toString())
+          .where((u) => u.startsWith('https://')),
+      ['https://x.example/copy.png'],
+    );
+    expect(copied, hasLength(1));
+    expect(copied.single, png);
+    expect(find.text('图片已复制'), findsOneWidget);
+    rssClipboardImageOverride = null;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
+    await _teardown(tester, store);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('copy image failure shows error toast', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final client = _FakeClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    HttpOverrides.global = _FakeHttpOverrides(client);
+    rssClipboardImageOverride = (bytes) async {
+      throw PlatformException(code: 'Error', message: 'Failed to write image');
+    };
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/copyfail.png"/>');
+    await _warm(tester, 'https://x.example/copyfail.png');
+    await _pumpReader(tester, store);
+    await tester.tapAt(
+      tester.getCenter(find.byType(RssFallbackImage)),
+      buttons: kSecondaryButton,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('复制图片'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('复制失败: Failed to write image'), findsOneWidget);
+    expect(find.text('图片已复制'), findsNothing);
+    rssClipboardImageOverride = null;
+    debugNetworkImageHttpClientProvider = null;
+    HttpOverrides.global = null;
     await _teardown(tester, store);
     debugDefaultTargetPlatformOverride = null;
   });

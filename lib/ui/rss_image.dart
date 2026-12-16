@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import 'image_copy.dart';
 import 'image_fallback.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -403,6 +404,9 @@ typedef RssGallerySave = Future<String> Function(
 @visibleForTesting
 RssGallerySave? rssGallerySaveOverride;
 
+@visibleForTesting
+Future<void> Function(Uint8List bytes)? rssClipboardImageOverride;
+
 Future<String> _channelGallerySave(
   String name,
   String mime,
@@ -452,6 +456,7 @@ Future<void> showImageMenu(
   final messenger = ScaffoldMessenger.of(context);
   final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final action = await showRowMenu<String>(context, pos, [
+    rowMenuItem('copyImage', '复制图片'),
     if (isAndroid) rowMenuItem('album', '保存到相册'),
     if (!kIsWeb) rowMenuItem('save', '图片另存为'),
     rowMenuItem('copy', '复制图片链接'),
@@ -463,6 +468,22 @@ Future<void> showImageMenu(
       onOpen(url);
     case 'copy':
       await copyText(context, url);
+    case 'copyImage':
+      try {
+        final resp = await http.get(
+          Uri.parse(url),
+          headers: imageRequestHeaders(url),
+        );
+        if (resp.statusCode != 200) {
+          throw Exception('HTTP ${resp.statusCode}');
+        }
+        await (rssClipboardImageOverride ?? writeClipboardImage)(resp.bodyBytes);
+        messenger.showSnackBar(const SnackBar(content: Text('图片已复制')));
+      } catch (e) {
+        developer.log('fail, 复制图片失败, url: $url, err: $e');
+        final msg = e is PlatformException ? (e.message ?? e.code) : '$e';
+        messenger.showSnackBar(SnackBar(content: Text('复制失败: $msg')));
+      }
     case 'album':
       try {
         final resp = await http.get(
