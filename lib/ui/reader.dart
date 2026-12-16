@@ -1329,9 +1329,9 @@ class _ReaderPaneState extends State<ReaderPane> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
+              RssSpacing.xl,
               RssSpacing.lg,
-              RssSpacing.lg,
-              RssSpacing.lg,
+              RssSpacing.xl,
               RssSpacing.sm,
             ),
             child: Row(
@@ -1406,9 +1406,9 @@ class _ReaderPaneState extends State<ReaderPane> {
                       ? const NeverScrollableScrollPhysics()
                       : null,
                   padding: const EdgeInsets.fromLTRB(
-                    RssSpacing.lg,
+                    RssSpacing.xl,
                     0,
-                    RssSpacing.lg,
+                    RssSpacing.xl,
                     RssSpacing.xxl,
                   ),
                   child: SelectionArea(
@@ -1496,14 +1496,16 @@ class _ReaderPaneState extends State<ReaderPane> {
                               padding: const EdgeInsets.only(
                                 top: RssSpacing.lg,
                               ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Container(
-                                  width: 56,
-                                  height: 2,
-                                  decoration: BoxDecoration(
-                                    color: t.inkFaint,
-                                    borderRadius: BorderRadius.circular(1),
+                              child: _measureText(
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Container(
+                                    width: 56,
+                                    height: 2,
+                                    decoration: BoxDecoration(
+                                      color: t.inkFaint,
+                                      borderRadius: BorderRadius.circular(1),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1665,8 +1667,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     ),
   );
 
-  Widget _measureText(Widget child) => Align(
-    alignment: Alignment.centerLeft,
+  Widget _measureText(Widget child) => Center(
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
       child: SizedBox(width: double.infinity, child: child),
