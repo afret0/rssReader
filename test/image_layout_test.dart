@@ -1062,9 +1062,14 @@ void main() {
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(find.byType(PageView).first));
     await tester.pump();
-    expect(find.byIcon(Icons.chevron_left), findsOneWidget);
+    final leftArrow = find.byIcon(Icons.chevron_left);
+    expect(leftArrow, findsOneWidget);
     final arrow = find.byIcon(Icons.chevron_right);
     expect(arrow, findsOneWidget);
+    final hit = find
+        .ancestor(of: arrow, matching: find.byType(GestureDetector))
+        .first;
+    expect(tester.getSize(hit), const Size(56, 56));
     final spot = tester.getCenter(arrow);
     await tester.tapAt(spot);
     await tester.pump();
@@ -1077,6 +1082,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(find.text('2/2'), findsOneWidget);
+    await tester.tapAt(tester.getCenter(leftArrow) + const Offset(25, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(find.text('1/2'), findsOneWidget);
     await _teardown(tester, store);
   });
 

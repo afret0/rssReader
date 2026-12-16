@@ -1728,6 +1728,21 @@ void main() {
       await tester.pump();
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(fakePlatform.playedIds, contains(1));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byType(PageView)));
+      await tester.pump();
+      final arrow = find.byIcon(Icons.chevron_right);
+      expect(arrow, findsOneWidget);
+      final hit = find
+          .ancestor(of: arrow, matching: find.byType(GestureDetector))
+          .first;
+      expect(tester.getSize(hit), const Size(56, 56));
+      await tester.tapAt(tester.getCenter(arrow) + const Offset(25, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.pausedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

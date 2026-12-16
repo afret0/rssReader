@@ -2644,16 +2644,22 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onTap : null,
-        child: Opacity(
-          opacity: enabled ? 1 : 0.35,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.45),
-              shape: BoxShape.circle,
+        child: SizedBox(
+          width: 56,
+          height: 56,
+          child: Center(
+            child: Opacity(
+              opacity: enabled ? 1 : 0.35,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: Colors.white, size: 28),
+              ),
             ),
-            child: Icon(icon, color: Colors.white, size: 20),
           ),
         ),
       ),
@@ -3014,16 +3020,22 @@ class _VideoCarouselState extends State<_VideoCarousel> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onTap : null,
-        child: Opacity(
-          opacity: enabled ? 1 : 0.35,
-          child: Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: 0.45),
-              shape: BoxShape.circle,
+        child: SizedBox(
+          width: 56,
+          height: 56,
+          child: Center(
+            child: Opacity(
+              opacity: enabled ? 1 : 0.35,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: Colors.white, size: 28),
+              ),
             ),
-            child: Icon(icon, color: Colors.white, size: 20),
           ),
         ),
       ),
