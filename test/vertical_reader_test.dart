@@ -772,7 +772,7 @@ void main() {
     await shortStore.db.close();
   });
 
-  testWidgets('swipe centers trailing video, fresh swipe at center flips', (
+  testWidgets('video ending swipes up a third of viewport, fresh swipe flips', (
     tester,
   ) async {
     final store = await _store();
@@ -789,7 +789,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.textContaining('T1', findRichText: true).first);
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     final pane = find.byKey(const ValueKey('mf-1'));
     final scrollView = find.descendant(
@@ -798,25 +798,43 @@ void main() {
     );
     ScrollController inner() =>
         tester.widget<SingleChildScrollView>(scrollView).controller!;
-    await tester.pump();
-    await tester.pump();
+    final spacerFinder = find.descendant(
+      of: pane,
+      matching: find.byKey(const ValueKey('reader-center-spacer')),
+    );
+    expect(spacerFinder, findsOneWidget);
+    final viewport = tester.getRect(scrollView);
     expect(
-      find.descendant(
-        of: pane,
-        matching: find.byKey(const ValueKey('reader-center-spacer')),
-      ),
-      findsOneWidget,
+      tester.getSize(spacerFinder).height,
+      closeTo(viewport.height * ReaderPane.endSwipeFraction, 1),
     );
 
     final max = inner().position.maxScrollExtent;
     expect(max, greaterThan(0));
     inner().jumpTo(max);
     await tester.pump();
-    final viewport = tester.getRect(scrollView);
+    final markerLine = tester.getRect(
+      find.descendant(
+        of: find.descendant(
+          of: pane,
+          matching: find.byKey(const ValueKey('reader-end-marker')),
+        ),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(
+      markerLine.bottom,
+      closeTo(
+        viewport.bottom -
+            RssSpacing.xxl -
+            viewport.height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
     final video = tester.getRect(
       find.descendant(of: pane, matching: find.byType(VideoBlock)),
     );
-    expect(video.center.dy, closeTo(viewport.center.dy, 1));
+    expect(video.bottom, lessThanOrEqualTo(markerLine.top));
     expect(store.selectedArticleId, 'mf-1');
 
     await tester.drag(find.byType(PageView), const Offset(0, -450));

@@ -1097,7 +1097,9 @@ class _ReaderPaneState extends State<ReaderPane> {
     final idx = _lastMediaIndex();
     var next = 0.0;
     if (position.maxScrollExtent - _centerSpacer > 0) {
-      if (idx != null) {
+      if (widget.pagerMode) {
+        next = position.viewportDimension * ReaderPane.endSwipeFraction;
+      } else if (idx != null) {
         final box =
             _paragraphKeys[idx].currentContext?.findRenderObject()
                 as RenderBox?;
@@ -1112,8 +1114,6 @@ class _ReaderPaneState extends State<ReaderPane> {
             double.infinity,
           );
         }
-      } else if (widget.pagerMode) {
-        next = position.viewportDimension * ReaderPane.endSwipeFraction;
       }
     }
     if ((next - _centerSpacer).abs() > 0.5) {

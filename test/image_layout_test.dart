@@ -1429,6 +1429,53 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('vertical image ending gets a third-viewport swipe blank', (
+    tester,
+  ) async {
+    final png = await _png(tester, 400, 300);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(
+      store,
+      '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
+      '<img src="https://x.example/vertical-end.jpg"/>',
+    );
+    await _warm(tester, 'https://x.example/vertical-end.jpg');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+    final scrollView = find
+        .descendant(
+          of: find.byType(ReaderPane),
+          matching: find.byType(SingleChildScrollView),
+        )
+        .first;
+    final spacer = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byKey(const ValueKey('reader-center-spacer')),
+    );
+    expect(spacer, findsOneWidget);
+    expect(
+      tester.getSize(spacer).height,
+      closeTo(
+        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('text-ending and fitting articles get no centering spacer', (
     tester,
   ) async {
