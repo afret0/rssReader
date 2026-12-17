@@ -1172,6 +1172,72 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('gallery touch swipe at the edges closes, middle pages', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/touch.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ImageViewerPage(
+                      images: [
+                        for (var i = 0; i < 3; i++)
+                          RssImageRef(
+                            url: 'https://x.example/touch.png',
+                            tag: 't$i',
+                          ),
+                      ],
+                      initialIndex: 0,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text('1/3'), findsOneWidget);
+
+    await tester.drag(find.byType(PageView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(500, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+
+    await tester.drag(find.byType(PageView), const Offset(500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('3/3'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery return syncs the reader carousel to the last image', (
     tester,
   ) async {

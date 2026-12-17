@@ -34,6 +34,36 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   final GlobalKey _stripKey = GlobalKey();
   final FocusNode _focus = FocusNode();
   int _contacts = 0;
+  double _dragDx = 0;
+  int _dragStartIndex = 0;
+  bool _dragZoomed = false;
+
+  static const double _minEdgeSwipe = 80;
+
+  bool _onScroll(ScrollNotification n) {
+    if (n is ScrollStartNotification) {
+      _dragDx = 0;
+      _dragStartIndex = _index;
+      _dragZoomed = (_scales[_index] ?? 1) > 1.01;
+      return false;
+    }
+    if (n is ScrollUpdateNotification) {
+      _dragDx += n.dragDetails?.delta.dx ?? 0;
+      return false;
+    }
+    if (n is OverscrollNotification) {
+      _dragDx += n.dragDetails?.delta.dx ?? 0;
+      return false;
+    }
+    if (n is ScrollEndNotification) {
+      final dx = _dragDx;
+      _dragDx = 0;
+      if (_dragZoomed || dx.abs() < _minEdgeSwipe) return false;
+      if (dx > 0 && _dragStartIndex == 0) _close();
+      if (dx < 0 && _dragStartIndex == widget.images.length - 1) _close();
+    }
+    return false;
+  }
 
   void _contactDown(PointerDownEvent event) {
     _contacts++;
@@ -113,10 +143,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     if (node is! RawImage) return child;
     final image = node.image;
     if (image == null || image.width <= 0 || image.height <= 0) return child;
-    return AspectRatio(
-      aspectRatio: image.width / image.height,
-      child: child,
-    );
+    return AspectRatio(aspectRatio: image.width / image.height, child: child);
   }
 
   bool _tapHitsStrip(Offset globalPosition) {
@@ -163,77 +190,89 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     onPointerDown: _contactDown,
                     onPointerUp: _contactEnd,
                     onPointerCancel: _contactEnd,
-                    child: PageView.builder(
-                      controller: _page,
-                      // 双指落屏或已放大时关掉 PageView 拖拽 recognizer：
-                      // 否则主指横移 18px 就抢走竞技场，捏合缩小变成翻页。
-                      physics: pageZoomed || _contacts >= 2
-                          ? const NeverScrollableScrollPhysics()
-                          : null,
-                      itemCount: widget.images.length,
-                      onPageChanged: (i) => setState(() => _index = i),
-                      itemBuilder: (context, i) {
-                        final ref = widget.images[i];
-                        final zoomed = (_scales[i] ?? 1) > 1.01;
-                        return GestureDetector(
-                          onTapUp: (d) {
-                            if (_tapHitsImage(i, d.globalPosition) ||
-                                _tapHitsStrip(d.globalPosition)) {
-                              return;
-                            }
-                            _close();
-                          },
-                          onDoubleTap: () => _toggleZoom(i),
-                          onSecondaryTapUp: (d) => showImageMenu(
-                            context,
-                            d.globalPosition,
-                            resolveImageTierUrl(ref.fullUrl, RssImageTier.full),
-                            onOpen: widget.onOpen,
-                          ),
-                          onLongPressStart: (d) => showImageMenu(
-                            context,
-                            d.globalPosition,
-                            resolveImageTierUrl(ref.fullUrl, RssImageTier.full),
-                            onOpen: widget.onOpen,
-                          ),
-                          child: InteractiveViewer(
-                            transformationController: _transformFor(i),
-                            panEnabled: zoomed,
-                            scaleEnabled: true,
-                            minScale: 1,
-                            maxScale: 6,
-                            child: Center(
-                              child: Hero(
-                                key: _imageKeys.putIfAbsent(i, GlobalKey.new),
-                                tag: ref.tag,
-                                child: RssFallbackImage(
-                                  url: ref.fullUrl,
-                                  fit: BoxFit.contain,
-                                  frameBuilder: (context, child, frame, sync) =>
-                                      frame == null ? child : _fitWindow(child),
-                                  loadingBuilder: (context, child, progress) {
-                                    if (progress == null) return child;
-                                    return const SizedBox(
-                                      width: 28,
-                                      height: 28,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white54,
-                                      ),
-                                    );
-                                  },
-                                  errorBuilder: (context, error, stack) =>
-                                      const Icon(
-                                        Icons.broken_image_outlined,
-                                        color: Colors.white38,
-                                        size: 40,
-                                      ),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScroll,
+                      child: PageView.builder(
+                        controller: _page,
+                        // 双指落屏或已放大时关掉 PageView 拖拽 recognizer：
+                        // 否则主指横移 18px 就抢走竞技场，捏合缩小变成翻页。
+                        physics: pageZoomed || _contacts >= 2
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
+                        itemCount: widget.images.length,
+                        onPageChanged: (i) => setState(() => _index = i),
+                        itemBuilder: (context, i) {
+                          final ref = widget.images[i];
+                          final zoomed = (_scales[i] ?? 1) > 1.01;
+                          return GestureDetector(
+                            onTapUp: (d) {
+                              if (_tapHitsImage(i, d.globalPosition) ||
+                                  _tapHitsStrip(d.globalPosition)) {
+                                return;
+                              }
+                              _close();
+                            },
+                            onDoubleTap: () => _toggleZoom(i),
+                            onSecondaryTapUp: (d) => showImageMenu(
+                              context,
+                              d.globalPosition,
+                              resolveImageTierUrl(
+                                ref.fullUrl,
+                                RssImageTier.full,
+                              ),
+                              onOpen: widget.onOpen,
+                            ),
+                            onLongPressStart: (d) => showImageMenu(
+                              context,
+                              d.globalPosition,
+                              resolveImageTierUrl(
+                                ref.fullUrl,
+                                RssImageTier.full,
+                              ),
+                              onOpen: widget.onOpen,
+                            ),
+                            child: InteractiveViewer(
+                              transformationController: _transformFor(i),
+                              panEnabled: zoomed,
+                              scaleEnabled: true,
+                              minScale: 1,
+                              maxScale: 6,
+                              child: Center(
+                                child: Hero(
+                                  key: _imageKeys.putIfAbsent(i, GlobalKey.new),
+                                  tag: ref.tag,
+                                  child: RssFallbackImage(
+                                    url: ref.fullUrl,
+                                    fit: BoxFit.contain,
+                                    frameBuilder:
+                                        (context, child, frame, sync) =>
+                                            frame == null
+                                            ? child
+                                            : _fitWindow(child),
+                                    loadingBuilder: (context, child, progress) {
+                                      if (progress == null) return child;
+                                      return const SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white54,
+                                        ),
+                                      );
+                                    },
+                                    errorBuilder: (context, error, stack) =>
+                                        const Icon(
+                                          Icons.broken_image_outlined,
+                                          color: Colors.white38,
+                                          size: 40,
+                                        ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -244,11 +283,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                 right: RssSpacing.sm,
                 child: Row(
                   children: [
-                    _barButton(
-                      icon: Icons.close,
-                      label: '关闭',
-                      onTap: _close,
-                    ),
+                    _barButton(icon: Icons.close, label: '关闭', onTap: _close),
                     const Spacer(),
                     Container(
                       padding: const EdgeInsets.symmetric(
