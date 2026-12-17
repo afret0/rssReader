@@ -98,7 +98,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
   }
 
   void _close() {
-    Navigator.of(context).maybePop();
+    Navigator.of(context).maybePop(_index);
   }
 
   bool _tapHitsImage(int index, Offset globalPosition) {
@@ -247,7 +247,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     _barButton(
                       icon: Icons.close,
                       label: '关闭',
-                      onTap: () => Navigator.of(context).maybePop(),
+                      onTap: _close,
                     ),
                     const Spacer(),
                     Container(

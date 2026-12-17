@@ -1172,6 +1172,38 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('gallery return syncs the reader carousel to the last image', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/r0.jpg"/>'
+      '<img src="https://x.example/r1.jpg"/>'
+      '<img src="https://x.example/r2.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    expect(find.text('1/3'), findsOneWidget);
+    await tester.tap(find.byType(RssFallbackImage).hitTestable().first);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('3/3'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing);
+    expect(find.text('3/3'), findsOneWidget);
+    expect(
+      tester.widget<RssImageThumbStrip>(find.byType(RssImageThumbStrip)).activeIndex,
+      2,
+    );
+    await _teardown(tester, store);
+  });
+
   testWidgets('viewer thumb strip follows, tap jumps, tap does not close', (
     tester,
   ) async {

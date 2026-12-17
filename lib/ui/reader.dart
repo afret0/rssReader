@@ -884,6 +884,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   final GlobalKey _titleKey = GlobalKey();
   bool _readFired = false;
   double _centerSpacer = 0;
+  final ValueNotifier<int> _galleryIndex = ValueNotifier<int>(-1);
   List<Widget>? _bodyCache;
   ({String articleId, String query, double cap, RssTokens tokens})?
   _bodyCacheKey;
@@ -944,6 +945,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     if (widget.scrollController == null) _scroll.dispose();
     _holder.dispose();
     _linkLongPress.dispose();
+    _galleryIndex.dispose();
     super.dispose();
   }
 
@@ -1529,8 +1531,8 @@ class _ReaderPaneState extends State<ReaderPane> {
         ),
   ];
 
-  void _openViewer(String articleId, int index) {
-    Navigator.of(context).push(
+  Future<void> _openViewer(String articleId, int index) async {
+    final landed = await Navigator.of(context).push<int>(
       MaterialPageRoute(
         builder: (_) => ImageViewerPage(
           images: _imageRefs(articleId),
@@ -1539,6 +1541,8 @@ class _ReaderPaneState extends State<ReaderPane> {
         ),
       ),
     );
+    if (!mounted || landed == null) return;
+    _galleryIndex.value = landed;
   }
 
   List<Widget> _bodyChildrenCached(RssTokens t, String articleId) {
@@ -1627,6 +1631,7 @@ class _ReaderPaneState extends State<ReaderPane> {
               child: _ImageCarousel(
                 images: refs.sublist(startGlobal, startGlobal + runLen),
                 startIndex: startGlobal,
+                galleryIndex: _galleryIndex,
                 capHeight: cap,
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
@@ -2095,6 +2100,7 @@ class _ImageBlockState extends State<_ImageBlock> {
 class _ImageCarousel extends StatefulWidget {
   final List<RssImageRef> images;
   final int startIndex;
+  final ValueNotifier<int> galleryIndex;
   final double capHeight;
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
@@ -2102,6 +2108,7 @@ class _ImageCarousel extends StatefulWidget {
   const _ImageCarousel({
     required this.images,
     required this.startIndex,
+    required this.galleryIndex,
     required this.capHeight,
     required this.onLoaded,
     required this.onOpen,
@@ -2143,6 +2150,28 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   double? _centerTarget;
 
   @override
+  void initState() {
+    super.initState();
+    widget.galleryIndex.addListener(_onGalleryIndex);
+  }
+
+  @override
+  void didUpdateWidget(_ImageCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.galleryIndex != widget.galleryIndex) {
+      oldWidget.galleryIndex.removeListener(_onGalleryIndex);
+      widget.galleryIndex.addListener(_onGalleryIndex);
+    }
+  }
+
+  void _onGalleryIndex() {
+    final local = widget.galleryIndex.value - widget.startIndex;
+    if (local < 0 || local >= widget.images.length) return;
+    if (local == _index || !_page.hasClients) return;
+    _page.jumpToPage(local);
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _boundaryHost = ReaderBoundaryScope.of(context);
@@ -2150,6 +2179,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
 
   @override
   void dispose() {
+    widget.galleryIndex.removeListener(_onGalleryIndex);
     _centerGen++;
     _hDrag?.cancel();
     _page.dispose();
