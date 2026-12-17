@@ -8,11 +8,13 @@ class SwipeBackScope extends StatefulWidget {
     required this.onBack,
     required this.child,
     this.canBack,
+    this.onForward,
   });
 
   final VoidCallback onBack;
   final Widget child;
   final bool Function()? canBack;
+  final VoidCallback? onForward;
 
   @override
   State<SwipeBackScope> createState() => _SwipeBackScopeState();
@@ -23,6 +25,7 @@ class _SwipeBackScopeState extends State<SwipeBackScope> {
 
   Offset _pan = Offset.zero;
   bool _allow = true;
+  bool _pinched = false;
 
   bool get _enabled {
     if (kIsWeb) {
@@ -40,19 +43,25 @@ class _SwipeBackScopeState extends State<SwipeBackScope> {
 
   void _start(PointerPanZoomStartEvent event) {
     _pan = Offset.zero;
+    _pinched = false;
     _allow = widget.canBack?.call() ?? true;
   }
 
   void _update(PointerPanZoomUpdateEvent event) {
     _pan += event.panDelta;
+    if ((event.scale - 1).abs() > 0.01) _pinched = true;
   }
 
   void _end(PointerPanZoomEndEvent event) {
     final pan = _pan;
     _pan = Offset.zero;
-    if (_allow && pan.dx >= _minBackPan && pan.dx > pan.dy.abs()) {
+    if (!_allow || _pinched || pan.dx.abs() < _minBackPan) return;
+    if (pan.dx.abs() <= pan.dy.abs()) return;
+    if (pan.dx > 0) {
       widget.onBack();
+      return;
     }
+    widget.onForward?.call();
   }
 
   @override

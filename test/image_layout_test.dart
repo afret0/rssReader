@@ -943,11 +943,61 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(ImageViewerPage), findsOneWidget);
-    await tester.tapAt(const Offset(100, 100));
+    await tester.tapAt(const Offset(100, 50));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('gallery scales a small image up to fill the window', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/fit-small.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/fit-small.png', tag: 'fs'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final image = find.byType(RssFallbackImage);
+    expect(tester.getSize(image), const Size(800, 400));
+    expect(tester.getCenter(image), const Offset(400, 300));
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('gallery fits a large image down keeping its aspect', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1200, 900);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/fit-large.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/fit-large.png', tag: 'fl'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final image = find.byType(RssFallbackImage);
+    expect(tester.getSize(image), const Size(800, 600));
+    expect(tester.getCenter(image), const Offset(400, 300));
     debugNetworkImageHttpClientProvider = null;
   });
 
@@ -1887,7 +1937,7 @@ void main() {
     },
   );
 
-  testWidgets('gallery trackpad swipe right closes only on first image', (
+  testWidgets('gallery trackpad swipe pages images, edges close', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -1907,6 +1957,7 @@ void main() {
                       images: [
                         RssImageRef(url: 'https://x.example/s.png', tag: 's0'),
                         RssImageRef(url: 'https://x.example/s.png', tag: 's1'),
+                        RssImageRef(url: 'https://x.example/s.png', tag: 's2'),
                       ],
                       initialIndex: 0,
                       onOpen: (_) {},
@@ -1922,31 +1973,77 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('1/2'), findsOneWidget);
+    expect(find.text('1/3'), findsOneWidget);
 
-    Future<void> swipeRight() async {
+    Future<void> swipe(double dx) async {
       final gesture = await tester.startGesture(
-        const Offset(200, 300),
+        const Offset(400, 300),
         kind: PointerDeviceKind.trackpad,
       );
-      await gesture.moveBy(const Offset(60, 0));
-      await gesture.moveBy(const Offset(60, 0));
+      await gesture.moveBy(Offset(dx / 2, 0));
+      await gesture.moveBy(Offset(dx / 2, 0));
       await gesture.up();
       await tester.pumpAndSettle();
     }
 
-    await swipeRight();
+    await swipe(120);
     expect(find.byType(ImageViewerPage), findsNothing);
 
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
-    expect(find.text('2/2'), findsOneWidget);
-    await swipeRight();
+    await swipe(-120);
     expect(find.byType(ImageViewerPage), findsOneWidget);
-    expect(find.text('2/2'), findsOneWidget);
+    expect(find.text('2/3'), findsOneWidget);
+    await swipe(120);
+    expect(find.text('1/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await swipe(-120);
+    await swipe(-120);
+    expect(find.text('3/3'), findsOneWidget);
+    await swipe(-120);
+    expect(find.byType(ImageViewerPage), findsNothing);
 
+    debugNetworkImageHttpClientProvider = null;
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('gallery trackpad pinch does not page or close', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/pinch.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/pinch.png', tag: 'pz0'),
+            RssImageRef(url: 'https://x.example/pinch.png', tag: 'pz1'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final gesture = await tester.startGesture(
+      const Offset(400, 300),
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(
+      const Offset(400, 300),
+      pan: const Offset(60, 0),
+      scale: 1.4,
+    );
+    await gesture.panZoomUpdate(
+      const Offset(400, 300),
+      pan: const Offset(120, 0),
+      scale: 1.8,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
     debugNetworkImageHttpClientProvider = null;
     debugDefaultTargetPlatformOverride = null;
   });

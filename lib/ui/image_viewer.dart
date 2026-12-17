@@ -107,6 +107,18 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
+  Widget _fitWindow(Widget child) {
+    var node = child;
+    if (node is Semantics) node = node.child ?? node;
+    if (node is! RawImage) return child;
+    final image = node.image;
+    if (image == null || image.width <= 0 || image.height <= 0) return child;
+    return AspectRatio(
+      aspectRatio: image.width / image.height,
+      child: child,
+    );
+  }
+
   bool _tapHitsStrip(Offset globalPosition) {
     final box = _stripKey.currentContext?.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return false;
@@ -132,8 +144,21 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
             children: [
               Positioned.fill(
                 child: SwipeBackScope(
-                  canBack: () => _index == 0 && (_scales[_index] ?? 1) <= 1.01,
-                  onBack: _close,
+                  canBack: () => (_scales[_index] ?? 1) <= 1.01,
+                  onBack: () {
+                    if (_index == 0) {
+                      _close();
+                      return;
+                    }
+                    _go(-1);
+                  },
+                  onForward: () {
+                    if (_index == widget.images.length - 1) {
+                      _close();
+                      return;
+                    }
+                    _go(1);
+                  },
                   child: Listener(
                     onPointerDown: _contactDown,
                     onPointerUp: _contactEnd,
@@ -184,6 +209,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                                 child: RssFallbackImage(
                                   url: ref.fullUrl,
                                   fit: BoxFit.contain,
+                                  frameBuilder: (context, child, frame, sync) =>
+                                      frame == null ? child : _fitWindow(child),
                                   loadingBuilder: (context, child, progress) {
                                     if (progress == null) return child;
                                     return const SizedBox(
