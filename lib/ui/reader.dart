@@ -1597,18 +1597,20 @@ class _ReaderPaneState extends State<ReaderPane> {
           j++;
         }
         if (j - i == 1) {
-          widgets.add(_blockWidget(t, block, i));
+          widgets.add(_measure(_blockWidget(t, block, i)));
         } else {
           widgets.add(
-            Padding(
-              key: _paragraphKeys[i],
-              padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
-              child: _VideoCarousel(
-                key: ValueKey('video-carousel:$articleId:${block.ordinal}'),
-                store: store,
-                articleId: articleId,
-                videos: [for (var k = i; k < j; k++) _blocks[k].video!],
-                capHeight: cap,
+            _measure(
+              Padding(
+                key: _paragraphKeys[i],
+                padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+                child: _VideoCarousel(
+                  key: ValueKey('video-carousel:$articleId:${block.ordinal}'),
+                  store: store,
+                  articleId: articleId,
+                  videos: [for (var k = i; k < j; k++) _blocks[k].video!],
+                  capHeight: cap,
+                ),
               ),
             ),
           );
@@ -1619,7 +1621,7 @@ class _ReaderPaneState extends State<ReaderPane> {
       if (block.kind != BlockKind.image) {
         final w = _blockWidget(t, block, i);
         widgets.add(switch (block.kind) {
-          BlockKind.video => w,
+          BlockKind.video => _measure(w),
           BlockKind.image => _measure(w),
           _ => _measureText(w),
         });

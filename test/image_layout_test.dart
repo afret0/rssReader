@@ -1400,6 +1400,32 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('video carousel stays within article column on wide pane', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seed(
+      store,
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v1"></source>'
+      '</video>'
+      '<video controls>'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v2"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _pumpReader(tester, store);
+    await tester.pump();
+    expect(find.text('1/2'), findsOneWidget);
+    final band = tester.getRect(find.byType(PageView));
+    expect(band.width, closeTo(RssLayout.readerMaxMeasure, 1));
+    expect(band.center.dx, closeTo(700, 1));
+    await _teardown(tester, store);
+  });
+
   testWidgets('article ending with image scrolls it to viewport center', (
     tester,
   ) async {

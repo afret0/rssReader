@@ -2432,7 +2432,9 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('video fills pane width and resize persists', (tester) async {
+    testWidgets('video stays within article column and resize persists', (
+      tester,
+    ) async {
       tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -2457,8 +2459,9 @@ void main() {
       await tester.pump();
       await tester.pump();
       final before = tester.getSize(find.byType(VideoPlayer));
-      expect(before.width, greaterThan(RssLayout.readerMaxMeasure));
+      expect(before.width, closeTo(RssLayout.readerMaxMeasure, 1));
       final block = tester.getRect(find.byType(VideoBlock));
+      expect(block.center.dx, closeTo(700, 1));
       await tester.dragFrom(
         Offset(block.right - 4, block.center.dy),
         const Offset(-300, 0),
@@ -2471,6 +2474,15 @@ void main() {
       expect(raw, contains(key));
       final after = tester.getSize(find.byType(VideoPlayer));
       expect(after.width, lessThan(before.width));
+      final shrunk = tester.getRect(find.byType(VideoBlock));
+      await tester.dragFrom(
+        Offset(shrunk.right - 4, shrunk.center.dy),
+        const Offset(600, 0),
+      );
+      await tester.pump();
+      await tester.pump();
+      final grown = tester.getSize(find.byType(VideoPlayer));
+      expect(grown.width, closeTo(RssLayout.readerMaxMeasure, 1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
