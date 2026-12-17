@@ -541,11 +541,11 @@ void main() {
     expect(find.text('保存到相册'), findsOneWidget);
     expect(find.text('图片另存为'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('复制图片')).dy,
-      lessThan(tester.getTopLeft(find.text('保存到相册')).dy),
+      tester.getTopLeft(find.text('保存到相册')).dy,
+      lessThan(tester.getTopLeft(find.text('复制图片')).dy),
     );
     expect(
-      tester.getTopLeft(find.text('保存到相册')).dy,
+      tester.getTopLeft(find.text('复制图片')).dy,
       lessThan(tester.getTopLeft(find.text('图片另存为')).dy),
     );
     expect(

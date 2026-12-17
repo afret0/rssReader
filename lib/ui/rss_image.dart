@@ -538,8 +538,8 @@ Future<void> showImageMenu(
   final messenger = ScaffoldMessenger.of(context);
   final isAndroid = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   final action = await showRowMenu<String>(context, pos, [
-    rowMenuItem('copyImage', '复制图片'),
     if (isAndroid) rowMenuItem('album', '保存到相册'),
+    rowMenuItem('copyImage', '复制图片'),
     if (!kIsWeb) rowMenuItem('save', '图片另存为'),
     rowMenuItem('copy', '复制图片链接'),
     rowMenuItem('open', '打开图片'),
