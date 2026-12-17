@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'login_check.dart';
+
 class WeiboQr {
   final String qrid;
   final String imageUrl;
@@ -205,6 +207,41 @@ class WeiboLogin {
       if (value.isEmpty || value == 'deleted') continue;
       out[name] = value;
     }
+  }
+
+  Future<LoginCheck> check(String cookie) async {
+    http.Response resp;
+    try {
+      resp = await client
+          .get(
+            Uri.parse('https://m.weibo.cn/api/config'),
+            headers: {
+              'User-Agent': _mobileUa,
+              'Referer': 'https://m.weibo.cn/',
+              'X-Requested-With': 'XMLHttpRequest',
+              'Cookie': cookie,
+            },
+          )
+          .timeout(timeout);
+    } catch (e) {
+      debugPrint('skip, 微博登录检测网络失败, err: $e');
+      return LoginCheck.error;
+    }
+    Object? data;
+    try {
+      data = jsonDecode(utf8.decode(resp.bodyBytes));
+    } on FormatException catch (e) {
+      debugPrint('skip, 微博登录检测响应非JSON, err: $e');
+      return LoginCheck.error;
+    }
+    if (data is! Map || data['ok'] != 1) {
+      debugPrint(
+        'skip, 微博登录检测接口异常, ok: ${data is Map ? data['ok'] : '?'}',
+      );
+      return LoginCheck.error;
+    }
+    final login = (data['data'] as Map?)?['login'] == true;
+    return login ? LoginCheck.valid : LoginCheck.expired;
   }
 
   Future<bool> validate(String cookie) async {

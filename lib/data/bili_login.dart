@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
+import 'login_check.dart';
 
 class BiliQr {
   final String url;
@@ -91,6 +94,37 @@ class BiliLogin {
       uri = uri.resolve(loc);
     }
     return null;
+  }
+
+  Future<LoginCheck> check(String sessdata) async {
+    http.Response resp;
+    try {
+      resp = await client
+          .get(
+            Uri.parse('https://api.bilibili.com/x/web-interface/nav'),
+            headers: {..._headers, 'Cookie': 'SESSDATA=$sessdata'},
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (e) {
+      debugPrint('skip, B站登录检测网络失败, err: $e');
+      return LoginCheck.error;
+    }
+    Object? data;
+    try {
+      data = jsonDecode(resp.body);
+    } on FormatException catch (e) {
+      debugPrint('skip, B站登录检测响应非JSON, err: $e');
+      return LoginCheck.error;
+    }
+    if (data is! Map) return LoginCheck.error;
+    final code = data['code'];
+    if (code == -101) return LoginCheck.expired;
+    if (code != 0) {
+      debugPrint('skip, B站登录检测接口异常, code: $code, msg: ${data['message']}');
+      return LoginCheck.error;
+    }
+    final login = (data['data'] as Map?)?['isLogin'] == true;
+    return login ? LoginCheck.valid : LoginCheck.expired;
   }
 
   Future<bool> validate(String sessdata) async {

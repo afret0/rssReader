@@ -8,7 +8,10 @@ import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
 import '../data/bg_theme.dart';
+import '../data/bili_login.dart';
+import '../data/login_check.dart';
 import '../data/video_cache_engine.dart';
+import '../data/weibo_login.dart';
 import '../state/app_store.dart';
 import '../state/bg_state.dart';
 import '../update/app_version.dart';
@@ -70,6 +73,14 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _davPass;
   bool _hideSyncSecret = true;
   bool _savingSync = false;
+  LoginCheck? _biliCheck;
+  LoginCheck? _weiboCheck;
+  bool _biliChecking = false;
+  bool _weiboChecking = false;
+  int _biliCheckGen = 0;
+  int _weiboCheckGen = 0;
+  late String _seenBiliSessdata;
+  late String _seenWeiboCookie;
 
   AppStore get store => widget.store;
 
@@ -92,6 +103,11 @@ class _SettingsPageState extends State<SettingsPage> {
     _seenMinifluxUser = store.minifluxUsername;
     _seenMinifluxPass = store.minifluxPassword;
     store.addListener(_syncMinifluxFields);
+    _seenBiliSessdata = store.biliSessdata;
+    _seenWeiboCookie = store.weiboCookie;
+    store.addListener(_syncLoginChecks);
+    unawaited(_checkBili());
+    unawaited(_checkWeibo());
     _historyDays = TextEditingController(
       text: '${store.historyRetentionDays}',
     );
@@ -110,6 +126,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     store.removeListener(_syncMinifluxFields);
+    store.removeListener(_syncLoginChecks);
+    _biliCheckGen++;
+    _weiboCheckGen++;
     _focus.dispose();
     _minifluxUrl.dispose();
     _minifluxUser.dispose();
@@ -137,6 +156,72 @@ class _SettingsPageState extends State<SettingsPage> {
     final bytes = await videoCache.bytes();
     if (!mounted) return;
     setState(() => _videoCacheBytes = bytes);
+  }
+
+  Future<void> _checkBili() async {
+    final gen = ++_biliCheckGen;
+    final sess = store.biliSessdata;
+    if (sess.isEmpty) {
+      _biliChecking = false;
+      _biliCheck = null;
+      return;
+    }
+    _biliChecking = true;
+    final r = await BiliLogin(store.httpClient).check(sess);
+    if (!mounted || gen != _biliCheckGen) return;
+    setState(() {
+      _biliChecking = false;
+      _biliCheck = r;
+    });
+  }
+
+  Future<void> _checkWeibo() async {
+    final gen = ++_weiboCheckGen;
+    final cookie = store.weiboCookie;
+    if (cookie.isEmpty) {
+      _weiboChecking = false;
+      _weiboCheck = null;
+      return;
+    }
+    _weiboChecking = true;
+    final r = await WeiboLogin(store.httpClient).check(cookie);
+    if (!mounted || gen != _weiboCheckGen) return;
+    setState(() {
+      _weiboChecking = false;
+      _weiboCheck = r;
+    });
+  }
+
+  void _syncLoginChecks() {
+    var changed = false;
+    if (store.biliSessdata != _seenBiliSessdata) {
+      _seenBiliSessdata = store.biliSessdata;
+      unawaited(_checkBili());
+      changed = true;
+    }
+    if (store.weiboCookie != _seenWeiboCookie) {
+      _seenWeiboCookie = store.weiboCookie;
+      unawaited(_checkWeibo());
+      changed = true;
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  (String, Color) _loginStatus(
+    BuildContext context, {
+    required bool empty,
+    required bool checking,
+    required LoginCheck? check,
+    required String emptyLabel,
+  }) {
+    final t = inkOf(context);
+    if (empty) return (emptyLabel, t.ink);
+    if (checking || check == null) return ('验证中…', t.inkMuted);
+    return switch (check) {
+      LoginCheck.valid => ('已登录', t.ink),
+      LoginCheck.expired => ('已失效，请重新扫码', t.danger),
+      LoginCheck.error => ('验证失败（网络错误）', t.inkMuted),
+    };
   }
 
   String _cacheSize(int bytes) => bytes >= 1073741824
@@ -830,31 +915,55 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _biliCard(BuildContext context) {
     final t = inkOf(context);
-    final loggedIn = store.biliSessdata.isNotEmpty;
+    final sess = store.biliSessdata;
+    final (label, labelColor) = _loginStatus(
+      context,
+      empty: sess.isEmpty,
+      checking: _biliChecking,
+      check: _biliCheck,
+      emptyLabel: '未登录（最高720p）',
+    );
     return _card(context, 'B站登录', [
       _row(
         context,
         '状态',
         Text(
-          loggedIn ? '已登录' : '未登录（最高720p）',
-          style: TextStyle(fontSize: 13, color: t.ink),
+          label,
+          style: TextStyle(fontSize: 13, color: labelColor),
         ),
       ),
       const SizedBox(height: RssSpacing.sm),
       Align(
         alignment: Alignment.centerLeft,
-        child: loggedIn
-            ? TextButton(
-                onPressed: () => store.setBiliSessdata(''),
-                child: const Text('退出登录'),
-              )
-            : FilledButton(
+        child: Wrap(
+          spacing: RssSpacing.sm,
+          runSpacing: RssSpacing.sm,
+          children: [
+            if (sess.isEmpty || _biliCheck == LoginCheck.expired)
+              FilledButton(
                 onPressed: () async {
                   final ok = await showBiliLoginDialog(context, store);
                   if (ok && mounted) setState(() {});
                 },
                 child: const Text('扫码登录'),
               ),
+            if (sess.isNotEmpty)
+              TextButton(
+                onPressed: _biliChecking
+                    ? null
+                    : () {
+                        unawaited(_checkBili());
+                        setState(() {});
+                      },
+                child: const Text('检测'),
+              ),
+            if (sess.isNotEmpty)
+              TextButton(
+                onPressed: () => store.setBiliSessdata(''),
+                child: const Text('退出登录'),
+              ),
+          ],
+        ),
       ),
       Text(
         '登录仅用于解锁更高画质；登录态随浏览记录云同步共享到其它设备，'
@@ -866,31 +975,55 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _weiboCard(BuildContext context) {
     final t = inkOf(context);
-    final loggedIn = store.weiboCookie.isNotEmpty;
+    final cookie = store.weiboCookie;
+    final (label, labelColor) = _loginStatus(
+      context,
+      empty: cookie.isEmpty,
+      checking: _weiboChecking,
+      check: _weiboCheck,
+      emptyLabel: '未登录（取流易被风控）',
+    );
     return _card(context, '微博登录', [
       _row(
         context,
         '状态',
         Text(
-          loggedIn ? '已登录' : '未登录（取流易被风控）',
-          style: TextStyle(fontSize: 13, color: t.ink),
+          label,
+          style: TextStyle(fontSize: 13, color: labelColor),
         ),
       ),
       const SizedBox(height: RssSpacing.sm),
       Align(
         alignment: Alignment.centerLeft,
-        child: loggedIn
-            ? TextButton(
-                onPressed: () => store.setWeiboCookie(''),
-                child: const Text('退出登录'),
-              )
-            : FilledButton(
+        child: Wrap(
+          spacing: RssSpacing.sm,
+          runSpacing: RssSpacing.sm,
+          children: [
+            if (cookie.isEmpty || _weiboCheck == LoginCheck.expired)
+              FilledButton(
                 onPressed: () async {
                   final ok = await showWeiboLoginDialog(context, store);
                   if (ok && mounted) setState(() {});
                 },
                 child: const Text('扫码登录'),
               ),
+            if (cookie.isNotEmpty)
+              TextButton(
+                onPressed: _weiboChecking
+                    ? null
+                    : () {
+                        unawaited(_checkWeibo());
+                        setState(() {});
+                      },
+                child: const Text('检测'),
+              ),
+            if (cookie.isNotEmpty)
+              TextButton(
+                onPressed: () => store.setWeiboCookie(''),
+                child: const Text('退出登录'),
+              ),
+          ],
+        ),
       ),
       Text(
         '登录用于微博视频取流更稳定；登录态随浏览记录云同步共享到其它设备，'

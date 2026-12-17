@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bg_theme.dart';
 import 'package:rss_reader/data/credential_sync.dart';
@@ -264,6 +268,111 @@ void main() {
     expect(cache.clears, 1);
     expect(find.text('0.0 MB'), findsOneWidget);
     expect(find.text('已清理视频缓存'), findsOneWidget);
+    videoCacheOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('登录失效显示已失效, 检测按钮重新验证', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    videoCacheOverride = _FakeVideoCache();
+    var biliValid = false;
+    var biliChecks = 0;
+    final client = MockClient((req) async {
+      if (req.url.host == 'api.bilibili.com') {
+        biliChecks++;
+        return http.Response(
+          jsonEncode({'code': 0, 'data': {'isLogin': biliValid}}),
+          200,
+        );
+      }
+      if (req.url.host == 'm.weibo.cn') {
+        return http.Response(
+          jsonEncode({'ok': 1, 'data': {'login': false}}),
+          200,
+        );
+      }
+      return http.Response('', 400);
+    });
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db, httpClient: client);
+    await store.init();
+    store.biliSessdata = 'tok';
+    store.weiboCookie = 'SUB=x';
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final biliTitle = find.text('B站登录');
+    await tester.scrollUntilVisible(biliTitle, 200, scrollable: scrollable);
+    await tester.pump();
+    expect(biliChecks, 1);
+    expect(find.text('已失效，请重新扫码'), findsNWidgets(2));
+    expect(find.widgetWithText(FilledButton, '扫码登录'), findsNWidgets(2));
+    biliValid = true;
+    final check = find.widgetWithText(TextButton, '检测').first;
+    await tester.scrollUntilVisible(check, 200, scrollable: scrollable);
+    await tester.tap(check);
+    await tester.pump();
+    await tester.pump();
+    expect(biliChecks, 2);
+    expect(find.text('已登录'), findsOneWidget);
+    expect(find.text('已失效，请重新扫码'), findsOneWidget);
+    expect(store.biliSessdata, 'tok');
+    expect(store.weiboCookie, 'SUB=x');
+    videoCacheOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('登录检测网络失败显示验证失败, cookie 保留可重试', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    videoCacheOverride = _FakeVideoCache();
+    var attempts = 0;
+    final client = MockClient((req) async {
+      attempts++;
+      throw Exception('offline');
+    });
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db, httpClient: client);
+    await store.init();
+    store.biliSessdata = 'tok';
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final check = find.widgetWithText(TextButton, '检测');
+    await tester.scrollUntilVisible(check, 200, scrollable: scrollable);
+    await tester.pump();
+    expect(attempts, 1);
+    expect(find.text('验证失败（网络错误）'), findsOneWidget);
+    expect(find.text('已失效，请重新扫码'), findsNothing);
+    expect(store.biliSessdata, 'tok');
+    await tester.tap(check);
+    await tester.pump();
+    await tester.pump();
+    expect(attempts, 2);
+    expect(find.text('验证失败（网络错误）'), findsOneWidget);
     videoCacheOverride = null;
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

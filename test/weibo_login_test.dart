@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/login_check.dart';
 import 'package:rss_reader/data/weibo_login.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -266,6 +267,29 @@ void main() {
       expect(await WeiboLogin(client).validate('SUB=x'), isTrue);
       expect(seen.headers['Cookie'], 'SUB=x');
       expect(seen.url.host, 'm.weibo.cn');
+    });
+  });
+
+  group('WeiboLogin.check', () {
+    test('config responses map to valid/expired/error', () async {
+      final cases = <(Map<String, dynamic>, LoginCheck)>[
+        ({'ok': 1, 'data': {'login': true}}, LoginCheck.valid),
+        ({'ok': 1, 'data': {'login': false}}, LoginCheck.expired),
+        ({'ok': 0, 'msg': '出错了'}, LoginCheck.error),
+      ];
+      for (final (body, want) in cases) {
+        final client = MockClient((req) async {
+          expect(req.url.host, 'm.weibo.cn');
+          expect(req.headers['Cookie'], 'SUB=x');
+          return _ok(jsonEncode(body));
+        });
+        expect(await WeiboLogin(client).check('SUB=x'), want);
+      }
+    });
+
+    test('network failure yields error not expired', () async {
+      final client = MockClient((req) async => throw Exception('offline'));
+      expect(await WeiboLogin(client).check('SUB=x'), LoginCheck.error);
     });
   });
 
