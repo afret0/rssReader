@@ -100,6 +100,8 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 ## 出网与 Docker 的坑
 
+- **容器日志无 rotation 会被失败 SQL 撑爆（2026-12-17 实查，29G 先例）**：docker 默认 json-file 不限量。bbc_trim 经 Miniflux API 读内容时 `MEDIA_PROXY_MODE=all` 读取期改写把已 proxy 的图 URL 再包一层 base64，逐小时嵌套膨胀 → UPDATE 涨到 ~1GB → PG `invalid memory alloc request size 1073741824` 把整条语句 dump 进日志，12-11→12-15 每小时一次累计 29G（条目清理后自愈，日志垃圾留存）。**教训：脚本写回 DB 的内容绝不能再经 API 读取期代理改写回喂**（写库用原始 URL，proxy 改写只发生在客户端读取时）。已落防护：thunderbot `/etc/logrotate.d/docker-containers`（rotate 3 / maxsize 200M / copytruncate 不重启容器）+ cron 每小时跑一次；日志暴涨先 `du /var/lib/docker/containers/*/*-json.log` 定位容器。
+
 - docker daemon 拉镜像也走 Clash（`/etc/systemd/system/docker.service.d/proxy.conf`）。
 - **坑：经 Clash 拉大镜像可能整个卡死**（manifest 能取、blob 不动）。解法：在 mac 上 `docker pull --platform linux/amd64 <image>`，再管道传回家：
 
