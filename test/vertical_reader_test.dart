@@ -79,7 +79,9 @@ Future<void> _settleEndBlank(WidgetTester tester) async {
 }
 
 Future<void> _landFlip(WidgetTester tester) async {
+  await tester.pump();
   await tester.pump(const Duration(milliseconds: 320));
+  await tester.pump();
   await tester.pump();
 }
 

@@ -56,6 +56,8 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   bool _hSkip = false;
   bool _snapping = false;
   bool _flipping = false;
+  Axis _axis = Axis.horizontal;
+  Completer<void>? _frameWait;
   int _hGen = 0;
   late final _DesktopBoundaryHost _boundaryHost = _DesktopBoundaryHost(this);
 
@@ -76,10 +78,21 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
     });
   }
 
+  Future<void> _nextFrame() {
+    final wait = _frameWait = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!wait.isCompleted) wait.complete();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+    return wait.future;
+  }
+
   @override
   void dispose() {
     store.removeListener(_onStore);
     widget.onFlipReady?.call(null);
+    final wait = _frameWait;
+    if (wait != null && !wait.isCompleted) wait.complete();
     _hDrag?.cancel();
     _page?.dispose();
     for (final controller in _pageScrolls.values) {
@@ -213,20 +226,38 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
         await store.loadMore();
         if (!mounted || store.items.length <= before) return true;
       }
-      final live = _page;
-      if (live == null || !live.hasClients) return false;
       if (target >= store.items.length) return true;
       final targetId = store.items[target].article.id;
       final gen = _hGen;
+      setState(() => _axis = Axis.vertical);
+      await _nextFrame();
+      if (!mounted || gen != _hGen) return true;
+      final live = _page;
+      if (live == null || !live.hasClients) return false;
       await _snapTo(target, protect: true);
       if (!mounted || gen != _hGen) return true;
       if (store.items.any((e) => e.article.id == targetId)) {
         await store.openArticle(targetId);
       }
-      if (mounted && gen == _hGen) _exposeScroll();
+      if (!mounted || gen != _hGen) return true;
+      setState(() => _axis = Axis.horizontal);
+      await _nextFrame();
+      if (!mounted || gen != _hGen) return true;
+      final restored = _page;
+      final idx = _selectedIdx;
+      if (restored != null &&
+          restored.hasClients &&
+          idx >= 0 &&
+          restored.page!.round() != idx) {
+        restored.jumpToPage(idx);
+      }
+      _exposeScroll();
       return true;
     } finally {
       _flipping = false;
+      if (mounted && _axis != Axis.horizontal) {
+        setState(() => _axis = Axis.horizontal);
+      }
     }
   }
 
@@ -403,6 +434,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
         host: _boundaryHost,
         child: PageView.builder(
           controller: page,
+          scrollDirection: _axis,
           physics: const _PagerPhysics(),
           allowImplicitScrolling: true,
           itemCount: store.items.length,
@@ -413,7 +445,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
               key: ValueKey(item.article.id),
               store: store,
               item: item,
-              scrollable: !_hActive,
+              scrollable: !_hActive && !_flipping,
               scrollController: _controllerFor(item.article.id),
             );
           },
