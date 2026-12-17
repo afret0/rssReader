@@ -98,6 +98,28 @@ class VideoStream {
   });
 }
 
+int? _weiboDurationMs(Map? pageInfo, Map media) {
+  for (final v in [
+    media['duration'],
+    pageInfo?['duration'],
+  ]) {
+    if (v is int && v > 0) return v * 1000;
+    if (v is double && v > 0) return (v * 1000).round();
+    if (v is String) {
+      final n = num.tryParse(v);
+      if (n != null && n > 0) return (n * 1000).round();
+    }
+  }
+  return null;
+}
+
+int? _totalOfContentRange(String? value) {
+  if (value == null) return null;
+  final i = value.indexOf('/');
+  if (i < 0) return null;
+  return int.tryParse(value.substring(i + 1).trim());
+}
+
 class VideoResolveException implements Exception {
   final String message;
   final bool sourceGone;
@@ -280,6 +302,7 @@ class VideoResolver {
               VideoCachePart(role: videoCacheRoleMedia, urls: [verified]),
             ],
             headers: headers,
+            sizeBytes: r.size,
           ),
         );
       }
@@ -296,7 +319,7 @@ class VideoResolver {
     );
   }
 
-  Future<({String? url, String? err})> _probeDouyinLine(
+  Future<({String? url, String? err, int? size})> _probeDouyinLine(
     String url,
     Map<String, String> headers,
   ) async {
@@ -314,31 +337,48 @@ class VideoResolver {
           await resp.stream.drain<void>();
           final stage = hop == 0 ? 'play' : 'cdn';
           if (loc == null || loc.isEmpty) {
-            return (url: null, err: '$stage ${resp.statusCode} no location');
+            return (
+              url: null,
+              err: '$stage ${resp.statusCode} no location',
+              size: null,
+            );
           }
           hop++;
           if (hop >= douyinProbeMaxHops) {
-            return (url: null, err: 'too many redirects @${current.host}');
+            return (
+              url: null,
+              err: 'too many redirects @${current.host}',
+              size: null,
+            );
           }
           current = current.resolve(loc);
           continue;
         }
         final ok = resp.statusCode == 200 || resp.statusCode == 206;
+        final total = _totalOfContentRange(resp.headers['content-range']);
         await resp.stream.drain<void>();
-        if (ok) return (url: current.toString(), err: null);
+        if (ok) {
+          return (url: current.toString(), err: null, size: total);
+        }
         return hop == 0
-            ? (url: null, err: 'play ${resp.statusCode}')
-            : (url: null, err: 'cdn ${resp.statusCode} @${current.host}');
+            ? (url: null, err: 'play ${resp.statusCode}', size: null)
+            : (
+                url: null,
+                err: 'cdn ${resp.statusCode} @${current.host}',
+                size: null,
+              );
       }
     } on TimeoutException {
       return (
         url: null,
         err: hop == 0 ? 'play timeout' : 'cdn timeout @${current.host}',
+        size: null,
       );
     } catch (e) {
       return (
         url: null,
         err: hop == 0 ? 'play $e' : 'cdn @${current.host} $e',
+        size: null,
       );
     }
   }
@@ -425,6 +465,7 @@ class VideoResolver {
       cache: VideoCacheSpec(
         videoKey: '${VideoProvider.weibo.name}:$bid',
         quality: pick,
+        durationMs: _weiboDurationMs(pageInfo, media),
         parts: [
           VideoCachePart(role: videoCacheRoleMedia, urls: [byId[pick]!]),
         ],
@@ -516,6 +557,8 @@ class VideoResolver {
         parts: [
           VideoCachePart(role: videoCacheRoleMedia, urls: [url]),
         ],
+        durationMs: (playData?['timelength'] as int?),
+        sizeBytes: (durl?.firstOrNull as Map?)?['size'] as int?,
         headers: cdnHeaders,
         qualities: [
           for (final q in displayQualities)
@@ -617,6 +660,7 @@ class VideoResolver {
       cache: VideoCacheSpec(
         videoKey: videoKey,
         quality: pick,
+        durationMs: durationMs,
         parts: [
           VideoCachePart(role: videoCacheRoleVideo, urls: vUrls),
           VideoCachePart(role: videoCacheRoleAudio, urls: aUrls),

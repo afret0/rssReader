@@ -30,7 +30,7 @@ class MediaPrefetch {
   String? _articlePending;
 
   void kick(AppStore store) {
-    if (kIsWeb || !store.mediaPrefetchEnabled) return;
+    if (kIsWeb || !store.imagePrefetch) return;
     _pending = true;
     if (_running) return;
     _running = true;
@@ -47,9 +47,8 @@ class MediaPrefetch {
     await _runLoop(store);
   }
 
-  /// 视频只预取当前正在读的这篇（用户 2026-12-18 拍板），图片仍全量未读。
   void kickArticle(AppStore store, String id) {
-    if (kIsWeb || !store.mediaPrefetchEnabled) return;
+    if (kIsWeb || (!store.imagePreload && !store.videoPrefetch)) return;
     _articlePending = id;
     if (_articleRunning) return;
     _articleRunning = true;
@@ -72,8 +71,7 @@ class MediaPrefetch {
       while (_articlePending != null) {
         final id = _articlePending!;
         _articlePending = null;
-        if (!store.mediaPrefetchEnabled) break;
-        if (!imageDiskCache.ready) break;
+        if (!store.imagePreload && !store.videoPrefetch) break;
         await _articleRound(store, id);
       }
     } catch (e) {
@@ -99,13 +97,16 @@ class MediaPrefetch {
         holder,
         articleLink: a.link,
       );
+      final wantImages = store.imagePreload && imageDiskCache.ready;
       for (final b in blocks) {
         if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
-          _enqueueImage(b.imageUrl);
+          if (wantImages) _enqueueImage(b.imageUrl, trigger: 'preload');
         } else if (b.kind == BlockKind.video && b.video != null) {
           final ref = b.video!;
-          if (ref.posterUrl.isNotEmpty) _enqueueImage(ref.posterUrl);
-          if (!ref.playable) continue;
+          if (wantImages && ref.posterUrl.isNotEmpty) {
+            _enqueueImage(ref.posterUrl, trigger: 'preload');
+          }
+          if (!store.videoPrefetch || !ref.playable) continue;
           if (seen.add('${ref.provider.name}:${ref.id}')) videos.add(ref);
         }
       }
@@ -117,7 +118,7 @@ class MediaPrefetch {
         for (final group in bySource.values)
           () async {
             for (final ref in group) {
-              if (!store.mediaPrefetchEnabled) return;
+              if (!store.videoPrefetch) return;
               if (_articlePending != null) return;
               await _fetchVideo(store, ref);
             }
@@ -133,7 +134,7 @@ class MediaPrefetch {
       await imageDiskCache.init();
       while (_pending) {
         _pending = false;
-        if (!store.mediaPrefetchEnabled) break;
+        if (!store.imagePrefetch) break;
         if (!imageDiskCache.ready) {
           debugPrint('skip, 图片磁盘缓存不可用, 跳过媒体预取');
           break;
@@ -155,7 +156,7 @@ class MediaPrefetch {
     int? cursor;
     try {
       while (true) {
-        if (!store.mediaPrefetchEnabled) return;
+        if (!store.imagePrefetch) return;
         if (!videoCache.allowCellular && await videoCache.isMetered()) {
           debugPrint('skip, 蜂窝网络跳过媒体预取, articles: $articles');
           return;
@@ -190,11 +191,15 @@ class MediaPrefetch {
     }
   }
 
-  bool _enqueueImage(String rawUrl) {
+  bool _enqueueImage(String rawUrl, {String trigger = 'prefetch'}) {
     final url = resolveImageTierUrl(rawUrl, RssImageTier.display);
     if (!url.startsWith('http')) return false;
     if (imageDiskCache.filePathFor(url) != null) return false;
-    imageDiskCache.enqueue(url, headers: imageRequestHeaders(url));
+    imageDiskCache.enqueue(
+      url,
+      headers: imageRequestHeaders(url),
+      trigger: trigger,
+    );
     return true;
   }
 
@@ -232,7 +237,14 @@ class MediaPrefetch {
       );
       deleteBiliManifest(stream.manifestPath);
       final spec = stream.cache;
-      if (spec != null) videoCache.enqueue(spec);
+      if (spec != null && spec.big) {
+        debugPrint(
+          'skip, 大视频不预下载, key: $key, '
+          'durationMs: ${spec.durationMs}, sizeBytes: ${spec.sizeBytes}',
+        );
+      } else if (spec != null) {
+        videoCache.enqueue(spec.withTrigger('prefetch'));
+      }
       _videoAttempted.add(key);
       _failStreak.remove(source);
       return true;

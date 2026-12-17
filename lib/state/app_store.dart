@@ -15,6 +15,7 @@ import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
+import '../data/traffic_log.dart';
 import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
 import '../ui/image_fallback.dart';
@@ -78,7 +79,9 @@ class AppStore extends ChangeNotifier {
   static const videoAutoplayKey = 'video.autoplay';
   static const videoPreloadKey = 'video.preload';
   static const videoPreloadLimitKey = 'video.preloadLimit';
-  static const mediaPrefetchKey = 'media.prefetch';
+  static const imagePrefetchKey = 'image.prefetch';
+  static const imagePreloadKey = 'image.preload';
+  static const videoPrefetchKey = 'video.prefetch';
   static const mediaCacheCellularKey = 'media.cacheCellular';
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
@@ -125,7 +128,9 @@ class AppStore extends ChangeNotifier {
   bool videoAutoplay = false;
   bool videoPreload = true;
   int videoPreloadLimit = videoPreloadDefaultLimit;
-  bool mediaPrefetchEnabled = true;
+  bool imagePrefetch = false;
+  bool imagePreload = true;
+  bool videoPrefetch = false;
   bool mediaCacheCellular = false;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
@@ -287,8 +292,9 @@ class AppStore extends ChangeNotifier {
         (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
                 videoPreloadDefaultLimit)
             .clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
-    mediaPrefetchEnabled =
-        (await db.readSetting(mediaPrefetchKey)) != 'false';
+    imagePrefetch = (await db.readSetting(imagePrefetchKey)) == 'true';
+    imagePreload = (await db.readSetting(imagePreloadKey)) != 'false';
+    videoPrefetch = (await db.readSetting(videoPrefetchKey)) == 'true';
     mediaCacheCellular =
         (await db.readSetting(mediaCacheCellularKey)) == 'true';
     videoCache.client = httpClient;
@@ -298,6 +304,7 @@ class AppStore extends ChangeNotifier {
     imageDiskCache.allowCellular = mediaCacheCellular;
     imageDiskCache.meteredProbe = videoCache.isMetered;
     unawaited(imageDiskCache.init());
+    unawaited(trafficLog.init());
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
     videoVolume = _clampScale(
@@ -1104,6 +1111,7 @@ class AppStore extends ChangeNotifier {
       _startPollTimer();
     } else {
       _stopPollTimer();
+      unawaited(trafficLog.flush());
     }
   }
 
@@ -1620,10 +1628,24 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setMediaPrefetch(bool enabled) async {
-    mediaPrefetchEnabled = enabled;
-    await db.writeSetting(mediaPrefetchKey, '$enabled');
+  Future<void> setImagePrefetch(bool enabled) async {
+    imagePrefetch = enabled;
+    await db.writeSetting(imagePrefetchKey, '$enabled');
     if (enabled) mediaPrefetch.kick(this);
+    _safeNotify();
+  }
+
+  Future<void> setImagePreload(bool enabled) async {
+    imagePreload = enabled;
+    await db.writeSetting(imagePreloadKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoPrefetch(bool enabled) async {
+    videoPrefetch = enabled;
+    await db.writeSetting(videoPrefetchKey, '$enabled');
+    final id = selectedArticleId;
+    if (enabled && id != null) mediaPrefetch.kickArticle(this, id);
     _safeNotify();
   }
 
@@ -1820,6 +1842,7 @@ class AppStore extends ChangeNotifier {
     _unreadSub?.cancel();
     _starredSub?.cancel();
     historySync.dispose();
+    unawaited(trafficLog.close());
     httpClient.close();
     super.dispose();
   }

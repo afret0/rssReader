@@ -148,7 +148,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       widget.images[next].fullUrl,
       RssImageTier.full,
     );
-    imageDiskCache.enqueue(url, headers: imageRequestHeaders(url));
+    imageDiskCache.enqueue(
+      url,
+      headers: imageRequestHeaders(url),
+      trigger: 'gallery',
+    );
   }
 
   void _onPage(int i) {

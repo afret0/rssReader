@@ -542,46 +542,79 @@ class _SettingsPageState extends State<SettingsPage> {
             contentPadding: EdgeInsets.zero,
           ),
         if (!kIsWeb) ...[
+          _subHeading(context, '图片'),
           SwitchListTile(
             title: Text(
-              '自动下载图片和视频',
+              '预下载',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '刷新后下载未读文章的图片，打开文章时下载该篇的图片和视频',
+              '刷新后在后台把全部未读文章的图片下好，没打开的文章也下（更费流量）',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
-            value: store.mediaPrefetchEnabled,
-            onChanged: store.setMediaPrefetch,
+            value: store.imagePrefetch,
+            onChanged: store.setImagePrefetch,
             contentPadding: EdgeInsets.zero,
           ),
           SwitchListTile(
             title: Text(
-              '手机流量也下载',
+              '预加载',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '关闭时只在 Wi-Fi 下自动下载；在线观看不受影响',
+              '打开文章就把该篇正文图下好（正文用缩小档，点开画廊才取原图，并顺带预取下一张原图）',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
-            value: store.mediaCacheCellular,
-            onChanged: store.setMediaCacheCellular,
+            value: store.imagePreload,
+            onChanged: store.setImagePreload,
+            contentPadding: EdgeInsets.zero,
+          ),
+          _row(
+            context,
+            '图片缓存',
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_cacheSize(_imageCacheBytes)}（上限 20GB，超限删最旧）',
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _clearingImageCache ? null : _clearImageCache,
+                  child: const Text('清理'),
+                ),
+              ],
+            ),
+          ),
+          _subHeading(context, '视频'),
+          SwitchListTile(
+            title: Text(
+              '预下载',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '打开文章就把该篇视频整片下好；超过 2 分钟或 50MB 的大视频跳过（更费流量）',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.videoPrefetch,
+            onChanged: store.setVideoPrefetch,
             contentPadding: EdgeInsets.zero,
           ),
           SwitchListTile(
             title: Text(
-              '视频提前下好',
+              '预加载',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '视频滚进屏幕就整片下好，点播放不用等；关掉自动下载也生效',
+              '视频滚进屏幕就提前下好；大视频只下前 60 秒，播放时看到哪下到哪并提前 60 秒',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.videoPreload,
             onChanged: store.setVideoPreload,
             contentPadding: EdgeInsets.zero,
           ),
-          if (store.videoPreload)
+          if (store.videoPreload || store.videoPrefetch)
             _slider(
               context,
               '同时下载数',
@@ -611,23 +644,18 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
-          _row(
-            context,
-            '图片缓存',
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${_cacheSize(_imageCacheBytes)}（上限 20GB，超限删最旧）',
-                    style: TextStyle(fontSize: 13, color: t.ink),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _clearingImageCache ? null : _clearImageCache,
-                  child: const Text('清理'),
-                ),
-              ],
+          SwitchListTile(
+            title: Text(
+              '手机流量也下载',
+              style: TextStyle(fontSize: 13, color: t.ink),
             ),
+            subtitle: Text(
+              '统管上面的图片与视频；关闭时只在 Wi-Fi 下自动下载，在线观看不受影响',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.mediaCacheCellular,
+            onChanged: store.setMediaCacheCellular,
+            contentPadding: EdgeInsets.zero,
           ),
         ],
         _row(
@@ -911,6 +939,24 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: RssSpacing.md),
             ...children,
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _subHeading(BuildContext context, String title) {
+    final t = inkOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: RssSpacing.sm,
+        bottom: RssSpacing.xs,
+      ),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: t.inkMuted,
         ),
       ),
     );

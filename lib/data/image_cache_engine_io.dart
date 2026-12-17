@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import 'image_cache.dart';
+import 'traffic_log.dart';
 
 class ImageDiskCache {
   http.Client? _client;
@@ -21,6 +22,9 @@ class ImageDiskCache {
   int capBytes = imageCacheCapBytes;
 
   final _index = <String>{};
+  final _downloaded = <String, String>{};
+  final _used = <String>{};
+  final _hitLogged = <String>{};
   final _queue = <_ImageJob>[];
   final _queued = <String>{};
   final _active = <String>{};
@@ -45,7 +49,16 @@ class ImageDiskCache {
     if (!_ready || dir == null) return null;
     final hash = hashOf(url);
     if (!_index.contains(hash)) return null;
+    _used.add(hash);
+    if (_hitLogged.add(hash)) {
+      trafficLog.hit(source: sourceOf(url), kind: 'image', trigger: 'view');
+    }
     return '${dir.path}/ic_$hash';
+  }
+
+  static String sourceOf(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host.isEmpty ? 'other' : host;
   }
 
   Future<void> init() {
@@ -73,7 +86,11 @@ class ImageDiskCache {
     }
   }
 
-  void enqueue(String url, {Map<String, String>? headers}) {
+  void enqueue(
+    String url, {
+    Map<String, String>? headers,
+    String trigger = 'view',
+  }) {
     if (!_ready || !url.startsWith('http')) return;
     final hash = hashOf(url);
     if (_index.contains(hash) ||
@@ -82,7 +99,9 @@ class ImageDiskCache {
       return;
     }
     _queued.add(hash);
-    _queue.add(_ImageJob(url: url, hash: hash, headers: headers));
+    _queue.add(
+      _ImageJob(url: url, hash: hash, headers: headers, trigger: trigger),
+    );
     _drain();
   }
 
@@ -110,7 +129,8 @@ class ImageDiskCache {
     final epoch = _epoch;
     try {
       if (startGap > Duration.zero) await Future.delayed(startGap);
-      if (!allowCellular && await _metered()) {
+      final metered = await _metered();
+      if (!allowCellular && metered) {
         debugPrint('skip, 蜂窝网络不缓存图片, url: ${job.url}');
         return;
       }
@@ -124,6 +144,14 @@ class ImageDiskCache {
       }
       await tmp.rename('${dir.path}/ic_${job.hash}');
       _index.add(job.hash);
+      _downloaded[job.hash] = sourceOf(job.url);
+      trafficLog.add(
+        source: sourceOf(job.url),
+        kind: 'image',
+        trigger: job.trigger,
+        bytes: bytes,
+        metered: metered,
+      );
       _totalBytes += bytes;
       _writesSinceCheck++;
       if (_writesSinceCheck >= imageCacheCapCheckEvery ||
@@ -175,6 +203,7 @@ class ImageDiskCache {
   void touch(String url) {
     final path = filePathFor(url);
     if (path == null) return;
+    _used.add(hashOf(url));
     unawaited(
       File(path).setLastModified(DateTime.now()).then((_) {}, onError: (_) {}),
     );
@@ -216,6 +245,10 @@ class ImageDiskCache {
         if (_active.contains(f.hash)) continue;
         total -= f.bytes;
         _index.remove(f.hash);
+        final src = _downloaded[f.hash];
+        if (src != null && !_used.contains(f.hash)) {
+          trafficLog.waste(source: src, kind: 'image', bytes: f.bytes);
+        }
         await _deleteQuiet(File('${dir.path}/ic_${f.hash}'));
         deleted++;
       }
@@ -257,6 +290,9 @@ class ImageDiskCache {
         deleted++;
       }
       _index.clear();
+      _downloaded.clear();
+      _used.clear();
+      _hitLogged.clear();
       _totalBytes = 0;
       debugPrint('done, 清空图片缓存, deleted: $deleted');
     } catch (e) {
@@ -275,7 +311,13 @@ class _ImageJob {
   final String url;
   final String hash;
   final Map<String, String>? headers;
-  const _ImageJob({required this.url, required this.hash, this.headers});
+  final String trigger;
+  const _ImageJob({
+    required this.url,
+    required this.hash,
+    this.headers,
+    this.trigger = 'view',
+  });
 }
 
 ImageDiskCache? imageDiskCacheOverride;

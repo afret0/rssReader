@@ -9,7 +9,9 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
+import 'traffic_log.dart';
 import 'video_cache.dart';
+import 'video_partial.dart';
 
 class _CacheEntry {
   final String hash;
@@ -41,11 +43,17 @@ class VideoCache {
   final _active = <String, Future<void>>{};
   final _activeBySource = <String, int>{};
   final _ready = <String>{};
+  final _downloaded = <String, String>{};
+  final _used = <String>{};
+  final _hitLogged = <String>{};
   Future<Directory>? _dir;
   int _epoch = 0;
   bool lastMetered = false;
 
-  set client(http.Client? client) => _client = client;
+  set client(http.Client? client) {
+    _client = client;
+    videoPartial.client = client;
+  }
 
   http.Client get _http => _client ?? (_own ??= http.Client());
 
@@ -59,6 +67,9 @@ class VideoCache {
       final dir = Directory('$base/video_cache');
       if (!await dir.exists()) await dir.create(recursive: true);
       _dir = Future.value(dir);
+      videoPartial.useDir(dir);
+      videoPartial.client = _client;
+      videoPartial.meteredProbe = isMetered;
       return dir;
     } catch (e) {
       _dir = null;
@@ -85,6 +96,7 @@ class VideoCache {
         final entry = await _readEntry(dir, hash);
         if (entry == null) return null;
         await _touch(dir, entry);
+        _markUsed(entry);
         return _hitOf(dir, entry);
       }
       _CacheEntry? best;
@@ -99,12 +111,24 @@ class VideoCache {
       }
       if (best == null) return null;
       await _touch(dir, best);
+      _markUsed(best);
       return _hitOf(dir, best);
     } catch (e) {
       debugPrint(
         'fail, 查视频缓存失败, key: $videoKey, quality: $quality, err: $e',
       );
       return null;
+    }
+  }
+
+  void _markUsed(_CacheEntry entry) {
+    _used.add(entry.hash);
+    if (_hitLogged.add(entry.hash)) {
+      trafficLog.hit(
+        source: sourceOf(entry.videoKey),
+        kind: 'video',
+        trigger: 'play',
+      );
     }
   }
 
@@ -120,6 +144,7 @@ class VideoCache {
     if (!await sidecar.exists()) return null;
     final raw = jsonDecode(await sidecar.readAsString());
     if (raw is! Map) return null;
+    if (raw['partial'] == true) return null;
     final roles = (raw['roles'] as List? ?? const []).whereType<String>().toList();
     if (roles.isEmpty) return null;
     final dash = raw['dash'] == true;
@@ -177,10 +202,7 @@ class VideoCache {
     _drain();
   }
 
-  static String sourceOf(String videoKey) {
-    final i = videoKey.indexOf(':');
-    return i < 0 ? videoKey : videoKey.substring(0, i);
-  }
+  static String sourceOf(String videoKey) => videoSourceOf(videoKey);
 
   /// 并发按源站各算各的：b站 N + 抖音 N，风控是按站点算的。
   void _drain() {
@@ -208,6 +230,22 @@ class VideoCache {
     }
   }
 
+  Future<String?> streamUrl(VideoCacheSpec spec) async {
+    if (!spec.big || !spec.progressive) return null;
+    try {
+      await _cacheDir();
+      return await videoPartial.streamUrl(
+        spec,
+        hashOf(spec.videoKey, spec.quality),
+      );
+    } catch (e) {
+      debugPrint(
+        'fail, 大视频边播边缓存不可用, key: ${spec.videoKey}, err: $e',
+      );
+      return null;
+    }
+  }
+
   Future<void> idle() async {
     while (_active.isNotEmpty) {
       await Future.wait(_active.values.toList());
@@ -219,7 +257,8 @@ class VideoCache {
     final epoch = _epoch;
     try {
       final dir = await _cacheDir();
-      if (!allowCellular && await _metered()) {
+      final metered = await _metered();
+      if (!allowCellular && metered) {
         debugPrint(
           'skip, 蜂窝网络不缓存视频, key: ${spec.videoKey}, '
           'quality: ${spec.quality}, allowCellular: $allowCellular',
@@ -230,11 +269,30 @@ class VideoCache {
         _ready.add(hash);
         return;
       }
+      if (spec.big && spec.progressive) {
+        final head = await videoPartial.downloadHead(spec, hash);
+        _downloaded[hash] = sourceOf(spec.videoKey);
+        debugPrint(
+          'done, 大视频只缓存头部, key: ${spec.videoKey}, '
+          'quality: ${spec.quality}, head: $head, '
+          'durationMs: ${spec.durationMs}, sizeBytes: ${spec.sizeBytes}',
+        );
+        await enforceCap();
+        return;
+      }
       var total = 0;
       for (final part in spec.parts) {
         final name = _partName(hash, part.role);
         final tmp = File('${dir.path}/$name.part');
-        total += await _download(part.urls, spec.headers, tmp, epoch);
+        total += await _download(
+          part.urls,
+          spec.headers,
+          tmp,
+          epoch,
+          source: sourceOf(spec.videoKey),
+          trigger: spec.trigger,
+          metered: metered,
+        );
         await tmp.rename('${dir.path}/$name');
       }
       if (epoch != _epoch) throw VideoCacheException('cache cleared');
@@ -264,6 +322,7 @@ class VideoCache {
         }),
       );
       _ready.add(hash);
+      _downloaded[hash] = sourceOf(spec.videoKey);
       debugPrint(
         'done, 视频缓存落盘, key: ${spec.videoKey}, quality: ${spec.quality}, '
         'bytes: $total, parts: ${spec.parts.length}, '
@@ -271,9 +330,11 @@ class VideoCache {
       );
       await enforceCap();
     } catch (e) {
-      try {
-        await _deleteHash(await _cacheDir(), hash, partial: true);
-      } catch (_) {}
+      if (!(spec.big && spec.progressive)) {
+        try {
+          await _deleteHash(await _cacheDir(), hash, partial: true);
+        } catch (_) {}
+      }
       if (epoch != _epoch) return;
       debugPrint(
         'fail, 视频缓存失败, key: ${spec.videoKey}, quality: ${spec.quality}, '
@@ -286,8 +347,11 @@ class VideoCache {
     List<String> urls,
     Map<String, String> headers,
     File out,
-    int epoch,
-  ) async {
+    int epoch, {
+    required String source,
+    required String trigger,
+    required bool metered,
+  }) async {
     Object? last;
     for (final url in urls) {
       IOSink? sink;
@@ -314,6 +378,13 @@ class VideoCache {
           last = 'empty body';
           continue;
         }
+        trafficLog.add(
+          source: source,
+          kind: 'video',
+          trigger: trigger,
+          bytes: bytes,
+          metered: metered,
+        );
         return bytes;
       } catch (e) {
         last = e;
@@ -328,6 +399,7 @@ class VideoCache {
     try {
       final dir = await _cacheDir();
       final groups = <String, ({int bytes, DateTime at})>{};
+      final partial = await _partialBytes(dir);
       var total = 0;
       await for (final f in dir.list()) {
         if (f is! File) continue;
@@ -336,10 +408,13 @@ class VideoCache {
         if (name.length < 43) continue;
         final hash = name.substring(3, 43);
         final stat = await f.stat();
-        total += stat.size;
+        final size = name == 'vc_$hash.mp4' && partial.containsKey(hash)
+            ? partial[hash]!
+            : stat.size;
+        total += size;
         final cur = groups[hash];
         groups[hash] = (
-          bytes: (cur?.bytes ?? 0) + stat.size,
+          bytes: (cur?.bytes ?? 0) + size,
           at: cur == null || stat.modified.isBefore(cur.at)
               ? stat.modified
               : cur.at,
@@ -353,6 +428,7 @@ class VideoCache {
         if (total <= capBytes) break;
         if (_active.containsKey(hash)) continue;
         total -= groups[hash]!.bytes;
+        await _logWaste(dir, hash, groups[hash]!.bytes);
         await _deleteHash(dir, hash, partial: true);
         _ready.remove(hash);
         deleted.add(hash);
@@ -366,11 +442,20 @@ class VideoCache {
     }
   }
 
+  Future<void> _logWaste(Directory dir, String hash, int bytes) async {
+    final src = _downloaded[hash];
+    if (src == null || _used.contains(hash) || videoPartial.servedOf(hash)) {
+      return;
+    }
+    trafficLog.waste(source: src, kind: 'video', bytes: bytes);
+  }
+
   Future<void> _deleteHash(
     Directory dir,
     String hash, {
     required bool partial,
   }) async {
+    await videoPartial.forget(hash);
     await for (final f in dir.list()) {
       if (f is! File) continue;
       final name = f.uri.pathSegments.last;
@@ -382,12 +467,37 @@ class VideoCache {
     }
   }
 
+  Future<Map<String, int>> _partialBytes(Directory dir) async {
+    final out = <String, int>{};
+    await for (final f in dir.list()) {
+      if (f is! File) continue;
+      final name = f.uri.pathSegments.last;
+      if (!name.startsWith('vc_') || !name.endsWith('.json')) continue;
+      if (name.length < 43) continue;
+      final hash = name.substring(3, 43);
+      final idx = await videoPartial.readIndex(hash);
+      if (idx == null || idx['partial'] != true) continue;
+      out[hash] = VideoPartialCache.cachedBytesOf(idx);
+    }
+    return out;
+  }
+
   Future<int> bytes() async {
     try {
       final dir = await _cacheDir();
+      final partial = await _partialBytes(dir);
       var total = 0;
       await for (final f in dir.list()) {
-        if (f is File) total += (await f.stat()).size;
+        if (f is! File) continue;
+        final name = f.uri.pathSegments.last;
+        if (name.startsWith('vc_') &&
+            name.endsWith('.mp4') &&
+            name.length >= 43 &&
+            partial.containsKey(name.substring(3, 43))) {
+          total += partial[name.substring(3, 43)]!;
+          continue;
+        }
+        total += (await f.stat()).size;
       }
       return total;
     } catch (e) {
@@ -411,6 +521,10 @@ class VideoCache {
         } catch (_) {}
       }
       _ready.clear();
+      _downloaded.clear();
+      _used.clear();
+      _hitLogged.clear();
+      await videoPartial.close();
       debugPrint('done, 清空视频缓存, deleted: $deleted');
     } catch (e) {
       debugPrint('fail, 清空视频缓存失败, err: $e');

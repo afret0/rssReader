@@ -23,7 +23,11 @@ class ImageDiskCache {
 
   String? filePathFor(String url) => null;
   Future<void> init() async {}
-  void enqueue(String url, {Map<String, String>? headers}) {}
+  void enqueue(
+    String url, {
+    Map<String, String>? headers,
+    String trigger = 'view',
+  }) {}
   Future<void> idle() async {}
   void touch(String url) {}
   Future<void> evict(String url) async {}

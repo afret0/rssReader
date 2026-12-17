@@ -3704,6 +3704,8 @@ void main() {
       expect(store.videoPreload, isTrue);
       expect(store.videoPreloadLimit, 2);
       expect(store.mediaCacheCellular, isFalse);
+      expect(store.videoPrefetch, isFalse);
+      expect(store.imagePrefetch, isFalse);
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
         fakePlatform.createdSources,

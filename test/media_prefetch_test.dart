@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/image_cache_engine.dart';
+import 'package:rss_reader/data/traffic_log.dart';
 import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/media_prefetch.dart';
@@ -30,6 +31,8 @@ void main() {
   late List<String> requests;
   var goneIds = <String>{};
   var failIds = <String>{};
+  var biliTimelength = 0;
+  late TrafficLog log;
 
   Future<void> seedArticle(
     String id,
@@ -56,7 +59,10 @@ void main() {
     requests = [];
     goneIds = {};
     failIds = {};
+    biliTimelength = 0;
     dir = Directory.systemTemp.createTempSync('rss_prefetch_test');
+    log = TrafficLog()..dirOverride = dir.path;
+    trafficLogOverride = log;
     videos = VideoCache()..dirOverride = '${dir.path}/v';
     images = ImageDiskCache()
       ..dirOverride = dir.path
@@ -91,8 +97,9 @@ void main() {
             'code': 0,
             'data': {
               'quality': 64,
+              'timelength': biliTimelength,
               'durl': [
-                {'url': 'https://cdn.example/bili.mp4'},
+                {'url': 'https://cdn.example/bili.mp4', 'size': 4},
               ],
             },
           })),
@@ -107,6 +114,8 @@ void main() {
     db = AppDb(NativeDatabase.memory());
     store = AppStore(db, httpClient: client);
     await store.init();
+    store.imagePrefetch = true;
+    store.videoPrefetch = true;
     await db.insertFeed(
       FeedsCompanion.insert(
         id: 'f1',
@@ -128,6 +137,8 @@ void main() {
     videoCacheOverride = null;
     imageDiskCacheOverride = null;
     mediaPrefetchOverride = null;
+    await log.close();
+    trafficLogOverride = null;
     dir.deleteSync(recursive: true);
   });
 
@@ -159,6 +170,35 @@ void main() {
     expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
     expect(images.filePathFor('https://img.example/a3.jpg'), isNotNull);
     expect(images.filePathFor('https://img.example/p2.jpg'), isNull);
+  });
+
+  test('big videos are skipped by prefetch', () async {
+    biliTimelength = 600000;
+    await seedArticle(
+      'mf-1',
+      'https://www.bilibili.com/video/BV1big',
+      '<iframe src="//player.bilibili.com/player.html?bvid=BV1big"></iframe>',
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    expect(requests.where((r) => r.contains('cdn.example/bili.mp4')), isEmpty);
+    expect(await videos.lookup('bilibili:BV1big'), isNull);
+  });
+
+  test('traffic log separates refresh prefetch from article preload', () async {
+    await seedArticle(
+      'mf-1',
+      'https://example.com/post',
+      '<img src="https://img.example/a1.jpg"/>'
+      '<img src="https://img.example/a2.jpg"/>',
+    );
+    await prefetch.run(store);
+    await images.idle();
+    await prefetch.runArticle(store, 'mf-1');
+    await images.idle();
+    final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
+    expect(rows['image|img.example|prefetch'], [6, 2, 0, 0, 0, 0]);
+    expect(rows.containsKey('image|img.example|preload'), isFalse);
   });
 
   test('only the current article prefetches videos', () async {
@@ -264,12 +304,57 @@ void main() {
     expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
   });
 
-  test('prefetch toggle off skips the scan', () async {
-    await store.setMediaPrefetch(false);
+  test('image prefetch toggle off skips the unread scan', () async {
+    await store.setImagePrefetch(false);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.run(store);
-    await prefetch.runArticle(store, 'mf-1');
     expect(requests, isEmpty);
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+  });
+
+  test('image preload off stops article images but keeps video prefetch', () async {
+    await store.setImagePreload(false);
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNull);
+  });
+
+  test('video prefetch off stops article videos but keeps image preload', () async {
+    store.videoPrefetch = false;
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:111'), isNull);
+    expect(requests.where((r) => r.contains('video_id=v1')), isEmpty);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+  });
+
+  test('both article switches off skip the round entirely', () async {
+    await store.setImagePreload(false);
+    store.videoPrefetch = false;
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(requests, isEmpty);
+  });
+
+  test('switch defaults are prefetch off and preload on', () async {
+    final fresh = AppStore(AppDb(NativeDatabase.memory()), httpClient: MockClient((_) async => http.Response('', 400)));
+    await fresh.init();
+    expect(fresh.imagePrefetch, isFalse);
+    expect(fresh.videoPrefetch, isFalse);
+    expect(fresh.imagePreload, isTrue);
+    expect(fresh.videoPreload, isTrue);
+    fresh.dispose();
+    await fresh.db.close();
   });
 
   test('resolve pacing is per source, sources do not queue behind each other', () async {

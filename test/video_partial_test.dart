@@ -1,0 +1,208 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:rss_reader/data/traffic_log.dart';
+import 'package:rss_reader/data/video_cache.dart';
+import 'package:rss_reader/data/video_cache_engine.dart';
+import 'package:rss_reader/data/video_partial.dart';
+
+const _total = 200000;
+const _durationMs = 200000;
+const _head = 60000;
+
+VideoCacheSpec _big(String key, {String trigger = 'play'}) => VideoCacheSpec(
+  videoKey: key,
+  quality: 80,
+  parts: const [
+    VideoCachePart(role: videoCacheRoleMedia, urls: ['https://upos.example/v.mp4']),
+  ],
+  headers: const {'Referer': 'https://www.bilibili.com'},
+  durationMs: _durationMs,
+  sizeBytes: _total,
+  trigger: trigger,
+);
+
+Future<void> _waitBytes(String hash, int atLeast) async {
+  var got = 0;
+  for (var i = 0; i < 400; i++) {
+    got = await videoPartial.cachedBytes(hash);
+    if (got >= atLeast) return;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
+void main() {
+  late Directory tmp;
+  late TrafficLog log;
+  late List<int> body;
+  late List<String> ranges;
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('rss_video_partial_test');
+    log = TrafficLog()..dirOverride = tmp.path;
+    await log.init();
+    trafficLogOverride = log;
+    body = List<int>.generate(_total, (i) => i % 251);
+    ranges = [];
+    HttpOverrides.global = null;
+  });
+
+  tearDown(() async {
+    await videoPartial.close();
+    await log.close();
+    trafficLogOverride = null;
+    if (tmp.existsSync()) await tmp.delete(recursive: true);
+  });
+
+  VideoCache cache() => VideoCache()
+    ..dirOverride = tmp.path
+    ..client = MockClient((req) async {
+      final range = req.headers['range'] ?? '';
+      ranges.add(range);
+      final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+      if (m == null) return http.Response.bytes(List.filled(2048, 7), 200);
+      final start = int.parse(m[1]!);
+      final end = int.parse(m[2]!);
+      return http.Response.bytes(
+        body.sublist(start, end + 1),
+        206,
+        headers: {'content-range': 'bytes $start-$end/$_total'},
+      );
+    });
+
+  File dataFile(String key, int quality) => File(
+    '${tmp.path}/video_cache/${VideoPartialCache.dataName(VideoCache.hashOf(key, quality))}',
+  );
+
+  Future<({int status, List<int> bytes, String? contentRange})> get(
+    String url,
+    String range,
+  ) async {
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(HttpHeaders.rangeHeader, range);
+      final resp = await req.close();
+      final out = <int>[];
+      await for (final chunk in resp) {
+        out.addAll(chunk);
+      }
+      return (
+        status: resp.statusCode,
+        bytes: out,
+        contentRange: resp.headers.value(HttpHeaders.contentRangeHeader),
+      );
+    } finally {
+      client.close();
+    }
+  }
+
+  Map<String, List<int>> today() =>
+      log.snapshot()[TrafficLog.dayKey(DateTime.now())] ?? {};
+
+  Future<void> waitRow(String key, List<int> want) async {
+    for (var i = 0; i < 400; i++) {
+      final got = today()[key];
+      if (got != null && '$got' == '$want') return;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  test('big video preload caches only the head, never the whole file', () async {
+    final cache0 = cache();
+    cache0.enqueue(_big('bilibili:BV1', trigger: 'preload'));
+    await cache0.idle();
+
+    expect(ranges, ['bytes=0-${_head - 1}']);
+    expect(dataFile('bilibili:BV1', 80).lengthSync(), _head);
+    expect(await cache0.lookup('bilibili:BV1', quality: 80), isNull);
+    expect(today()['video|bilibili|preload'], [_head, 1, 0, 0, 0, 0]);
+  });
+
+  test('relay serves what is asked, reads ahead and logs watched bytes', () async {
+    final cache0 = cache();
+    final key = 'bilibili:BV2';
+    final hash = VideoCache.hashOf(key, 80);
+    cache0.enqueue(_big(key, trigger: 'preload'));
+    await cache0.idle();
+    ranges.clear();
+
+    final url = await cache0.streamUrl(_big(key));
+    expect(url, isNotNull);
+    final first = await get(url!, 'bytes=0-1023');
+    expect(first.status, 206);
+    expect(first.contentRange, 'bytes 0-1023/$_total');
+    expect(first.bytes, body.sublist(0, 1024));
+    expect(ranges.where((r) => r.startsWith('bytes=0-')), isEmpty);
+    await waitRow('video|bilibili|play', [0, 0, 1, 0, 1024, 0]);
+    expect(today()['video|bilibili|play'], [0, 0, 1, 0, 1024, 0]);
+
+    await _waitBytes(hash, _head + 1024);
+    await waitRow('video|bilibili|readahead', [1024, 1, 0, 0, 0, 0]);
+    expect(ranges, ['bytes=$_head-${_head + 1023}']);
+    expect(today()['video|bilibili|readahead'], [1024, 1, 0, 0, 0, 0]);
+
+    final seek = await get(url, 'bytes=100000-100099');
+    expect(seek.status, 206);
+    expect(seek.bytes, body.sublist(100000, 100100));
+    expect(ranges, contains('bytes=100000-100099'));
+    await waitRow('video|bilibili|play', [100, 1, 1, 0, 1124, 0]);
+    final play = today()['video|bilibili|play']!;
+    expect(play[0], 100);
+    expect(play[4], 1124);
+  });
+
+  test('partial cache shares the LRU pool and unwatched bytes count as waste', () async {
+    final cache0 = cache()..capBytes = 4096;
+    cache0.enqueue(_big('bilibili:BV3', trigger: 'preload'));
+    await cache0.idle();
+    expect(dataFile('bilibili:BV3', 80).existsSync(), isTrue);
+
+    cache0.enqueue(
+      const VideoCacheSpec(
+        videoKey: 'weibo:small',
+        quality: 720,
+        parts: [
+          VideoCachePart(
+            role: videoCacheRoleMedia,
+            urls: ['https://cdn.example/s.mp4'],
+          ),
+        ],
+      ),
+    );
+    await cache0.idle();
+
+    expect(dataFile('bilibili:BV3', 80).existsSync(), isFalse);
+    await waitRow('video|bilibili|evict', [0, 0, 0, _head, 0, 0]);
+    expect(today()['video|bilibili|evict']![3], greaterThanOrEqualTo(_head));
+  });
+
+  test('watched partial video is not counted as wasted traffic', () async {
+    final cache0 = cache()..capBytes = 4096;
+    final key = 'bilibili:BV4';
+    cache0.enqueue(_big(key, trigger: 'preload'));
+    await cache0.idle();
+    final url = await cache0.streamUrl(_big(key));
+    await get(url!, 'bytes=0-1023');
+    await _waitBytes(VideoCache.hashOf(key, 80), _head + 1024);
+
+    cache0.enqueue(
+      const VideoCacheSpec(
+        videoKey: 'weibo:small',
+        quality: 720,
+        parts: [
+          VideoCachePart(
+            role: videoCacheRoleMedia,
+            urls: ['https://cdn.example/s.mp4'],
+          ),
+        ],
+      ),
+    );
+    await cache0.idle();
+
+    expect(dataFile(key, 80).existsSync(), isFalse);
+    expect(today()['video|bilibili|evict'], isNull);
+  });
+}

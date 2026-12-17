@@ -21,6 +21,8 @@ class VideoCache {
 
   void enqueue(VideoCacheSpec spec) {}
 
+  Future<String?> streamUrl(VideoCacheSpec spec) async => null;
+
   Future<void> idle() async {}
 
   Future<void> enforceCap() async {}

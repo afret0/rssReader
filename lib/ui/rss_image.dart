@@ -317,6 +317,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
           imageDiskCache.enqueue(
             _activeUrl,
             headers: imageRequestHeaders(_activeUrl),
+            trigger: 'view',
           );
         }
         _reportNatural(child);

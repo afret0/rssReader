@@ -5,11 +5,46 @@ const videoPreloadMaxLimit = 5;
 const videoCacheHeadTimeout = Duration(seconds: 20);
 const videoCacheIdleTimeout = Duration(seconds: 30);
 
+const videoBigDurationMs = 2 * 60 * 1000;
+const videoBigBytes = 50 * 1024 * 1024;
+const videoHeadSeconds = 60;
+const videoReadAheadSeconds = 60;
+const videoHeadFallbackBytes = 10 * 1024 * 1024;
+
+bool videoIsBig({int? durationMs, int? sizeBytes}) =>
+    (durationMs != null && durationMs >= videoBigDurationMs) ||
+    (sizeBytes != null && sizeBytes >= videoBigBytes);
+
+int videoHeadBytes({required int totalBytes, int? durationMs}) {
+  if (totalBytes <= 0) return 0;
+  if (durationMs == null || durationMs <= 0) {
+    return totalBytes < videoHeadFallbackBytes
+        ? totalBytes
+        : videoHeadFallbackBytes;
+  }
+  final head = totalBytes * videoHeadSeconds * 1000 ~/ durationMs;
+  return head.clamp(1, totalBytes);
+}
+
+int videoReadAheadBytes({required int totalBytes, int? durationMs}) {
+  if (totalBytes <= 0) return 0;
+  if (durationMs == null || durationMs <= 0) {
+    return videoHeadFallbackBytes;
+  }
+  return (totalBytes * videoReadAheadSeconds * 1000 ~/ durationMs)
+      .clamp(1, totalBytes);
+}
+
 const videoCacheRoleMedia = 'media';
 const videoCacheRoleVideo = 'video';
 const videoCacheRoleAudio = 'audio';
 const videoCacheVideoToken = '{{video}}';
 const videoCacheAudioToken = '{{audio}}';
+
+String videoSourceOf(String videoKey) {
+  final i = videoKey.indexOf(':');
+  return i < 0 ? videoKey : videoKey.substring(0, i);
+}
 
 class VideoCacheQuality {
   final int id;
@@ -30,6 +65,9 @@ class VideoCacheSpec {
   final Map<String, String> headers;
   final String? manifestTemplate;
   final List<VideoCacheQuality> qualities;
+  final int? durationMs;
+  final int? sizeBytes;
+  final String trigger;
   const VideoCacheSpec({
     required this.videoKey,
     required this.quality,
@@ -37,7 +75,29 @@ class VideoCacheSpec {
     this.headers = const {},
     this.manifestTemplate,
     this.qualities = const [],
+    this.durationMs,
+    this.sizeBytes,
+    this.trigger = 'play',
   });
+
+  VideoCacheSpec withTrigger(String value) => VideoCacheSpec(
+    videoKey: videoKey,
+    quality: quality,
+    parts: parts,
+    headers: headers,
+    manifestTemplate: manifestTemplate,
+    qualities: qualities,
+    durationMs: durationMs,
+    sizeBytes: sizeBytes,
+    trigger: value,
+  );
+
+  bool get big =>
+      manifestTemplate == null &&
+      videoIsBig(durationMs: durationMs, sizeBytes: sizeBytes);
+
+  bool get progressive =>
+      manifestTemplate == null && parts.length == 1 && parts.first.urls.isNotEmpty;
 }
 
 class VideoCacheHit {
