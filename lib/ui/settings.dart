@@ -544,11 +544,11 @@ class _SettingsPageState extends State<SettingsPage> {
         if (!kIsWeb) ...[
           SwitchListTile(
             title: Text(
-              '拉取时预取媒体',
+              '自动下载图片和视频',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '拉到新文章后，后台把未读文章（含存量）的图片下载到本地；视频只预取你正在读的那篇，按源站各自限速取流防风控',
+              '刷新后下载未读文章的图片，打开文章时下载该篇的图片和视频',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.mediaPrefetchEnabled,
@@ -557,11 +557,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SwitchListTile(
             title: Text(
-              '蜂窝网络也缓存',
+              '手机流量也下载',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '默认只在 Wi-Fi 下后台缓存视频和图片；开启后用手机流量也缓存（在线播放不受影响）',
+              '关闭时只在 Wi-Fi 下自动下载；在线观看不受影响',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.mediaCacheCellular,
@@ -570,11 +570,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SwitchListTile(
             title: Text(
-              '视频预加载',
+              '视频提前下好',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；并发按源站各算各的（b站 2 + 抖音 2）；缓存上限 50GB，超限删最旧',
+              '视频滚进屏幕就整片下好，点播放不用等；关掉自动下载也生效',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.videoPreload,
@@ -584,12 +584,12 @@ class _SettingsPageState extends State<SettingsPage> {
           if (store.videoPreload)
             _slider(
               context,
-              '预加载并发（每源）',
+              '同时下载数',
               _preloadLimit,
               1,
               5,
               4,
-              '${_preloadLimit.round()} 个/源',
+              '每源 ${_preloadLimit.round()} 个',
               (v) => setState(() => _preloadLimit = v),
               (v) => store.setVideoPreloadLimit(v.round()),
             ),
@@ -600,7 +600,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 Expanded(
                   child: Text(
-                    _cacheSize(_videoCacheBytes),
+                    '${_cacheSize(_videoCacheBytes)}（上限 50GB，超限删最旧）',
                     style: TextStyle(fontSize: 13, color: t.ink),
                   ),
                 ),
@@ -618,7 +618,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 Expanded(
                   child: Text(
-                    '${_cacheSize(_imageCacheBytes)}（上限 20GB）',
+                    '${_cacheSize(_imageCacheBytes)}（上限 20GB，超限删最旧）',
                     style: TextStyle(fontSize: 13, color: t.ink),
                   ),
                 ),
