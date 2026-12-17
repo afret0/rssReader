@@ -318,6 +318,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - 部署：`/opt/rss/weibo_cookie.env`（umask 077，`WEIBO_COOKIES=<整串 cookie>`，须含 `SUB`/`SUBP`），compose rsshub `env_file` 引入（bili/douyin 先例）。**RSSHub 原生支持，无需路由补丁**：`config.weibo.cookies` 直接当 Cookie 头发给 m.weibo.cn；user 路由缓存键 `weibo:user:index:<uid>:<md5(cookies)>`，换 cookie 自动绕开旧缓存、**无需清 redis**。
 - Cookie 来源：集成浏览器扫码登录 weibo.com → CDP `Network.getAllCookies` 导出 weibo.com/weibo.cn 域 cookie（douyin 先例：`browserContext.cookies` 在集成浏览器不可用，只有 CDP 通）。**weibo.com 域的 SUB/SUBP 对 m.weibo.cn 直接生效**（passport 共享，实测 `api/config` login:true）。
 - 寿命 ≈30 天（`ALF`−`SSOLoginState`=2592000 秒）；过期症状 = 微博源红徽标、RSSHub 报 `Cookies expired. Please update WEIBO_COOKIES`（ok=-100）。重扫码导出、整串替换 env 值，`cd /opt/rss && docker compose up -d rsshub`，再对微博源逐个 `PUT /v1/feeds/<id>/refresh`。
+- **续期捷径（2026-12-17 实证）**：App 内扫码登录的 cookie（mac 本机 `~/Library/Application Support/com.afreto.rssReader/rss_reader.sqlite` settings 键 `weibo.cookie` 整串）可直接当服务器 `WEIBO_COOKIES` 用——miniblog 扫码拿的 weibo.cn 域 SUB 对 m.weibo.cn 同样生效（api/config login:true 验证后整串经 ssh stdin 写入 env，凭据不落 shell 历史），无需集成浏览器重扫码。App 里刚扫过码时优先走这条。
 - env_file 格式坑同 douyin：值无引号、**禁止 `. source`**（分号把 cookie 片段当命令执行），取值用 `sed -n 's/^WEIBO_COOKIES=//p'`。
 - Cookie 只放服务器与备份包，**不进 git、不写进本仓库任何文件**。
 
