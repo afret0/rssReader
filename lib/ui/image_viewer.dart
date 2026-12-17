@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/image_cache_engine.dart';
 import 'image_fallback.dart';
 import 'rss_image.dart';
 import 'swipe_back_scope.dart';
@@ -12,11 +13,13 @@ class ImageViewerPage extends StatefulWidget {
   final List<RssImageRef> images;
   final int initialIndex;
   final void Function(String url) onOpen;
+  final bool prefetchNext;
   const ImageViewerPage({
     super.key,
     required this.images,
     required this.initialIndex,
     required this.onOpen,
+    this.prefetchNext = true,
   });
 
   @override
@@ -137,13 +140,29 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     return (Offset.zero & box.size).contains(box.globalToLocal(globalPosition));
   }
 
-  Widget _fitWindow(Widget child) {
-    var node = child;
-    if (node is Semantics) node = node.child ?? node;
-    if (node is! RawImage) return child;
-    final image = node.image;
-    if (image == null || image.width <= 0 || image.height <= 0) return child;
-    return AspectRatio(aspectRatio: image.width / image.height, child: child);
+  void _prefetchNext(int index) {
+    if (!widget.prefetchNext) return;
+    final next = index + 1;
+    if (next >= widget.images.length) return;
+    final url = resolveImageTierUrl(
+      widget.images[next].fullUrl,
+      RssImageTier.full,
+    );
+    imageDiskCache.enqueue(url, headers: imageRequestHeaders(url));
+  }
+
+  void _onPage(int i) {
+    setState(() => _index = i);
+    _prefetchNext(i);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _prefetchNext(_index);
+    });
   }
 
   bool _tapHitsStrip(Offset globalPosition) {
@@ -200,7 +219,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                             ? const NeverScrollableScrollPhysics()
                             : null,
                         itemCount: widget.images.length,
-                        onPageChanged: (i) => setState(() => _index = i),
+                        onPageChanged: _onPage,
                         itemBuilder: (context, i) {
                           final ref = widget.images[i];
                           final zoomed = (_scales[i] ?? 1) > 1.01;
@@ -244,20 +263,23 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                                   child: RssFallbackImage(
                                     url: ref.fullUrl,
                                     fit: BoxFit.contain,
-                                    frameBuilder:
-                                        (context, child, frame, sync) =>
-                                            frame == null
-                                            ? child
-                                            : _fitWindow(child),
+                                    fitToWindow: true,
+                                    previewUrl: ref.url,
                                     loadingBuilder: (context, child, progress) {
                                       if (progress == null) return child;
-                                      return const SizedBox(
-                                        width: 28,
-                                        height: 28,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white54,
-                                        ),
+                                      return Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          child,
+                                          const SizedBox(
+                                            width: 28,
+                                            height: 28,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white54,
+                                            ),
+                                          ),
+                                        ],
                                       );
                                     },
                                     errorBuilder: (context, error, stack) =>

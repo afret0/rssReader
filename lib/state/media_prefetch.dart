@@ -25,6 +25,8 @@ class MediaPrefetch {
   bool _running = false;
   bool _pending = false;
   int _failStreak = 0;
+  bool _articleRunning = false;
+  String? _articlePending;
 
   void kick(AppStore store) {
     if (kIsWeb || !store.mediaPrefetchEnabled) return;
@@ -42,6 +44,78 @@ class MediaPrefetch {
     _pending = true;
     _running = true;
     await _runLoop(store);
+  }
+
+  /// 视频只预取当前正在读的这篇（用户 2026-12-18 拍板），图片仍全量未读。
+  void kickArticle(AppStore store, String id) {
+    if (kIsWeb || !store.mediaPrefetchEnabled) return;
+    _articlePending = id;
+    if (_articleRunning) return;
+    _articleRunning = true;
+    unawaited(_articleLoop(store));
+  }
+
+  Future<void> runArticle(AppStore store, String id) async {
+    if (_articleRunning) {
+      _articlePending = id;
+      return;
+    }
+    _articlePending = id;
+    _articleRunning = true;
+    await _articleLoop(store);
+  }
+
+  Future<void> _articleLoop(AppStore store) async {
+    try {
+      await imageDiskCache.init();
+      while (_articlePending != null) {
+        final id = _articlePending!;
+        _articlePending = null;
+        if (!store.mediaPrefetchEnabled) break;
+        if (!imageDiskCache.ready) break;
+        await _articleRound(store, id);
+      }
+    } catch (e) {
+      debugPrint('fail, 当前文章媒体预取失败, err: $e');
+    } finally {
+      _articleRunning = false;
+    }
+  }
+
+  Future<void> _articleRound(AppStore store, String id) async {
+    if (!videoCache.allowCellular && await videoCache.isMetered()) {
+      debugPrint('skip, 蜂窝网络跳过当前文章预取, id: $id');
+      return;
+    }
+    final a = await store.db.articleById(id);
+    if (a == null) return;
+    final holder = LinkCursorHolder();
+    final videos = <RssVideoRef>[];
+    final seen = <String>{};
+    try {
+      final blocks = parseHtmlBlocks(
+        a.contentHtml,
+        holder,
+        articleLink: a.link,
+      );
+      for (final b in blocks) {
+        if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
+          _enqueueImage(b.imageUrl);
+        } else if (b.kind == BlockKind.video && b.video != null) {
+          final ref = b.video!;
+          if (ref.posterUrl.isNotEmpty) _enqueueImage(ref.posterUrl);
+          if (!ref.playable) continue;
+          if (seen.add('${ref.provider.name}:${ref.id}')) videos.add(ref);
+        }
+      }
+      for (final ref in videos) {
+        if (!store.mediaPrefetchEnabled) break;
+        if (_articlePending != null) break;
+        await _fetchVideo(store, ref);
+      }
+    } finally {
+      holder.dispose();
+    }
   }
 
   Future<void> _runLoop(AppStore store) async {
@@ -66,8 +140,6 @@ class MediaPrefetch {
   Future<void> _scanRound(AppStore store) async {
     final sw = Stopwatch()..start();
     final holder = LinkCursorHolder();
-    final videos = <RssVideoRef>[];
-    final seenVideo = <String>{};
     var articles = 0;
     var images = 0;
     int? cursor;
@@ -91,27 +163,16 @@ class MediaPrefetch {
             if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
               if (_enqueueImage(b.imageUrl)) images++;
             } else if (b.kind == BlockKind.video && b.video != null) {
-              final ref = b.video!;
-              if (ref.posterUrl.isNotEmpty && _enqueueImage(ref.posterUrl)) {
-                images++;
-              }
-              if (!ref.playable) continue;
-              final key = '${ref.provider.name}:${ref.id}';
-              if (seenVideo.add(key)) videos.add(ref);
+              final poster = b.video!.posterUrl;
+              if (poster.isNotEmpty && _enqueueImage(poster)) images++;
             }
           }
         }
         cursor = page.last.publishedAt;
         await Future.delayed(Duration.zero);
       }
-      var fetched = 0;
-      for (final ref in videos) {
-        if (!store.mediaPrefetchEnabled) break;
-        if (await _fetchVideo(store, ref)) fetched++;
-      }
       debugPrint(
-        'done, 媒体预取扫描完成, articles: $articles, videos: ${videos.length}, '
-        'resolved: $fetched, images: $images, '
+        'done, 图片预取扫描完成, articles: $articles, images: $images, '
         'cost: ${sw.elapsedMilliseconds}ms',
       );
     } finally {

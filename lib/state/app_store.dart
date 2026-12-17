@@ -803,6 +803,7 @@ class AppStore extends ChangeNotifier {
     }
     if (scope.kind == ScopeKind.unread) _unreadReadStay.add(id);
     _safeNotify();
+    mediaPrefetch.kickArticle(this, id);
   }
 
   Future<void> _pushEntryStatus(int entryId, String status) async {

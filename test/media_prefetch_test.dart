@@ -92,6 +92,7 @@ void main() {
       ..videoGap = Duration.zero
       ..videoJitter = Duration.zero
       ..failCooldown = const Duration(milliseconds: 120);
+    mediaPrefetchOverride = prefetch;
   });
 
   tearDown(() async {
@@ -99,10 +100,11 @@ void main() {
     await db.close();
     videoCacheOverride = null;
     imageDiskCacheOverride = null;
+    mediaPrefetchOverride = null;
     dir.deleteSync(recursive: true);
   });
 
-  test('prefetch downloads unread videos and images, skips read articles', () async {
+  test('refresh scan caches unread images and posters, never videos', () async {
     await seedArticle(
       'mf-1',
       _douyinLink('111'),
@@ -125,22 +127,58 @@ void main() {
     await prefetch.run(store);
     await videos.idle();
     await images.idle();
-    expect(await videos.lookup('douyin:111'), isNotNull);
-    expect(await videos.lookup('douyin:222'), isNull);
-    expect(requests.where((r) => r.contains('video_id=v2')), isEmpty);
+    expect(requests.where((r) => r.contains('/aweme/v1/play')), isEmpty);
+    expect(await videos.lookup('douyin:111'), isNull);
     expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
     expect(images.filePathFor('https://img.example/a3.jpg'), isNotNull);
     expect(images.filePathFor('https://img.example/p2.jpg'), isNull);
   });
 
+  test('only the current article prefetches videos', () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+      publishedAt: 2,
+    );
+    await seedArticle(
+      'mf-2',
+      _douyinLink('222'),
+      _videoHtml('v2', 'https://img.example/p2.jpg'),
+      publishedAt: 1,
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(await videos.lookup('douyin:222'), isNull);
+    expect(requests.where((r) => r.contains('video_id=v2')), isEmpty);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+  });
+
+  test('opening an article kicks its own video prefetch', () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+    );
+    await store.reloadArticles();
+    await store.openArticle('mf-1');
+    for (var i = 0; i < 200 && await videos.lookup('douyin:111') == null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    await videos.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+  });
+
   test('second round dedupes attempted videos and cached images', () async {
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
-    await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
     await images.idle();
     final first = requests.length;
     expect(first, greaterThan(0));
-    await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
     await images.idle();
     expect(requests.length, first);
@@ -149,11 +187,11 @@ void main() {
   test('all lines 404 marks the video gone and skips it', () async {
     goneIds = {'v1'};
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
-    await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     expect(store.isVideoGone('douyin:111'), isTrue);
     expect(await videos.lookup('douyin:111'), isNull);
     final first = requests.length;
-    await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     expect(requests.length, first);
   });
 
@@ -168,7 +206,9 @@ void main() {
       );
     }
     final sw = Stopwatch()..start();
-    await prefetch.run(store);
+    for (var i = 1; i <= 4; i++) {
+      await prefetch.runArticle(store, 'mf-$i');
+    }
     await videos.idle();
     await images.idle();
     expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(120));
@@ -180,6 +220,7 @@ void main() {
     videos.meteredOverride = true;
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     expect(requests, isEmpty);
     expect(await videos.lookup('douyin:111'), isNull);
     expect(images.filePathFor('https://img.example/p1.jpg'), isNull);
@@ -189,7 +230,7 @@ void main() {
     videos.meteredOverride = true;
     await store.setMediaCacheCellular(true);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
-    await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
     await images.idle();
     expect(await videos.lookup('douyin:111'), isNotNull);
@@ -200,6 +241,7 @@ void main() {
     await store.setMediaPrefetch(false);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.run(store);
+    await prefetch.runArticle(store, 'mf-1');
     expect(requests, isEmpty);
   });
 

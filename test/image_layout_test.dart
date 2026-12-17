@@ -11,7 +11,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/image_viewer.dart';
 import 'package:rss_reader/ui/reader.dart';
@@ -999,6 +1002,196 @@ void main() {
     expect(tester.getSize(image), const Size(800, 600));
     expect(tester.getCenter(image), const Offset(400, 300));
     debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('gallery shows the cached display image until the original lands', (
+    tester,
+  ) async {
+    const display = 'https://x.example/preview-display.png';
+    const full = 'https://x.example/preview-full.png';
+    final small = await _png(tester, 200, 100);
+    final big = await _png(tester, 1200, 900);
+    final gated = _GatedClient(big);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      display: _FakeClient(small),
+      full: gated,
+    });
+    await _warm(tester, display);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [RssImageRef(url: display, fullUrl: full, tag: 'pv')],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    final preview = find.byWidgetPredicate(
+      (w) => w is RssFallbackImage && w.url == display,
+    );
+    expect(preview, findsOneWidget);
+    expect(tester.getSize(preview), const Size(800, 400));
+    await tester.runAsync(() async {
+      gated.gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pump();
+    expect(preview, findsNothing);
+    expect(tester.getSize(find.byType(RssFallbackImage)), const Size(800, 600));
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('gallery original is disk-cached and reopens without network', (
+    tester,
+  ) async {
+    final png = await _png(tester, 400, 200);
+    final dir = Directory.systemTemp.createTempSync('rss_gallery_disk');
+    final cache = ImageDiskCache()
+      ..dirOverride = dir.path
+      ..startGap = Duration.zero;
+    cache.client = MockClient((req) async => http.Response.bytes(png, 200));
+    imageDiskCacheOverride = cache;
+    await tester.runAsync(() => cache.init());
+    const full = 'https://x.example/gallery-disk-full.png';
+    Widget page() => MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: ImageViewerPage(
+        images: [RssImageRef(url: full, tag: 'gd')],
+        initialIndex: 0,
+        onOpen: (_) {},
+      ),
+    );
+
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await tester.pumpWidget(page());
+    await tester.pump();
+    for (var i = 0; i < 30 && cache.filePathFor(full) == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(cache.filePathFor(full), isNotNull);
+
+    await tester.pumpWidget(const SizedBox());
+    debugNetworkImageHttpClientProvider =
+        () => throw StateError('disk hit must not use network');
+    await tester.pumpWidget(page());
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(tester.widget<Image>(find.byType(Image)).image, isA<FileImage>());
+    debugNetworkImageHttpClientProvider = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('gallery prefetches the next original only', (tester) async {
+    final png = await _png(tester, 200, 100);
+    final dir = Directory.systemTemp.createTempSync('rss_gallery_next');
+    final requested = <String>[];
+    final cache = ImageDiskCache()
+      ..dirOverride = dir.path
+      ..startGap = Duration.zero;
+    cache.client = MockClient((req) async {
+      requested.add(req.url.toString());
+      return http.Response.bytes(png, 200);
+    });
+    imageDiskCacheOverride = cache;
+    await tester.runAsync(() => cache.init());
+    const a = 'https://x.example/next-a.png';
+    const b = 'https://x.example/next-b.png';
+    const c = 'https://x.example/next-c.png';
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: a, tag: 'na'),
+            RssImageRef(url: b, tag: 'nb'),
+            RssImageRef(url: c, tag: 'nc'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 30 && cache.filePathFor(b) == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(cache.filePathFor(b), isNotNull);
+    expect(requested, isNot(contains(c)));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 30 && cache.filePathFor(c) == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(cache.filePathFor(c), isNotNull);
+    debugNetworkImageHttpClientProvider = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('gallery next-original prefetch obeys the prefetch switch', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    final dir = Directory.systemTemp.createTempSync('rss_gallery_nopre');
+    final requested = <String>[];
+    final cache = ImageDiskCache()
+      ..dirOverride = dir.path
+      ..startGap = Duration.zero;
+    cache.client = MockClient((req) async {
+      requested.add(req.url.toString());
+      return http.Response.bytes(png, 200);
+    });
+    imageDiskCacheOverride = cache;
+    await tester.runAsync(() => cache.init());
+    const a = 'https://x.example/nopre-a.png';
+    const b = 'https://x.example/nopre-b.png';
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: a, tag: 'pa'),
+            RssImageRef(url: b, tag: 'pb'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+          prefetchNext: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 30 && cache.filePathFor(a) == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(cache.filePathFor(a), isNotNull);
+    expect(requested, [a]);
+    debugNetworkImageHttpClientProvider = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+    await tester.pump(const Duration(milliseconds: 20));
   });
 
   testWidgets('viewer double-tap zoom keeps image centered, again resets', (

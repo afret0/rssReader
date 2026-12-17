@@ -14,6 +14,16 @@ import 'image_fallback.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
 
+/// 按自然宽高比铺满可用空间（小图放大、大图缩小），盒 = 绘制矩形。
+Widget rssFitImageToWindow(Widget child) {
+  var node = child;
+  if (node is Semantics) node = node.child ?? node;
+  if (node is! RawImage) return child;
+  final image = node.image;
+  if (image == null || image.width <= 0 || image.height <= 0) return child;
+  return AspectRatio(aspectRatio: image.width / image.height, child: child);
+}
+
 class RssImageRef {
   final String url;
   final String fullUrl;
@@ -41,6 +51,10 @@ class RssFallbackImage extends StatefulWidget {
   final void Function(Size natural)? onNatural;
   final int? cacheWidth;
   final RssImageTier tier;
+
+  /// 原图解码前先顶这张（通常是已缓存的显示档），原图到了再换。
+  final String? previewUrl;
+  final bool fitToWindow;
   const RssFallbackImage({
     super.key,
     required this.url,
@@ -55,6 +69,8 @@ class RssFallbackImage extends StatefulWidget {
     this.onNatural,
     this.cacheWidth,
     this.tier = RssImageTier.full,
+    this.previewUrl,
+    this.fitToWindow = false,
   });
 
   @override
@@ -85,9 +101,9 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   }
 
   void _consultDisk() {
-    _diskPath = widget.tier == RssImageTier.display
-        ? imageDiskCache.filePathFor(_activeUrl)
-        : null;
+    _diskPath = widget.tier == RssImageTier.thumb
+        ? null
+        : imageDiskCache.filePathFor(_activeUrl);
     if (_diskPath != null) imageDiskCache.touch(_activeUrl);
   }
 
@@ -297,7 +313,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
         }
         if (firstFrame &&
             diskPath == null &&
-            widget.tier == RssImageTier.display) {
+            widget.tier != RssImageTier.thumb) {
           imageDiskCache.enqueue(
             _activeUrl,
             headers: imageRequestHeaders(_activeUrl),
@@ -305,8 +321,21 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
         }
         _reportNatural(child);
       }
-      return widget.frameBuilder?.call(context, child, frame, syncLoaded) ??
-          child;
+      if (frame == null &&
+          widget.previewUrl != null &&
+          resolveImageTierUrl(widget.previewUrl!, RssImageTier.display) !=
+              _activeUrl) {
+        return RssFallbackImage(
+          url: widget.previewUrl!,
+          tier: RssImageTier.display,
+          fit: BoxFit.contain,
+          fitToWindow: widget.fitToWindow,
+        );
+      }
+      final built =
+          widget.frameBuilder?.call(context, child, frame, syncLoaded) ?? child;
+      if (frame == null || !widget.fitToWindow) return built;
+      return rssFitImageToWindow(built);
     }
 
     Widget errorBuilder(BuildContext context, Object error, StackTrace? stack) {
