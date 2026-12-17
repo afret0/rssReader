@@ -65,7 +65,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `author_fill_trigger.sql` | entries 行级触发器（2026-12-18）：入库 author 空/RSSHub 占位邮箱时就地补订阅标题，新源零窗口；restore_config.sh 导入三表后重放（见「作者兜底」小节） |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
-| `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）、bilibili-video（完整简介+空间源视频地址链接）；镜像升级 hash 变要重打 |
+| `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档 + 热榜树洞过滤）、bilibili-video（完整简介+空间源视频地址链接）；镜像升级 hash 变要重打 |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
@@ -190,6 +190,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 验证手法：容器内跑 harness（`docker cp` 进 `/app/dist/` 借用真实 ofetch chunk + `setGlobalDispatcher(new ProxyAgent('http://127.0.0.1:1087'))`，跑完即删）——缺档 URL 换到 `.jpg.webp`、存在 URL 原样保留、content 替换正确；线上 feed 9 图全保留 mw600（探测真生效的反证）。冷启动全 feed 生成 2.3s ≪ Miniflux `HTTP_CLIENT_TIMEOUT=60`。
 - 存量回补：热榜窗口滚得快，失败文章出窗后永远不会被重拉，必须 SQL 回补。本次 140 个 distinct URL 探测（132 存在/2 换档/0 全死），2 条 entry `UPDATE entries SET content=…, changed_at=now()`（4279 换 `.jpg.webp`），设备增量同步自动带回。回补脚本模式：psql `encode(convert_to(content,'UTF8'),'base64')` 导出（去换行）→ 本机走 Clash HEAD 探测生成 SQL → `psql -f` 应用（服务器无 python3，别在 WSL 宿主跑 python）。**替换必须带右边界 `(?=["'])`**：`.jpg` 是 `.jpg.webp` 的前缀，裸 replace 会把 webp 变体二次追加后缀。
 - 运维同 douyin 补丁：改后清三层缓存（koa 响应层 + 路由键 + 重启清内存 LRU）；RSSHub 镜像升级 chunk hash 变要重打；nginx imgcache 里旧 404 只缓存 1 分钟自愈，无需清。
+- **热榜树洞过滤（2026-12-11 加）**：top handler 用 `s.data.filter(n=>n.post_id!==102312)` 滤掉树洞板块（102312 = 板块 map 里 treehole 的 postId），加过滤前的备份 `jandan-section-ChGbDL3S.mjs.bak-treehole`。**只拦新抓取、不删已入库旧文**：2026-12-18 用户报「树洞怎么又出来了」，实为 12-10 入库的屏蔽前存量（entry 6611）一直未读、当晚才翻到；12-11 之后入库树洞为 0，过滤正常。屏蔽前存量 32 篇（12-06~12-10，按「正文无 `<img>`」识别——树洞帖纯文本、热榜其余板块皆图帖）已按用户拍板 SQL 按 id 清单删除（feed 214 1019→987）。**App 增量同步无条目删除通道**：已缓存设备本地副本留到 90 天本地清理（都已读、不进未读列表），新设备直接干净；要全设备立即消失需给 App 加条目删除对账（未做）。
 
 ### 抖音博主：匿名被风控封死，登录 Cookie + 路由补丁解决（2026-12-07）
 
