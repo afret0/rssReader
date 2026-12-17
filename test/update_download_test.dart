@@ -243,7 +243,7 @@ void main() {
                 utf8.encode(jsonEncode(githubLatest)), 200);
           }
           final path = req.url.path;
-          if (path == '/updates/' || path == '/updates') {
+          if (path == '/updates/rssreader/' || path == '/updates/rssreader') {
             if (rootStatus != 200) return http.Response('', rootStatus);
             return http.Response.bytes(
                 utf8.encode(jsonEncode({'paths': rootPaths})), 200);

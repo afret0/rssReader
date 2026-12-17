@@ -99,10 +99,11 @@ jobs:
             exit 0
           fi
           f="rssReader_${VER}.dmg"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
-          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/" || true
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/$VER/" || true
+          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/rssreader/$VER/$f"
           sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/$VER/$f.sha256"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/rssreader/$VER/$f.sha256"
 
   android:
     needs: detect
@@ -175,10 +176,11 @@ jobs:
             exit 0
           fi
           f="rssReader_${VER}.apk"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
-          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/" || true
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/$VER/" || true
+          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/rssreader/$VER/$f"
           sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/$VER/$f.sha256"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/rssreader/$VER/$f.sha256"
 
   web:
     needs: detect
@@ -215,10 +217,11 @@ jobs:
             exit 0
           fi
           f="rssReader_${VER}_web.zip"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
-          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/" || true
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/$VER/" || true
+          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/rssreader/$VER/$f"
           sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/$VER/$f.sha256"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/rssreader/$VER/$f.sha256"
 
   windows:
     needs: detect
@@ -263,10 +266,11 @@ jobs:
             exit 0
           fi
           f="rssReader_${VER}_windows.zip"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/$VER/" || true
-          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/$VER/$f"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/" || true
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -X MKCOL "$WD_URL/updates/rssreader/$VER/" || true
+          curl -fsS -m 180 --speed-time 60 --speed-limit 10240 --retry 1 --retry-all-errors --retry-delay 5 -u "$WD_USER:$WD_PASS" -T "$f" "$WD_URL/updates/rssreader/$VER/$f"
           sha256sum "$f" | awk '{print $1}' > "$f.sha256"
-          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/$VER/$f.sha256"
+          curl -fsS -m 60 -u "$WD_USER:$WD_PASS" -T "$f.sha256" "$WD_URL/updates/rssreader/$VER/$f.sha256"
 
   release:
     needs: [detect, verify, macos, android, web, windows]

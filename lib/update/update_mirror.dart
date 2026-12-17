@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'update_checker.dart';
 import 'update_installer.dart';
 
-const updateMirrorBase = 'https://webdav.kekeyuyin.com/updates';
+const updateMirrorBase = 'https://webdav.kekeyuyin.com/updates/rssreader';
 const updateRepoDownloadBase =
     'https://github.com/afret0/rssReader/releases/download';
 
