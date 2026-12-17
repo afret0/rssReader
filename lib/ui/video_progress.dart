@@ -26,10 +26,17 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   static const _playedColor = Color(0xFF93C6A9);
   static const _bufferedColor = Colors.white30;
   static const _backgroundColor = Colors.white12;
+  static const _bubbleLift = 48.0;
+  static const _bubblePadH = 10.0;
+  static const _bubblePadV = 5.0;
+  static const _bubbleFontSize = 13.0;
 
+  final _link = LayerLink();
+  final _bubble = OverlayPortalController();
   bool _hover = false;
   bool _dragging = false;
   double _dragFraction = 0;
+  double _layoutWidth = 0;
   Offset? _downLocal;
 
   VideoPlayerController get _c => widget.controller;
@@ -47,6 +54,11 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
       old.controller.removeListener(_onValue);
       _c.addListener(_onValue);
       _dragging = false;
+      if (_bubble.isShowing) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_dragging && _bubble.isShowing) _bubble.hide();
+        });
+      }
     }
   }
 
@@ -57,7 +69,10 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   }
 
   void _onValue() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      _syncBubble();
+    }
   }
 
   double get _fraction {
@@ -101,6 +116,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
       _dragFraction = _fractionAt(_downLocal ?? d.localPosition);
     });
     _seekTo(_dragFraction);
+    _syncBubble();
   }
 
   void _dragUpdate(DragUpdateDetails d) {
@@ -110,106 +126,185 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
 
   void _dragEnd() {
     setState(() => _dragging = false);
+    _syncBubble();
+  }
+
+  void _syncBubble() {
+    final v = _c.value;
+    final want = _dragging && v.isInitialized && v.duration.inMilliseconds > 0;
+    if (want && !_bubble.isShowing) {
+      _bubble.show();
+    } else if (!want && _bubble.isShowing) {
+      _bubble.hide();
+    }
+  }
+
+  String _fmtTime(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  Widget _buildBubble(BuildContext overlayContext) {
+    final duration = _c.value.duration;
+    final label =
+        '${_fmtTime(duration * _dragFraction)} / ${_fmtTime(duration)}';
+    final style = DefaultTextStyle.of(overlayContext).style.merge(
+      const TextStyle(
+        color: Colors.white,
+        fontSize: _bubbleFontSize,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(overlayContext),
+    )..layout();
+    final bubbleWidth = painter.width + _bubblePadH * 2;
+    final bubbleHeight = painter.height + _bubblePadV * 2;
+    painter.dispose();
+    final barWidth = _layoutWidth;
+    final totalWidth = barWidth + widget.padding.horizontal;
+    final thumbX = widget.padding.left + barWidth * _dragFraction;
+    final dx = clampDouble(
+      thumbX - bubbleWidth / 2,
+      0,
+      math.max(0.0, totalWidth - bubbleWidth),
+    );
+    return IgnorePointer(
+      child: CompositedTransformFollower(
+        link: _link,
+        targetAnchor: Alignment.topLeft,
+        followerAnchor: Alignment.topLeft,
+        offset: Offset(dx, widget.padding.top - _bubbleLift - bubbleHeight),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: Container(
+            key: const Key('rss-video-progress-bubble'),
+            padding: const EdgeInsets.symmetric(
+              horizontal: _bubblePadH,
+              vertical: _bubblePadV,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(label, style: style),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final active = _hover || _dragging;
     final fraction = _fraction;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Listener(
-        onPointerDown: (e) => _downLocal = e.localPosition,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => _seekTo(_fractionAt(d.localPosition)),
-          onHorizontalDragStart: _dragStart,
-          onHorizontalDragUpdate: _dragUpdate,
-          onHorizontalDragEnd: (_) => _dragEnd(),
-          onHorizontalDragCancel: _dragEnd,
-          child: Padding(
-            padding: widget.padding,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final width = constraints.maxWidth;
-                return TweenAnimationBuilder<double>(
-                  tween: Tween(end: active ? 1.0 : 0.0),
-                  duration: const Duration(milliseconds: 120),
-                  curve: Curves.easeOut,
-                  builder: (context, t, _) {
-                    final barHeight =
-                        _idleHeight + (_activeHeight - _idleHeight) * t;
-                    final thumb = _thumbSize * t;
-                    return SizedBox(
-                      height: _activeHeight,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          Center(
-                            child: SizedBox(
-                              key: const Key('rss-video-progress-bar'),
-                              width: width,
-                              height: barHeight,
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(
-                                  barHeight / 2,
-                                ),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    const ColoredBox(color: _backgroundColor),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        widthFactor: _bufferedFraction,
-                                        child: const ColoredBox(
-                                          color: _bufferedColor,
-                                        ),
-                                      ),
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _bubble,
+        overlayChildBuilder: _buildBubble,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: Listener(
+            onPointerDown: (e) => _downLocal = e.localPosition,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (d) => _seekTo(_fractionAt(d.localPosition)),
+              onHorizontalDragStart: _dragStart,
+              onHorizontalDragUpdate: _dragUpdate,
+              onHorizontalDragEnd: (_) => _dragEnd(),
+              onHorizontalDragCancel: _dragEnd,
+              child: Padding(
+                padding: widget.padding,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    _layoutWidth = width;
+                    return TweenAnimationBuilder<double>(
+                      tween: Tween(end: active ? 1.0 : 0.0),
+                      duration: const Duration(milliseconds: 120),
+                      curve: Curves.easeOut,
+                      builder: (context, t, _) {
+                        final barHeight =
+                            _idleHeight + (_activeHeight - _idleHeight) * t;
+                        final thumb = _thumbSize * t;
+                        return SizedBox(
+                          height: _activeHeight,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              Center(
+                                child: SizedBox(
+                                  key: const Key('rss-video-progress-bar'),
+                                  width: width,
+                                  height: barHeight,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(
+                                      barHeight / 2,
                                     ),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: FractionallySizedBox(
-                                        key: const Key(
-                                          'rss-video-progress-played',
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        const ColoredBox(
+                                          color: _backgroundColor,
                                         ),
-                                        widthFactor: fraction,
-                                        child: const ColoredBox(
-                                          color: _playedColor,
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: FractionallySizedBox(
+                                            widthFactor: _bufferedFraction,
+                                            child: const ColoredBox(
+                                              color: _bufferedColor,
+                                            ),
+                                          ),
                                         ),
-                                      ),
+                                        Align(
+                                          alignment: Alignment.centerLeft,
+                                          child: FractionallySizedBox(
+                                            key: const Key(
+                                              'rss-video-progress-played',
+                                            ),
+                                            widthFactor: fraction,
+                                            child: const ColoredBox(
+                                              color: _playedColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
+                              if (thumb > 0.5)
+                                Positioned(
+                                  left: clampDouble(
+                                    width * fraction - thumb / 2,
+                                    0,
+                                    math.max(0.0, width - thumb),
+                                  ),
+                                  child: Container(
+                                    key: const Key('rss-video-progress-thumb'),
+                                    width: thumb,
+                                    height: thumb,
+                                    decoration: const BoxDecoration(
+                                      color: _playedColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                          if (thumb > 0.5)
-                            Positioned(
-                              left: clampDouble(
-                                width * fraction - thumb / 2,
-                                0,
-                                math.max(0.0, width - thumb),
-                              ),
-                              child: Container(
-                                key: const Key('rss-video-progress-thumb'),
-                                width: thumb,
-                                height: thumb,
-                                decoration: const BoxDecoration(
-                                  color: _playedColor,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                        );
+                      },
                     );
                   },
-                );
-              },
+                ),
+              ),
             ),
           ),
         ),
