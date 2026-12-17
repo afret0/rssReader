@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,16 @@ void installVideoKernel() {
 }
 
 bool get videoGainSupported => Platform.isMacOS || Platform.isAndroid;
+
+Future<void> platformPauseVideo(VideoPlayerController controller) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      unawaited(platform.pause(synchronized: false));
+    }
+  }
+  await controller.pause();
+}
 
 final _volumeMaxReady = Expando<bool>();
 

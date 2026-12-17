@@ -16,3 +16,14 @@ Future<void> applyVideoGain(VideoPlayerController controller, double gain) {
   if (override != null) return override(controller, gain);
   return platformApplyVideoGain(controller, gain, videoVolumeMax);
 }
+
+typedef VideoPauseRunner =
+    Future<void> Function(VideoPlayerController controller);
+
+VideoPauseRunner? videoPauseOverride;
+
+Future<void> pauseVideoNow(VideoPlayerController controller) {
+  final override = videoPauseOverride;
+  if (override != null) return override(controller);
+  return platformPauseVideo(controller);
+}

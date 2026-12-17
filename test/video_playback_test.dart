@@ -1993,6 +1993,101 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('offscreen pause routes through the pauseVideoNow bridge', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final bridged = <VideoPlayerController>[];
+      videoPauseOverride = (c) async {
+        bridged.add(c);
+        await c.pause();
+      };
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      bridged.clear();
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump();
+      expect(bridged, isNotEmpty);
+      expect(fakePlatform.pausedIds, contains(1));
+      videoPauseOverride = null;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preload waits while another video is playing', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml<p>中间文字</p>$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoBlock), findsNWidgets(2));
+      expect(fakePlatform.createdSources, isEmpty);
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, [1]);
+      await store.setVideoPreload(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('autoplay off by default keeps poster until tapped', (
       tester,
     ) async {

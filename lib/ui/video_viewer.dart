@@ -49,6 +49,14 @@ class VideoSession extends ChangeNotifier {
   int _gen = 0;
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
+  static final Set<VideoSession> _sessions = {};
+
+  static bool get anyPlaying {
+    for (final s in _sessions) {
+      if (s.displayPlaying) return true;
+    }
+    return false;
+  }
 
   bool get displayPlaying {
     final c = controller;
@@ -59,7 +67,9 @@ class VideoSession extends ChangeNotifier {
         !c.value.isCompleted;
   }
 
-  VideoSession(this.store, this.ref);
+  VideoSession(this.store, this.ref) {
+    _sessions.add(this);
+  }
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
@@ -255,7 +265,7 @@ class VideoSession extends ChangeNotifier {
         if (identical(_activeInlineController, old)) {
           _activeInlineController = null;
         }
-        unawaited(old.pause());
+        unawaited(pauseVideoNow(old));
         unawaited(old.dispose());
       }
       deleteBiliManifest(oldManifest);
@@ -295,7 +305,7 @@ class VideoSession extends ChangeNotifier {
         owner.autoPaused = true;
         owner.notifyListeners();
       }
-      unawaited(prev.pause());
+      unawaited(pauseVideoNow(prev));
     }
     _activeInlineController = c;
   }
@@ -306,7 +316,7 @@ class VideoSession extends ChangeNotifier {
     if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
-      unawaited(c.pause());
+      unawaited(pauseVideoNow(c));
     } else {
       _playingIntent = true;
       userPaused = false;
@@ -351,13 +361,14 @@ class VideoSession extends ChangeNotifier {
   }
 
   void release() {
+    _sessions.remove(this);
     final c = controller;
     if (c != null) {
       _byController.remove(c);
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;
       }
-      unawaited(c.pause());
+      unawaited(pauseVideoNow(c));
     }
     unawaited(c?.dispose());
     deleteBiliManifest(stream?.manifestPath);
@@ -455,7 +466,7 @@ class _VideoBlockState extends State<VideoBlock>
       final c = _controller;
       if (c != null && c.value.isPlaying) {
         _session.autoPaused = true;
-        unawaited(c.pause());
+        unawaited(pauseVideoNow(c));
       }
     } else if (!oldWidget.active && widget.active) {
       _queueMediaCheck();
@@ -471,7 +482,7 @@ class _VideoBlockState extends State<VideoBlock>
       final c = _controller;
       if (c != null && c.value.isPlaying) {
         _session.autoPaused = true;
-        unawaited(c.pause());
+        unawaited(pauseVideoNow(c));
       }
     }
   }
@@ -570,6 +581,7 @@ class _VideoBlockState extends State<VideoBlock>
       _hideTimer?.cancel();
       _hideTimer = null;
       _controlsVisible = true;
+      _wakePreloadWaiting();
       _queueMediaCheck();
     }
     setState(() {});
@@ -638,7 +650,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (rect == null) return;
     if (!rect.overlaps(_visibleRect())) {
       _session.autoPaused = true;
-      unawaited(c.pause());
+      unawaited(pauseVideoNow(c));
     }
   }
 
@@ -678,6 +690,10 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_preloadFailed || store.isVideoGone(_videoKey)) return;
+    if (VideoSession.anyPlaying) {
+      _preloadWaiting.add(this);
+      return;
+    }
     if (_preloadsRunning >= store.videoPreloadLimit) {
       _preloadWaiting.add(this);
       return;

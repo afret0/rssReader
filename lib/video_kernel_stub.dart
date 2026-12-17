@@ -4,6 +4,10 @@ void installVideoKernel() {}
 
 bool get videoGainSupported => false;
 
+Future<void> platformPauseVideo(VideoPlayerController controller) async {
+  await controller.pause();
+}
+
 Future<void> platformApplyVideoGain(
   VideoPlayerController controller,
   double gain,
