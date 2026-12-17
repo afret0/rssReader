@@ -298,4 +298,135 @@ void main() {
     store.clearQuery();
     await until(() => has(b));
   });
+
+  test('read stay is capped and evicts the oldest read article', () async {
+    final eids = [
+      for (var i = 0; i < 6; i++)
+        server.addEntry(
+          feedId: fid,
+          title: 't$i',
+          publishedAtMs: base - i * 60000,
+        ),
+    ];
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    expect(store.unreadStayLimit, unreadStayDefaultLimit);
+
+    for (var i = 0; i < 4; i++) {
+      await store.openArticle('mf-${eids[i]}');
+    }
+    expect(has(eids[0]), isFalse);
+    for (var i = 1; i < 6; i++) {
+      expect(has(eids[i]), isTrue, reason: 't$i dropped');
+    }
+    expect(store.items.length, 5);
+
+    await store.refreshAll(manual: true);
+    expect(has(eids[0]), isFalse);
+    expect(store.items.length, 5);
+  });
+
+  test('re-opening a kept article counts as the newest read', () async {
+    final eids = [
+      for (var i = 0; i < 5; i++)
+        server.addEntry(
+          feedId: fid,
+          title: 't$i',
+          publishedAtMs: base - i * 60000,
+        ),
+    ];
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    for (var i = 0; i < 3; i++) {
+      await store.openArticle('mf-${eids[i]}');
+    }
+    await store.openArticle('mf-${eids[0]}');
+    await store.openArticle('mf-${eids[3]}');
+
+    expect(has(eids[1]), isFalse);
+    for (final i in [0, 2, 3, 4]) {
+      expect(has(eids[i]), isTrue, reason: 't$i dropped');
+    }
+  });
+
+  test('zero limit keeps only the article being read', () async {
+    final a = server.addEntry(feedId: fid, title: 'a', publishedAtMs: base);
+    final b = server.addEntry(
+      feedId: fid,
+      title: 'b',
+      publishedAtMs: base - 60000,
+    );
+    final c = server.addEntry(
+      feedId: fid,
+      title: 'c',
+      publishedAtMs: base - 120000,
+    );
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    await store.setUnreadStayLimit(0);
+
+    await store.openArticle('mf-$a');
+    expect(ids(), ['mf-$a', 'mf-$b', 'mf-$c']);
+
+    await store.openArticle('mf-$b');
+    expect(ids(), ['mf-$b', 'mf-$c']);
+
+    await store.refreshAll(manual: true);
+    expect(ids(), ['mf-$b', 'mf-$c']);
+  });
+
+  test('the article being read is never evicted', () async {
+    final a = server.addEntry(feedId: fid, title: 'a', publishedAtMs: base);
+    final b = server.addEntry(
+      feedId: fid,
+      title: 'b',
+      publishedAtMs: base - 60000,
+    );
+    final c = server.addEntry(
+      feedId: fid,
+      title: 'c',
+      publishedAtMs: base - 120000,
+    );
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    await store.setUnreadStayLimit(1);
+
+    await store.openArticle('mf-$a');
+    await store.markRead('mf-$b');
+
+    expect(store.selectedArticleId, 'mf-$a');
+    expect(ids(), ['mf-$a', 'mf-$c']);
+  });
+
+  test('setUnreadStayLimit clamps, persists and trims immediately', () async {
+    final eids = [
+      for (var i = 0; i < 5; i++)
+        server.addEntry(
+          feedId: fid,
+          title: 't$i',
+          publishedAtMs: base - i * 60000,
+        ),
+    ];
+    await store.refreshAll(manual: true);
+    await store.setScope(ViewScope.unread);
+    for (var i = 0; i < 4; i++) {
+      await store.openArticle('mf-${eids[i]}');
+    }
+    expect(store.items.length, 4);
+
+    await store.setUnreadStayLimit(1);
+    expect(ids(), ['mf-${eids[3]}', 'mf-${eids[4]}']);
+    expect(await db.readSetting(AppStore.unreadStayLimitKey), '1');
+
+    await store.setUnreadStayLimit(99);
+    expect(store.unreadStayLimit, unreadStayMaxLimit);
+    await store.setUnreadStayLimit(-5);
+    expect(store.unreadStayLimit, unreadStayMinLimit);
+
+    await db.writeSetting(AppStore.unreadStayLimitKey, 'abc');
+    store.dispose();
+    store = AppStore(db, httpClient: MockClient(server.handle));
+    await store.init();
+    expect(store.unreadStayLimit, unreadStayDefaultLimit);
+  });
 }

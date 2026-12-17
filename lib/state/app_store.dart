@@ -26,6 +26,10 @@ enum ScopeKind { all, unread, starred, history, feed, group }
 
 enum LinkOpenMode { app, browser, inApp }
 
+const int unreadStayDefaultLimit = 3;
+const int unreadStayMinLimit = 0;
+const int unreadStayMaxLimit = 20;
+
 class ViewScope {
   final ScopeKind kind;
   final String? feedId;
@@ -85,6 +89,7 @@ class AppStore extends ChangeNotifier {
   static const imageProxyEnabledKey = 'image.proxyEnabled';
   static const imageLoadModeKey = 'image.loadMode';
   static const imageHedgeSecondsKey = 'image.hedgeSeconds';
+  static const unreadStayLimitKey = 'unread.stayLimit';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
   static const scopeKindKey = 'scope.kind';
@@ -129,6 +134,7 @@ class AppStore extends ChangeNotifier {
   int imageHedgeSeconds = imageHedgeDefaultSeconds;
   bool lossProtect = true;
   int starRetentionDays = starRetentionDefaultDays;
+  int unreadStayLimit = unreadStayDefaultLimit;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
   String minifluxBaseUrl = '';
   String minifluxUsername = '';
@@ -314,6 +320,10 @@ class AppStore extends ChangeNotifier {
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
             .clamp(starRetentionMinDays, starRetentionMaxDays);
+    unreadStayLimit =
+        (int.tryParse(await db.readSetting(unreadStayLimitKey) ?? '') ??
+                unreadStayDefaultLimit)
+            .clamp(unreadStayMinLimit, unreadStayMaxLimit);
     historyRetentionDays = await db.historyRetentionDays();
     await historySync.init();
     minifluxBaseUrl = (await db.readSetting(minifluxBaseUrlKey)) ?? '';
@@ -561,6 +571,33 @@ class AppStore extends ChangeNotifier {
       ? (historyViewedAt[e.article.id] ?? e.article.publishedAt)
       : e.article.publishedAt;
 
+  void _touchUnreadStay(String id) {
+    if (scope.kind != ScopeKind.unread) return;
+    _unreadReadStay
+      ..remove(id)
+      ..add(id);
+    _trimUnreadStay();
+  }
+
+  void _trimUnreadStay() {
+    if (scope.kind != ScopeKind.unread) return;
+    final evicted = <String>[];
+    while (_unreadReadStay.length > unreadStayLimit) {
+      final oldest = _unreadReadStay.firstWhere(
+        (id) => id != selectedArticleId,
+        orElse: () => '',
+      );
+      if (oldest.isEmpty) break;
+      _unreadReadStay.remove(oldest);
+      evicted.add(oldest);
+    }
+    if (evicted.isEmpty) return;
+    final gone = evicted.toSet();
+    items = [for (final e in items) if (!gone.contains(e.article.id)) e];
+    debugPrint(
+        'skip, 未读已读保留超上限移出, limit: $unreadStayLimit, stay: ${_unreadReadStay.length}, evicted: $evicted');
+  }
+
   Future<void> reloadArticles({bool keepSelected = true}) async {
     final seq = ++_pageSeq;
     final pages = (items.length / articlePageLength).ceil().clamp(1, 10);
@@ -801,7 +838,7 @@ class AppStore extends ChangeNotifier {
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
-    if (scope.kind == ScopeKind.unread) _unreadReadStay.add(id);
+    _touchUnreadStay(id);
     _safeNotify();
     mediaPrefetch.kickArticle(this, id);
   }
@@ -878,7 +915,7 @@ class AppStore extends ChangeNotifier {
     await db.setRead(id, true);
     await _pushEntryStatus(int.parse(id.substring(3)), 'read');
     _patchItemRead(id, true);
-    if (scope.kind == ScopeKind.unread) _unreadReadStay.add(id);
+    _touchUnreadStay(id);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
         selected!.article.copyWith(isRead: true),
@@ -1641,6 +1678,16 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(starRetentionDaysKey, '$clamped');
     _safeNotify();
     debugPrint('done, 收藏保存时长更新, days: $clamped');
+  }
+
+  Future<void> setUnreadStayLimit(int limit) async {
+    final clamped = limit.clamp(unreadStayMinLimit, unreadStayMaxLimit);
+    if (clamped == unreadStayLimit) return;
+    unreadStayLimit = clamped;
+    await db.writeSetting(unreadStayLimitKey, '$clamped');
+    _trimUnreadStay();
+    _safeNotify();
+    debugPrint('done, 未读已读保留上限更新, limit: $clamped');
   }
 
   Future<void> setHistoryRetentionDays(int days) async {

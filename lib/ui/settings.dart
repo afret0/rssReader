@@ -46,6 +46,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _scale;
   late double _articleSize;
   late double _starDays;
+  late double _unreadStay;
   late double _hedgeSecs;
   late double _preloadLimit;
   int _videoCacheBytes = 0;
@@ -93,6 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _scale = store.fontScale;
     _articleSize = store.articleFontSize;
     _starDays = store.starRetentionDays.toDouble();
+    _unreadStay = store.unreadStayLimit.toDouble();
     _hedgeSecs = store.imageHedgeSeconds.toDouble();
     _preloadLimit = store.videoPreloadLimit.toDouble();
     unawaited(_loadVideoCacheBytes());
@@ -667,6 +669,21 @@ class _SettingsPageState extends State<SettingsPage> {
             (v) => setState(() => _hedgeSecs = v),
             (v) => store.setImageHedgeSeconds(v.round()),
           ),
+        _slider(
+          context,
+          '已读保留',
+          _unreadStay,
+          unreadStayMinLimit.toDouble(),
+          unreadStayMaxLimit.toDouble(),
+          unreadStayMaxLimit - unreadStayMinLimit,
+          '${_unreadStay.round()} 篇',
+          (v) => setState(() => _unreadStay = v),
+          (v) => store.setUnreadStayLimit(v.round()),
+        ),
+        Text(
+          '未读列表只保留最近读过的这么多篇已读文章，读新的一篇就把最旧的移出；0 = 不保留。正在读的那篇始终保留，只影响本机列表显示，不改服务器已读状态。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
         _slider(
           context,
           '收藏保留',
