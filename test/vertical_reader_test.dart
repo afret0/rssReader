@@ -73,6 +73,16 @@ Future<void> _seed(
   await store.reloadArticles();
 }
 
+Future<void> _settleEndBlank(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 20));
+  await tester.pump(const Duration(milliseconds: 20));
+}
+
+Future<void> _landFlip(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 320));
+  await tester.pump();
+}
+
 Future<void> _openPager(WidgetTester tester, AppStore store) async {
   await tester.pumpWidget(
     RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
@@ -1023,6 +1033,7 @@ void main() {
       await tester.pump();
     }
 
+    await _settleEndBlank(tester);
     final max = inner().position.maxScrollExtent;
     expect(max, greaterThan(0));
 
@@ -1046,6 +1057,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-1');
     await wheel(120);
     await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     await wheel(120);
@@ -1058,7 +1071,7 @@ void main() {
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
-    await tester.pump();
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-3');
 
     await tester.pump(const Duration(milliseconds: 600));
@@ -1076,7 +1089,7 @@ void main() {
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-3');
     await wheel(-120);
-    await tester.pump();
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     await wheel(-120);
@@ -1089,7 +1102,7 @@ void main() {
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(-120);
-    await tester.pump();
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-1');
 
     await tester.pump(const Duration(milliseconds: 600));
@@ -1133,6 +1146,7 @@ void main() {
       await tester.pump();
     }
 
+    await _settleEndBlank(tester);
     inner().jumpTo(inner().position.maxScrollExtent);
     await tester.pump();
 
@@ -1141,6 +1155,8 @@ void main() {
     await wheel(120);
     expect(store.selectedArticleId, 'mf-1');
     await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     await wheel(120);
@@ -1152,6 +1168,7 @@ void main() {
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
     await wheel(120);
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-3');
 
     await tester.binding.delayed(const Duration(milliseconds: 600));
@@ -1160,6 +1177,7 @@ void main() {
     await wheel(-120);
     expect(store.selectedArticleId, 'mf-3');
     await wheel(-120);
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
@@ -1190,6 +1208,7 @@ void main() {
         )
         .controller!;
     final center = tester.getCenter(find.byType(ReaderPane));
+    await _settleEndBlank(tester);
     final max = inner().position.maxScrollExtent;
     expect(max, greaterThan(0));
     inner().jumpTo(max - 30);
@@ -1216,6 +1235,8 @@ void main() {
     expect(store.selectedArticleId, 'mf-1');
     await gesture.panZoomEnd();
     await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     gesture = await tester.startGesture(
@@ -1235,6 +1256,7 @@ void main() {
     await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
     await gesture.panZoomEnd();
     await tester.pump();
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-3');
 
     store.dispose();
@@ -1266,6 +1288,7 @@ void main() {
         )
         .controller!;
     final center = tester.getCenter(find.byType(ReaderPane));
+    await _settleEndBlank(tester);
     final max = inner().position.maxScrollExtent;
     expect(max, greaterThan(0));
     inner().jumpTo(max - 30);
@@ -1292,6 +1315,8 @@ void main() {
     await tester.pump();
     await gesture.panZoomEnd();
     await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+    await _landFlip(tester);
     expect(store.selectedArticleId, 'mf-2');
 
     debugDefaultTargetPlatformOverride = null;

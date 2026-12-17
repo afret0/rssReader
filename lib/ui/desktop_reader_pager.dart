@@ -18,15 +18,19 @@ class _PagerPhysics extends PageScrollPhysics {
   bool shouldAcceptUserOffset(ScrollMetrics position) => false;
 }
 
+typedef DesktopArticleFlip = Future<bool> Function(int delta);
+
 class DesktopReaderPager extends StatefulWidget {
   final AppStore store;
   final void Function(ScrollController? controller)? onScrollController;
+  final void Function(DesktopArticleFlip? flip)? onFlipReady;
   final bool Function() isFlipProtected;
   final VoidCallback onFlipCommitted;
   const DesktopReaderPager({
     super.key,
     required this.store,
     this.onScrollController,
+    this.onFlipReady,
     required this.isFlipProtected,
     required this.onFlipCommitted,
   });
@@ -51,6 +55,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   bool _hActive = false;
   bool _hSkip = false;
   bool _snapping = false;
+  bool _flipping = false;
   int _hGen = 0;
   late final _DesktopBoundaryHost _boundaryHost = _DesktopBoundaryHost(this);
 
@@ -74,6 +79,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   @override
   void dispose() {
     store.removeListener(_onStore);
+    widget.onFlipReady?.call(null);
     _hDrag?.cancel();
     _page?.dispose();
     for (final controller in _pageScrolls.values) {
@@ -153,7 +159,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
       setState(() {});
       return;
     }
-    if (!_hActive && !_snapping && page.page!.round() != idx) {
+    if (!_hActive && !_snapping && !_flipping && page.page!.round() != idx) {
       page.jumpToPage(idx);
     }
     setState(() {});
@@ -187,6 +193,43 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
         });
   }
 
+  Future<bool> flipBy(int delta) async {
+    final page = _page;
+    if (page == null || !page.hasClients || store.items.isEmpty) return false;
+    if (_hActive || _snapping || _flipping) return true;
+    final viewport = page.position.viewportDimension;
+    if (viewport <= 0) return false;
+    final origin = (page.position.pixels / viewport).round().clamp(
+      0,
+      store.items.length - 1,
+    );
+    final target = origin + delta;
+    if (target < 0) return true;
+    _flipping = true;
+    try {
+      if (target >= store.items.length) {
+        if (!store.hasMore) return true;
+        final before = store.items.length;
+        await store.loadMore();
+        if (!mounted || store.items.length <= before) return true;
+      }
+      final live = _page;
+      if (live == null || !live.hasClients) return false;
+      if (target >= store.items.length) return true;
+      final targetId = store.items[target].article.id;
+      final gen = _hGen;
+      await _snapTo(target, protect: true);
+      if (!mounted || gen != _hGen) return true;
+      if (store.items.any((e) => e.article.id == targetId)) {
+        await store.openArticle(targetId);
+      }
+      if (mounted && gen == _hGen) _exposeScroll();
+      return true;
+    } finally {
+      _flipping = false;
+    }
+  }
+
   void _onPanStart(PointerPanZoomStartEvent event) {
     _hPan = Offset.zero;
     _hSkip = readerPointerConsumed(event);
@@ -199,6 +242,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
     final page = _page;
     if (!_hActive) {
       if (_snapping ||
+          _flipping ||
           page == null ||
           !page.hasClients ||
           store.items.isEmpty) {
@@ -278,7 +322,11 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
 
   void _beginHorizontal(Offset globalPosition) {
     final page = _page;
-    if (_snapping || page == null || !page.hasClients || store.items.isEmpty) {
+    if (_snapping ||
+        _flipping ||
+        page == null ||
+        !page.hasClients ||
+        store.items.isEmpty) {
       return;
     }
     _hActive = true;
@@ -339,12 +387,14 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
         _cancelHorizontal();
         _retirePage(old);
       }
+      widget.onFlipReady?.call(null);
       return ReaderPane(
         store: store,
         onScrollController: (c) => widget.onScrollController?.call(c),
       );
     }
     final page = _page ??= PageController(initialPage: idx);
+    widget.onFlipReady?.call(flipBy);
     return Listener(
       onPointerPanZoomStart: _onPanStart,
       onPointerPanZoomUpdate: _onPanUpdate,

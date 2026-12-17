@@ -209,6 +209,78 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('desktop wheel flip slides the page before opening', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await store.openArticle('mf-1');
+    await _wide(tester, store);
+
+    final center = tester.getCenter(find.byType(DesktopReaderPager));
+    Future<void> wheel(double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: center, scrollDelta: Offset(0, dy)),
+      );
+      await tester.pump();
+    }
+
+    await wheel(120);
+    await wheel(120);
+    await wheel(120);
+    expect(store.selectedArticleId, 'mf-1');
+    await wheel(120);
+    final page = tester.widget<PageView>(find.byType(PageView));
+    final position = page.controller!.position;
+    final viewport = position.viewportDimension;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(position.pixels, greaterThan(0));
+    expect(position.pixels, lessThan(viewport));
+    expect(store.selectedArticleId, 'mf-1');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+    expect(position.pixels, closeTo(viewport, 1));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop trackpad flip slides the page before opening', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await store.openArticle('mf-1');
+    await _wide(tester, store);
+
+    final center = tester.getCenter(find.byType(DesktopReaderPager));
+    final gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(center, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomEnd();
+    await tester.pump();
+    final page = tester.widget<PageView>(find.byType(PageView));
+    final position = page.controller!.position;
+    final viewport = position.viewportDimension;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(position.pixels, greaterThan(0));
+    expect(position.pixels, lessThan(viewport));
+    expect(store.selectedArticleId, 'mf-1');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-2');
+    expect(position.pixels, closeTo(viewport, 1));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('desktop vertical trackpad scroll is not stolen by horizontal', (
     tester,
   ) async {

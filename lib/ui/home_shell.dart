@@ -51,6 +51,7 @@ class _HomeShellState extends State<HomeShell> {
   final _queryFocus = FocusNode(debugLabel: 'query');
   final _listScroll = ScrollController();
   ScrollController? _readerScroll;
+  DesktopArticleFlip? _readerFlip;
   DateTime _flipProtectUntil = DateTime.fromMillisecondsSinceEpoch(0);
   bool _panEdgeDown = false;
   bool _panEdgeUp = false;
@@ -195,15 +196,33 @@ class _HomeShellState extends State<HomeShell> {
     if (delta > 0) {
       if (store.items.isEmpty) return;
       if (idx == store.items.length - 1 && !store.hasMore) return;
-      _flipProtectUntil = clock.now().add(
-        const Duration(milliseconds: _flipProtectMs),
-      );
+    } else if (idx <= 0) {
+      return;
+    }
+    _wheelBurstEdgeDown = false;
+    _wheelBurstEdgeUp = false;
+    _wheelEdgeAccum = 0;
+    _wheelAccumSign = 0;
+    final flip = _readerFlip;
+    if (flip == null) {
+      _commitEdgeFlip(delta);
+      return;
+    }
+    unawaited(
+      flip(delta).then((handled) {
+        if (!mounted || handled) return;
+        _commitEdgeFlip(delta);
+      }),
+    );
+  }
+
+  void _commitEdgeFlip(int delta) {
+    _flipProtectUntil = clock.now().add(
+      const Duration(milliseconds: _flipProtectMs),
+    );
+    if (delta > 0) {
       unawaited(_nextArticle());
     } else {
-      if (idx <= 0) return;
-      _flipProtectUntil = clock.now().add(
-        const Duration(milliseconds: _flipProtectMs),
-      );
       _prevArticle();
     }
   }
@@ -458,6 +477,7 @@ class _HomeShellState extends State<HomeShell> {
                         child: DesktopReaderPager(
                           store: store,
                           onScrollController: (c) => _readerScroll = c,
+                          onFlipReady: (f) => _readerFlip = f,
                           isFlipProtected: () => _flipProtected,
                           onFlipCommitted: _onHorizontalCommitted,
                         ),

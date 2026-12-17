@@ -1068,22 +1068,6 @@ class _ReaderPaneState extends State<ReaderPane> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  int? _lastMediaIndex() {
-    var i = _blocks.length - 1;
-    while (i >= 0 &&
-        _blocks[i].kind == BlockKind.paragraph &&
-        _blocks[i].plainText.trim().isEmpty) {
-      i--;
-    }
-    if (i < 0) return null;
-    final kind = _blocks[i].kind;
-    if (kind != BlockKind.video && kind != BlockKind.image) return null;
-    while (i > 0 && _blocks[i - 1].kind == kind) {
-      i--;
-    }
-    return i;
-  }
-
   void _scheduleCenterSpacer() {
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateCenterSpacer());
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -1094,27 +1078,9 @@ class _ReaderPaneState extends State<ReaderPane> {
       return;
     }
     final position = _scroll.position;
-    final idx = _lastMediaIndex();
     var next = 0.0;
     if (position.maxScrollExtent - _centerSpacer > 0) {
-      if (widget.pagerMode) {
-        next = position.viewportDimension * ReaderPane.endSwipeFraction;
-      } else if (idx != null) {
-        final box =
-            _paragraphKeys[idx].currentContext?.findRenderObject()
-                as RenderBox?;
-        final viewport = box != null && box.attached && box.hasSize
-            ? RenderAbstractViewport.maybeOf(box)
-            : null;
-        if (viewport != null) {
-          final centered = viewport.getOffsetToReveal(box!, 0.5).offset;
-          next = clampDouble(
-            _centerSpacer + centered - position.maxScrollExtent,
-            0,
-            double.infinity,
-          );
-        }
-      }
+      next = position.viewportDimension * ReaderPane.endSwipeFraction;
     }
     if ((next - _centerSpacer).abs() > 0.5) {
       setState(() => _centerSpacer = next);

@@ -1333,7 +1333,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('article ending with video scrolls it to viewport center', (
+  testWidgets('desktop video ending gets a third-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1347,21 +1347,21 @@ void main() {
     );
     await _pumpReader(tester, store);
     await tester.pump();
-    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
-    final scrollView = find.byType(SingleChildScrollView).first;
-    final controller = tester
-        .widget<SingleChildScrollView>(scrollView)
-        .controller!;
-    controller.jumpTo(controller.position.maxScrollExtent);
-    await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
-    final viewport = tester.getRect(scrollView);
-    final video = tester.getRect(find.byType(VideoBlock));
-    expect(video.center.dy, closeTo(viewport.center.dy, 1));
+    final scrollView = find.byType(SingleChildScrollView).first;
+    final spacer = find.byKey(const ValueKey('reader-center-spacer'));
+    expect(spacer, findsOneWidget);
+    expect(
+      tester.getSize(spacer).height,
+      closeTo(
+        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
     await _teardown(tester, store);
   });
 
-  testWidgets('article ending with video carousel centers the carousel', (
+  testWidgets('desktop video carousel ending gets a third-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1380,22 +1380,15 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     expect(find.text('1/2'), findsOneWidget);
-    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
     final scrollView = find.byType(SingleChildScrollView).first;
-    final controller = tester
-        .widget<SingleChildScrollView>(scrollView)
-        .controller!;
-    controller.jumpTo(controller.position.maxScrollExtent);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
-    await tester.pump(const Duration(milliseconds: 20));
-    final viewport = tester.getRect(scrollView);
-    final carousel = find
-        .ancestor(of: find.byType(PageView), matching: find.byType(Column))
-        .first;
+    final spacer = find.byKey(const ValueKey('reader-center-spacer'));
+    expect(spacer, findsOneWidget);
     expect(
-      tester.getRect(carousel).center.dy,
-      closeTo(viewport.center.dy, 1),
+      tester.getSize(spacer).height,
+      closeTo(
+        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        1,
+      ),
     );
     await _teardown(tester, store);
   });
@@ -1426,7 +1419,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('article ending with image scrolls it to viewport center', (
+  testWidgets('desktop image ending gets a third-viewport blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);
@@ -1435,23 +1428,22 @@ void main() {
     await _seed(
       store,
       '${List.generate(40, (i) => '<p>body paragraph $i</p>').join()}'
-      '<img src="https://x.example/a.jpg"/>',
+      '<img src="https://x.example/desktop-end.jpg"/>',
     );
-    await _warm(tester, 'https://x.example/a.jpg');
+    await _warm(tester, 'https://x.example/desktop-end.jpg');
     await _pumpReader(tester, store);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.byKey(const ValueKey('reader-center-spacer')), findsOneWidget);
     final scrollView = find.byType(SingleChildScrollView).first;
-    final controller = tester
-        .widget<SingleChildScrollView>(scrollView)
-        .controller!;
-    controller.jumpTo(controller.position.maxScrollExtent);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
-    final viewport = tester.getRect(scrollView);
-    final image = tester.getRect(find.byType(RssFallbackImage));
-    expect(image.center.dy, closeTo(viewport.center.dy, 1));
+    final spacer = find.byKey(const ValueKey('reader-center-spacer'));
+    expect(spacer, findsOneWidget);
+    expect(
+      tester.getSize(spacer).height,
+      closeTo(
+        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
     await _teardown(tester, store);
     debugNetworkImageHttpClientProvider = null;
   });
@@ -1503,7 +1495,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('text-ending and fitting articles get no centering spacer', (
+  testWidgets('desktop text ending gets blank, fitting article does not', (
     tester,
   ) async {
     final store = await _store();
@@ -1518,19 +1510,25 @@ void main() {
     );
     await _pumpReader(tester, store);
     await tester.pump();
-    expect(find.byKey(const ValueKey('reader-center-spacer')), findsNothing);
+    await tester.pump(const Duration(milliseconds: 20));
+    final scrollView = find.byType(SingleChildScrollView).first;
+    final spacer = find.byKey(const ValueKey('reader-center-spacer'));
+    expect(spacer, findsOneWidget);
+    expect(
+      tester.getSize(spacer).height,
+      closeTo(
+        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        1,
+      ),
+    );
     await _teardown(tester, store);
 
     final shortStore = await _store();
-    await _seed(
-      shortStore,
-      '<video controls>'
-      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
-      '</video>',
-      link: 'https://www.douyin.com/video/1',
-    );
+    await _seed(shortStore, '<p>fits in one screen</p>');
+    await tester.pumpWidget(const SizedBox());
     await _pumpReader(tester, shortStore);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
     expect(find.byKey(const ValueKey('reader-center-spacer')), findsNothing);
     await _teardown(tester, shortStore);
   });
