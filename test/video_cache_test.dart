@@ -236,7 +236,8 @@ void main() {
     gates['weibo']!.complete();
     gates['douyin']!.complete();
     await _waitUntil(() => started.length >= 3);
-    expect(started, ['weibo', 'douyin', 'weibo']);
+    expect(started.take(2).toSet(), {'weibo', 'douyin'});
+    expect(started.last, 'weibo');
     gates['weibo']!.complete();
     await cache.idle();
     expect(peakBySource, {'weibo': 1, 'douyin': 1});

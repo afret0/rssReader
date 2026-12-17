@@ -9,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -2596,5 +2597,58 @@ void main() {
     await tester.pump();
     expect(_imageUrls(tester), contains(origin));
     debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('hovering an image shows the hand cursor', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 8, 8);
+    final client = _FakeClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+
+    Future<void> expectHand(WidgetTester tester) async {
+      final gesture = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+        pointer: 1,
+      );
+      await gesture.addPointer(location: Offset.zero);
+      await tester.pump();
+      await gesture.moveTo(
+        tester.getCenter(find.byType(RssFallbackImage).hitTestable().first),
+      );
+      await tester.pump();
+      expect(
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
+      await gesture.removePointer();
+      await tester.pump();
+    }
+
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/hover-single.png"/>');
+    await _warm(tester, 'https://x.example/hover-single.png');
+    await _pumpReader(tester, store);
+    await expectHand(tester);
+    await _teardown(tester, store);
+
+    final carousel = await _store();
+    await _seed(
+      carousel,
+      '<img src="https://x.example/hover-a.png"/>'
+      '<img src="https://x.example/hover-b.png"/>',
+    );
+    await _warm(tester, 'https://x.example/hover-a.png');
+    await tester.runAsync(
+      () => precacheImage(
+        NetworkImage('https://x.example/hover-b.png'),
+        tester.element(find.byType(SizedBox)),
+      ),
+    );
+    await _pumpReader(tester, carousel);
+    expect(find.text('1/2'), findsOneWidget);
+    await expectHand(tester);
+    await _teardown(tester, carousel);
+    debugNetworkImageHttpClientProvider = null;
+    debugDefaultTargetPlatformOverride = null;
   });
 }

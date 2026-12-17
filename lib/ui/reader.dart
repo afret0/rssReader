@@ -2395,113 +2395,116 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 targetW =
                                     widget.capHeight * n.width / n.height;
                               }
-                              return GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  if (isLinkOpenModifier) {
-                                    widget.onOpen(
-                                      resolveImageTierUrl(
-                                        ref.fullUrl,
-                                        RssImageTier.full,
-                                      ),
-                                    );
-                                    return;
-                                  }
-                                  widget.onView(widget.startIndex + i);
-                                },
-                                onLongPressStart: (d) => showImageMenu(
-                                  context,
-                                  d.globalPosition,
-                                  resolveImageTierUrl(
-                                    ref.fullUrl,
-                                    RssImageTier.full,
+                              return MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    if (isLinkOpenModifier) {
+                                      widget.onOpen(
+                                        resolveImageTierUrl(
+                                          ref.fullUrl,
+                                          RssImageTier.full,
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    widget.onView(widget.startIndex + i);
+                                  },
+                                  onLongPressStart: (d) => showImageMenu(
+                                    context,
+                                    d.globalPosition,
+                                    resolveImageTierUrl(
+                                      ref.fullUrl,
+                                      RssImageTier.full,
+                                    ),
+                                    onOpen: widget.onOpen,
                                   ),
-                                  onOpen: widget.onOpen,
-                                ),
-                                onSecondaryTapUp: (d) => showImageMenu(
-                                  context,
-                                  d.globalPosition,
-                                  resolveImageTierUrl(
-                                    ref.fullUrl,
-                                    RssImageTier.full,
+                                  onSecondaryTapUp: (d) => showImageMenu(
+                                    context,
+                                    d.globalPosition,
+                                    resolveImageTierUrl(
+                                      ref.fullUrl,
+                                      RssImageTier.full,
+                                    ),
+                                    onOpen: widget.onOpen,
                                   ),
-                                  onOpen: widget.onOpen,
-                                ),
-                                child: Center(
-                                  child: Hero(
-                                    tag: ref.tag,
-                                    child: SizedBox(
-                                      width: targetW,
-                                      height: h,
-                                      child: RssFallbackImage(
-                                        url: ref.url,
-                                        tier: RssImageTier.display,
-                                        cacheWidth:
-                                            (width *
-                                                    MediaQuery.devicePixelRatioOf(
-                                                      context,
-                                                    ))
-                                                .ceil(),
+                                  child: Center(
+                                    child: Hero(
+                                      tag: ref.tag,
+                                      child: SizedBox(
                                         width: targetW,
                                         height: h,
-                                        fit: BoxFit.contain,
-                                        onNatural: (s) {
-                                          if (!mounted) return;
-                                          final old = _natural[i];
-                                          if (old == null ||
-                                              old.width != s.width ||
-                                              old.height != s.height) {
-                                            setState(() => _natural[i] = s);
-                                            final target = _centerTarget;
-                                            final ctx = _bandKey.currentContext;
-                                            final pos = ctx == null
-                                                ? null
-                                                : Scrollable.maybeOf(
-                                                    ctx,
-                                                  )?.position;
-                                            if (i == _index &&
-                                                target != null &&
-                                                pos != null &&
-                                                (pos.pixels - target).abs() <
-                                                    1) {
-                                              _scheduleCenter();
+                                        child: RssFallbackImage(
+                                          url: ref.url,
+                                          tier: RssImageTier.display,
+                                          cacheWidth:
+                                              (width *
+                                                      MediaQuery.devicePixelRatioOf(
+                                                        context,
+                                                      ))
+                                                  .ceil(),
+                                          width: targetW,
+                                          height: h,
+                                          fit: BoxFit.contain,
+                                          onNatural: (s) {
+                                            if (!mounted) return;
+                                            final old = _natural[i];
+                                            if (old == null ||
+                                                old.width != s.width ||
+                                                old.height != s.height) {
+                                              setState(() => _natural[i] = s);
+                                              final target = _centerTarget;
+                                              final ctx = _bandKey.currentContext;
+                                              final pos = ctx == null
+                                                  ? null
+                                                  : Scrollable.maybeOf(
+                                                      ctx,
+                                                    )?.position;
+                                              if (i == _index &&
+                                                  target != null &&
+                                                  pos != null &&
+                                                  (pos.pixels - target).abs() <
+                                                      1) {
+                                                _scheduleCenter();
+                                              }
                                             }
-                                          }
-                                        },
-                                        frameBuilder:
-                                            (context, child, frame, sync) {
-                                              if (frame != null) {
-                                                WidgetsBinding.instance
-                                                    .addPostFrameCallback(
-                                                      (_) => widget.onLoaded(),
-                                                    );
-                                              }
-                                              return child;
-                                            },
-                                        loadingBuilder:
-                                            (context, child, progress) {
-                                              if (progress == null) {
+                                          },
+                                          frameBuilder:
+                                              (context, child, frame, sync) {
+                                                if (frame != null) {
+                                                  WidgetsBinding.instance
+                                                      .addPostFrameCallback(
+                                                        (_) => widget.onLoaded(),
+                                                      );
+                                                }
                                                 return child;
-                                              }
-                                              return Container(
-                                                height: 120,
-                                                alignment: Alignment.center,
-                                                decoration: BoxDecoration(
-                                                  color: t.surfaceAlt,
-                                                  borderRadius: RssRadius.field,
-                                                ),
-                                                child: const SizedBox(
-                                                  width: 20,
-                                                  height: 20,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                        strokeWidth: 2,
-                                                      ),
-                                                ),
-                                              );
-                                            },
-                                        errorBuilder: (context, error, stack) =>
-                                            imageErrorBadge(context),
+                                              },
+                                          loadingBuilder:
+                                              (context, child, progress) {
+                                                if (progress == null) {
+                                                  return child;
+                                                }
+                                                return Container(
+                                                  height: 120,
+                                                  alignment: Alignment.center,
+                                                  decoration: BoxDecoration(
+                                                    color: t.surfaceAlt,
+                                                    borderRadius: RssRadius.field,
+                                                  ),
+                                                  child: const SizedBox(
+                                                    width: 20,
+                                                    height: 20,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  ),
+                                                );
+                                              },
+                                          errorBuilder: (context, error, stack) =>
+                                              imageErrorBadge(context),
+                                        ),
                                       ),
                                     ),
                                   ),
