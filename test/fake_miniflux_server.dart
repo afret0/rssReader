@@ -108,6 +108,23 @@ class FakeMinifluxServer {
     if (method == 'GET' && path == '/v1/feeds') {
       return _json(feeds.values.toList());
     }
+    if (method == 'GET' && path == '/v1/feeds/counters') {
+      final reads = <String, int>{};
+      final unreads = <String, int>{};
+      for (final fid in feeds.keys) {
+        reads['$fid'] = 0;
+        unreads['$fid'] = 0;
+      }
+      for (final e in entries.values) {
+        final key = '${e['feed_id']}';
+        if (e['status'] == 'read') {
+          reads[key] = (reads[key] ?? 0) + 1;
+        } else {
+          unreads[key] = (unreads[key] ?? 0) + 1;
+        }
+      }
+      return _json({'reads': reads, 'unreads': unreads});
+    }
     if (method == 'POST' && path == '/v1/feeds') {
       final body = _body(req);
       final fid = addFeed(

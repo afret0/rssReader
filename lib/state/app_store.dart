@@ -57,7 +57,8 @@ class AppStore extends ChangeNotifier {
   final http.Client httpClient;
   late final HistorySyncState historySync;
   static const refreshInterval = Duration(minutes: 30);
-  static const foregroundPullMinGap = Duration(seconds: 30);
+  static const foregroundPollInterval = Duration(seconds: 30);
+  static const foregroundPullMinGap = Duration(seconds: 5);
 
   static const darkKey = 'theme.dark';
   static const fontScaleKey = 'ui.fontScale';
@@ -162,8 +163,13 @@ class AppStore extends ChangeNotifier {
   String lastRefreshError = '';
 
   Timer? _refreshTimer;
+  Timer? _pollTimer;
   AppLifecycleListener? _lifecycleListener;
   int _lastPullStartMs = 0;
+  bool _appActive = true;
+  bool _probing = false;
+  bool _pendingForegroundPull = false;
+  String? _lastCounterSig;
   Timer? _searchDebounce;
   int _pageSeq = 0;
   StreamSubscription? _feedsSub;
@@ -355,7 +361,9 @@ class AppStore extends ChangeNotifier {
     );
     _lifecycleListener = AppLifecycleListener(
       onResume: () => unawaited(onAppForeground()),
+      onStateChange: _onLifecycleState,
     );
+    _startPollTimer();
   }
 
   static (double, double) _parsePagerPos(String? raw) {
@@ -822,6 +830,14 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  Future<ArticleWithFeed?> articleWithFeed(String id) async {
+    final row = await db.articleById(id);
+    if (row == null) return null;
+    final feed = await db.feedById(row.feedId);
+    if (feed == null) return null;
+    return ArticleWithFeed(row, feed);
+  }
+
   Future<void> openArticle(String id, {bool markRead = true}) async {
     await recordView(id);
     final row = await db.articleById(id);
@@ -1049,9 +1065,14 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> onAppForeground() async {
-    if ((!minifluxConfigured && !historySync.enabled) || refreshing) {
+    if (!minifluxConfigured && !historySync.enabled) {
       debugPrint(
-          'skip, 前台拉取未执行, configured: $minifluxConfigured, syncEnabled: ${historySync.enabled}, refreshing: $refreshing');
+          'skip, 前台拉取未执行, configured: $minifluxConfigured, syncEnabled: ${historySync.enabled}');
+      return;
+    }
+    if (refreshing) {
+      _pendingForegroundPull = true;
+      debugPrint('skip, 前台拉取撞上在途拉取, 本轮结束后补拉一轮');
       return;
     }
     final sinceLast =
@@ -1062,6 +1083,45 @@ class AppStore extends ChangeNotifier {
       return;
     }
     await refreshAll(manual: false);
+  }
+
+  void _onLifecycleState(AppLifecycleState state) {
+    _appActive = state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (_appActive) {
+      _startPollTimer();
+    } else {
+      _stopPollTimer();
+    }
+  }
+
+  void _startPollTimer() {
+    _pollTimer ??= Timer.periodic(
+      foregroundPollInterval,
+      (_) => unawaited(pollServerChange()),
+    );
+  }
+
+  void _stopPollTimer() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+  }
+
+  Future<void> pollServerChange() async {
+    if (!_appActive || !minifluxConfigured || refreshing || _probing) return;
+    _probing = true;
+    try {
+      final sig = await minifluxClient().counterSignature();
+      final pending = (await db.pendingReadOps()).isNotEmpty;
+      if (sig == _lastCounterSig && !pending) return;
+      debugPrint(
+          'done, 前台探测触发拉取, 计数变化: ${sig != _lastCounterSig}, 待推操作: $pending');
+      if (await refreshAll(manual: false) != null) _lastCounterSig = sig;
+    } catch (e) {
+      debugPrint('skip, 前台探测未拿到服务器计数, err: $e');
+    } finally {
+      _probing = false;
+    }
   }
 
   Future<PullSummary?> refreshAll({required bool manual}) async {
@@ -1090,6 +1150,10 @@ class AppStore extends ChangeNotifier {
     refreshing = false;
     _safeNotify();
     if (summary != null) mediaPrefetch.kick(this);
+    if (_pendingForegroundPull) {
+      _pendingForegroundPull = false;
+      unawaited(refreshAll(manual: false));
+    }
     return summary;
   }
 
@@ -1717,6 +1781,7 @@ class AppStore extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _refreshTimer?.cancel();
+    _pollTimer?.cancel();
     _lifecycleListener?.dispose();
     _searchDebounce?.cancel();
     _feedsSub?.cancel();

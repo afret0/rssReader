@@ -2036,4 +2036,56 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  testWidgets('other-device read marks the kept pager page read like a local read', (
+    tester,
+  ) async {
+    final (db, server, store) = await _serverStore();
+    await store.setScope(ViewScope.unread);
+    final fa = server.addFeed(url: 'https://a.example/feed', title: 'A');
+    final a1 = server.addEntry(feedId: fa, title: 'A1', publishedAtMs: 3000);
+    final a2 = server.addEntry(feedId: fa, title: 'A2', publishedAtMs: 2000);
+    await store.refreshAll(manual: true);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('A1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-$a1');
+
+    Finder page(String id) => find.byKey(ValueKey(id), skipOffstage: false);
+    Finder toggle(String id, IconData icon) => find.descendant(
+      of: page(id),
+      matching: find.byIcon(icon, skipOffstage: false),
+      skipOffstage: false,
+    );
+    expect(toggle('mf-$a2', Icons.mark_email_read_outlined), findsOneWidget);
+
+    server.entries[a2]!['status'] = 'read';
+    server.entries[a2]!['changed_at'] =
+        iso(DateTime.now().millisecondsSinceEpoch);
+    await store.refreshAll(manual: true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+
+    expect(store.items.any((e) => e.article.id == 'mf-$a2'), isFalse);
+    expect(
+      find.descendant(
+        of: find.byType(PageView),
+        matching: page('mf-$a2'),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(toggle('mf-$a2', Icons.mark_email_read_outlined), findsNothing);
+    expect(toggle('mf-$a2', Icons.mark_email_unread_outlined), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
 }

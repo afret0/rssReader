@@ -74,6 +74,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
 
   bool _extending = false;
   bool _noMore = false;
+  Object? _lastSyncedRefresh;
+  int _readSyncGen = 0;
   late final _VerticalBoundaryHost _boundaryHost = _VerticalBoundaryHost(this);
 
   AppStore get store => widget.store;
@@ -115,6 +117,7 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
   @override
   void dispose() {
     store.removeListener(_onStore);
+    _readSyncGen++;
     _drag?.cancel();
     _hDrag?.cancel();
     _page.dispose();
@@ -190,6 +193,36 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         }
         _releaseControllers(dropped);
       });
+    }
+    final refresh = store.lastRefresh;
+    if (!identical(refresh, _lastSyncedRefresh)) {
+      _lastSyncedRefresh = refresh;
+      unawaited(_syncDroppedReadState());
+    }
+    if (changed && mounted) setState(() {});
+  }
+
+  Future<void> _syncDroppedReadState() async {
+    final gen = ++_readSyncGen;
+    final live = {for (final e in store.items) e.article.id};
+    final targets = [
+      for (final item in _items)
+        if (!live.contains(item.article.id)) item.article.id,
+    ];
+    var changed = false;
+    for (final id in targets) {
+      final fresh = await store.articleWithFeed(id);
+      if (!mounted || gen != _readSyncGen) return;
+      if (fresh == null) continue;
+      final idx = _items.indexWhere((e) => e.article.id == id);
+      if (idx < 0) continue;
+      final current = _items[idx].article;
+      if (current.isRead == fresh.article.isRead &&
+          current.starred == fresh.article.starred) {
+        continue;
+      }
+      _items[idx] = fresh;
+      changed = true;
     }
     if (changed && mounted) setState(() {});
   }

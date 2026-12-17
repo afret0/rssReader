@@ -198,6 +198,28 @@ class MinifluxClient {
     _ensure(resp, const {204});
   }
 
+  Future<String> counterSignature() async {
+    final resp = await _send('GET', '/v1/feeds/counters');
+    _ensure(resp, const {200});
+    final dynamic decoded = jsonDecode(utf8.decode(resp.bodyBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw MinifluxException('unexpected response from server');
+    }
+    final parts = <String>[];
+    for (final kind in const ['reads', 'unreads']) {
+      final counters = decoded[kind];
+      if (counters is! Map<String, dynamic>) continue;
+      final ids = counters.keys.toList()
+        ..sort(
+          (a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0),
+        );
+      for (final id in ids) {
+        parts.add('$kind:$id=${counters[id]}');
+      }
+    }
+    return parts.join(',');
+  }
+
   static const entryPageLimit = 100;
 
   Future<MinifluxEntryPage> entriesPage({
