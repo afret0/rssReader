@@ -24,7 +24,8 @@ class MediaPrefetch {
   final Set<String> _videoAttempted = {};
   bool _running = false;
   bool _pending = false;
-  int _failStreak = 0;
+  final Map<String, int> _failStreak = {};
+  final Map<String, DateTime> _lastResolveAt = {};
   bool _articleRunning = false;
   String? _articlePending;
 
@@ -108,11 +109,20 @@ class MediaPrefetch {
           if (seen.add('${ref.provider.name}:${ref.id}')) videos.add(ref);
         }
       }
+      final bySource = <String, List<RssVideoRef>>{};
       for (final ref in videos) {
-        if (!store.mediaPrefetchEnabled) break;
-        if (_articlePending != null) break;
-        await _fetchVideo(store, ref);
+        bySource.putIfAbsent(ref.provider.name, () => []).add(ref);
       }
+      await Future.wait([
+        for (final group in bySource.values)
+          () async {
+            for (final ref in group) {
+              if (!store.mediaPrefetchEnabled) return;
+              if (_articlePending != null) return;
+              await _fetchVideo(store, ref);
+            }
+          }(),
+      ]);
     } finally {
       holder.dispose();
     }
@@ -188,7 +198,20 @@ class MediaPrefetch {
     return true;
   }
 
+  /// 取流间隔按源站各自计时：b站慢不拖累抖音，风控也按站点算。
+  Future<void> _pace(String source) async {
+    final last = _lastResolveAt[source];
+    if (last == null) return;
+    final jitter = videoJitter.inMilliseconds <= 0
+        ? 0
+        : _random.nextInt(videoJitter.inMilliseconds);
+    final gap = videoGap + Duration(milliseconds: jitter);
+    final wait = gap - DateTime.now().difference(last);
+    if (wait > Duration.zero) await Future.delayed(wait);
+  }
+
   Future<bool> _fetchVideo(AppStore store, RssVideoRef ref) async {
+    final source = ref.provider.name;
     final key = '${ref.provider.name}:${ref.id}';
     if (_videoAttempted.contains(key) || store.isVideoGone(key)) return false;
     if (await videoCache.lookup(key) != null) {
@@ -199,10 +222,8 @@ class MediaPrefetch {
       debugPrint('skip, 蜂窝网络跳过视频取流, key: $key');
       return false;
     }
-    final jitter = videoJitter.inMilliseconds <= 0
-        ? 0
-        : _random.nextInt(videoJitter.inMilliseconds);
-    await Future.delayed(videoGap + Duration(milliseconds: jitter));
+    await _pace(ref.provider.name);
+    _lastResolveAt[ref.provider.name] = DateTime.now();
     try {
       final stream = await VideoResolver(store.httpClient).resolve(
         ref,
@@ -213,7 +234,7 @@ class MediaPrefetch {
       final spec = stream.cache;
       if (spec != null) videoCache.enqueue(spec);
       _videoAttempted.add(key);
-      _failStreak = 0;
+      _failStreak.remove(source);
       return true;
     } on VideoResolveException catch (e) {
       if (e.sourceGone) {
@@ -222,17 +243,20 @@ class MediaPrefetch {
         debugPrint('skip, 预取发现视频已删除, key: $key');
         return false;
       }
-      _failStreak++;
-      if (_failStreak >= prefetchFailStreakLimit) {
+      final streak = (_failStreak[source] ?? 0) + 1;
+      _failStreak[source] = streak;
+      if (streak >= prefetchFailStreakLimit) {
         debugPrint(
-          'skip, 取流连续失败冷却, streak: $_failStreak, '
+          'skip, 取流连续失败冷却, source: $source, streak: $streak, '
           'cooldown: ${failCooldown.inSeconds}s, key: $key, err: $e',
         );
-        _failStreak = 0;
+        _failStreak.remove(source);
         await Future.delayed(failCooldown);
       } else {
         _videoAttempted.add(key);
-        debugPrint('fail, 预取取流失败, key: $key, streak: $_failStreak, err: $e');
+        debugPrint(
+          'fail, 预取取流失败, key: $key, streak: $streak, err: $e',
+        );
       }
       return false;
     } catch (e) {

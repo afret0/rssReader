@@ -408,7 +408,7 @@ class _VideoBlockState extends State<VideoBlock>
   bool _bootFailed = false;
   bool _preloadFailed = false;
   bool _goneShown = false;
-  static int _preloadsRunning = 0;
+  static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
   Ticker? _visibilityTicker;
   Timer? _hideTimer;
@@ -694,16 +694,22 @@ class _VideoBlockState extends State<VideoBlock>
       _preloadWaiting.add(this);
       return;
     }
-    if (_preloadsRunning >= store.videoPreloadLimit) {
+    final source = widget.ref.provider.name;
+    if ((_preloadsBySource[source] ?? 0) >= store.videoPreloadLimit) {
       _preloadWaiting.add(this);
       return;
     }
     final rect = _globalRect();
     if (rect == null || !rect.overlaps(_visibleRect())) return;
-    _preloadsRunning++;
+    _preloadsBySource[source] = (_preloadsBySource[source] ?? 0) + 1;
     unawaited(
       _session.preload().whenComplete(() {
-        _preloadsRunning--;
+        final left = (_preloadsBySource[source] ?? 1) - 1;
+        if (left <= 0) {
+          _preloadsBySource.remove(source);
+        } else {
+          _preloadsBySource[source] = left;
+        }
         _wakePreloadWaiting();
         if (!mounted) return;
         if (_controller == null) _preloadFailed = true;

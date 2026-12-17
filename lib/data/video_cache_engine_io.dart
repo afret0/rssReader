@@ -39,6 +39,7 @@ class VideoCache {
 
   final _queue = <VideoCacheSpec>[];
   final _active = <String, Future<void>>{};
+  final _activeBySource = <String, int>{};
   final _ready = <String>{};
   Future<Directory>? _dir;
   int _epoch = 0;
@@ -176,12 +177,32 @@ class VideoCache {
     _drain();
   }
 
+  static String sourceOf(String videoKey) {
+    final i = videoKey.indexOf(':');
+    return i < 0 ? videoKey : videoKey.substring(0, i);
+  }
+
+  /// 并发按源站各算各的：b站 N + 抖音 N，风控是按站点算的。
   void _drain() {
-    while (_active.length < maxConcurrent && _queue.isNotEmpty) {
-      final spec = _queue.removeAt(0);
+    var i = 0;
+    while (i < _queue.length) {
+      final spec = _queue[i];
+      final source = sourceOf(spec.videoKey);
+      if ((_activeBySource[source] ?? 0) >= maxConcurrent) {
+        i++;
+        continue;
+      }
+      _queue.removeAt(i);
       final hash = hashOf(spec.videoKey, spec.quality);
+      _activeBySource[source] = (_activeBySource[source] ?? 0) + 1;
       _active[hash] = _run(spec, hash).whenComplete(() {
         _active.remove(hash);
+        final left = (_activeBySource[source] ?? 1) - 1;
+        if (left <= 0) {
+          _activeBySource.remove(source);
+        } else {
+          _activeBySource[source] = left;
+        }
         _drain();
       });
     }

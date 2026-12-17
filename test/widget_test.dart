@@ -217,11 +217,11 @@ void main() {
     final store = AppStore(db);
     await store.init();
     expect(store.videoPreload, isTrue);
-    expect(store.videoPreloadLimit, 3);
+    expect(store.videoPreloadLimit, 2);
     expect(store.mediaPrefetchEnabled, isTrue);
     expect(store.mediaCacheCellular, isFalse);
     expect(videoCache.allowCellular, isFalse);
-    expect(videoCache.maxConcurrent, 3);
+    expect(videoCache.maxConcurrent, 2);
     await tester.pumpWidget(MaterialApp(
       theme: buildRssTheme(Brightness.dark),
       home: ListenableBuilder(
@@ -238,18 +238,18 @@ void main() {
         .first;
     final tile = find.widgetWithText(SwitchListTile, '视频预加载');
     await tester.scrollUntilVisible(tile, 200, scrollable: scrollable);
-    expect(find.text('预加载并发'), findsOneWidget);
+    expect(find.text('预加载并发（每源）'), findsOneWidget);
     await tester.tap(tile);
     await tester.pump();
     await tester.pump();
     expect(store.videoPreload, isFalse);
     expect(await db.readSetting(AppStore.videoPreloadKey), 'false');
-    expect(find.text('预加载并发'), findsNothing);
+    expect(find.text('预加载并发（每源）'), findsNothing);
     await tester.tap(tile);
     await tester.pump();
     await tester.pump();
     expect(store.videoPreload, isTrue);
-    expect(find.text('预加载并发'), findsOneWidget);
+    expect(find.text('预加载并发（每源）'), findsOneWidget);
     await store.setVideoPreloadLimit(9);
     expect(store.videoPreloadLimit, 5);
     expect(videoCache.maxConcurrent, 5);

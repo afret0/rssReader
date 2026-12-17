@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -74,6 +75,32 @@ void main() {
       }
       if (url.startsWith('https://img.example/')) {
         return http.Response.bytes([9, 9, 9], 200);
+      }
+      if (url.contains('/x/web-interface/view')) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'code': 0,
+            'data': {'cid': 999, 'aid': 117},
+          })),
+          200,
+        );
+      }
+      if (url.contains('/x/player/playurl')) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'code': 0,
+            'data': {
+              'quality': 64,
+              'durl': [
+                {'url': 'https://cdn.example/bili.mp4'},
+              ],
+            },
+          })),
+          200,
+        );
+      }
+      if (url.startsWith('https://cdn.example/')) {
+        return http.Response.bytes([5, 5, 5, 5], 200);
       }
       return http.Response('', 400);
     });
@@ -243,6 +270,25 @@ void main() {
     await prefetch.run(store);
     await prefetch.runArticle(store, 'mf-1');
     expect(requests, isEmpty);
+  });
+
+  test('resolve pacing is per source, sources do not queue behind each other', () async {
+    prefetch.videoGap = const Duration(milliseconds: 120);
+    prefetch.videoJitter = Duration.zero;
+    final html =
+        '${_videoHtml('v1', 'https://img.example/p1.jpg')}'
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV1"></iframe>'
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV2"></iframe>';
+    await seedArticle('mf-1', _douyinLink('111'), html);
+    final sw = Stopwatch()..start();
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    final ms = sw.elapsedMilliseconds;
+    expect(ms, greaterThanOrEqualTo(110));
+    expect(ms, lessThan(300));
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(await videos.lookup('bilibili:BV1'), isNotNull);
+    expect(await videos.lookup('bilibili:BV2'), isNotNull);
   });
 
   test('image cache lru evicts oldest beyond cap', () async {

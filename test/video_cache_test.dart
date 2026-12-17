@@ -43,6 +43,12 @@ VideoCacheSpec _dash(String key) => VideoCacheSpec(
   qualities: const [VideoCacheQuality(id: 80, label: '1080P')],
 );
 
+Future<void> _waitUntil(bool Function() ok) async {
+  for (var i = 0; i < 300 && !ok(); i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+}
+
 void main() {
   late Directory tmp;
 
@@ -187,14 +193,53 @@ void main() {
     })..maxConcurrent = 1;
     cache.enqueue(_media('weibo:one'));
     cache.enqueue(_media('weibo:two'));
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await _waitUntil(() => gates.isNotEmpty);
     expect(gates, hasLength(1));
     gates.first.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await _waitUntil(() => gates.length >= 2);
     expect(gates, hasLength(2));
     gates.last.complete();
     await cache.idle();
     expect(peak, 1);
+    expect(cache.pending, 0);
+  });
+
+  test('concurrency limit is per source, not global', () async {
+    final bySource = <String, int>{};
+    final peakBySource = <String, int>{};
+    final gates = <String, Completer<void>>{};
+    final started = <String>[];
+    final cache = cacheWith((req) async {
+      final source = req.url.host.split('.').first;
+      started.add(source);
+      final now = (bySource[source] ?? 0) + 1;
+      bySource[source] = now;
+      peakBySource[source] = math.max(peakBySource[source] ?? 0, now);
+      final gate = Completer<void>();
+      gates[source] = gate;
+      await gate.future;
+      bySource[source] = now - 1;
+      return http.Response.bytes(List.filled(64, 1), 200);
+    })..maxConcurrent = 1;
+    cache.enqueue(
+      _media('weibo:one', urls: ['https://weibo.example/a.mp4']),
+    );
+    cache.enqueue(
+      _media('weibo:two', urls: ['https://weibo.example/b.mp4']),
+    );
+    cache.enqueue(
+      _media('douyin:one', urls: ['https://douyin.example/a.mp4']),
+    );
+    await _waitUntil(() => started.length >= 2);
+    expect(started.toSet(), {'weibo', 'douyin'});
+    expect(cache.pending, 3);
+    gates['weibo']!.complete();
+    gates['douyin']!.complete();
+    await _waitUntil(() => started.length >= 3);
+    expect(started, ['weibo', 'douyin', 'weibo']);
+    gates['weibo']!.complete();
+    await cache.idle();
+    expect(peakBySource, {'weibo': 1, 'douyin': 1});
     expect(cache.pending, 0);
   });
 

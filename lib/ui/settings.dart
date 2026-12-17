@@ -548,7 +548,7 @@ class _SettingsPageState extends State<SettingsPage> {
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '拉到新文章后，后台把未读文章（含存量）的视频和图片下载到本地，阅读时直接本地播放；视频逐个限速取流防风控',
+              '拉到新文章后，后台把未读文章（含存量）的图片下载到本地；视频只预取你正在读的那篇，按源站各自限速取流防风控',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.mediaPrefetchEnabled,
@@ -574,7 +574,7 @@ class _SettingsPageState extends State<SettingsPage> {
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；缓存上限 50GB，超限删最旧',
+              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；并发按源站各算各的（b站 2 + 抖音 2）；缓存上限 50GB，超限删最旧',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.videoPreload,
@@ -584,12 +584,12 @@ class _SettingsPageState extends State<SettingsPage> {
           if (store.videoPreload)
             _slider(
               context,
-              '预加载并发',
+              '预加载并发（每源）',
               _preloadLimit,
               1,
               5,
               4,
-              '${_preloadLimit.round()} 个',
+              '${_preloadLimit.round()} 个/源',
               (v) => setState(() => _preloadLimit = v),
               (v) => store.setVideoPreloadLimit(v.round()),
             ),

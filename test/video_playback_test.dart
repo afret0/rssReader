@@ -3574,7 +3574,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(store.videoPreload, isTrue);
-      expect(store.videoPreloadLimit, 3);
+      expect(store.videoPreloadLimit, 2);
       expect(store.mediaCacheCellular, isFalse);
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
