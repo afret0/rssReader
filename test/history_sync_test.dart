@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/author_volume_sync.dart';
 import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
@@ -976,6 +977,211 @@ void main() {
     expect(at, greaterThanOrEqualTo(before));
     await until(() async => !store.refreshing);
     store.dispose();
+    await db.close();
+  });
+
+  Future<AppDb> volDb(
+    Map<String, double> volumes,
+    Map<String, int> stamps,
+  ) async {
+    final db = await newDb();
+    if (volumes.isNotEmpty) {
+      await db.writeSetting(AuthorVolumeSync.volumesKey, jsonEncode(volumes));
+      await db.writeSetting(AuthorVolumeSync.stampsKey, jsonEncode(stamps));
+    }
+    return db;
+  }
+
+  Map<String, dynamic> volRegister(FakeBucket bucket) =>
+      jsonDecode(
+        bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}']!,
+      ) as Map<String, dynamic>;
+
+  test('author volume sync: local records upload', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 1000});
+    final bucket = FakeBucket();
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final a = (volRegister(bucket)['a'] as Map)['A'] as Map;
+    expect(a['g'], 0.5);
+    expect(a['t'], now - 1000);
+    expect(volRegister(bucket)['device'], 'dev-a');
+    await db.close();
+  });
+
+  test('author volume sync: newer remote applies with callback', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 5000});
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'A': {'g': 2.0, 't': now}},
+      'device': 'dev-b',
+    });
+    Map<String, double>? appliedV;
+    Map<String, int>? appliedT;
+    await AuthorVolumeSync(db, onApplied: (v, t) async {
+      appliedV = v;
+      appliedT = t;
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.volumesKey),
+      ),
+      {'A': 2.0},
+    );
+    expect(
+      AuthorVolumeSync.decodeStamps(
+        await db.readSetting(AuthorVolumeSync.stampsKey),
+      ),
+      {'A': now},
+    );
+    expect(appliedV, {'A': 2.0});
+    expect(appliedT, {'A': now});
+    await db.close();
+  });
+
+  test('author volume sync: upload preserves remote-only authors', () async {
+    final db = await volDb({'A': 0.5}, {'A': now});
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'B': {'g': 0.8, 't': now - 1000}},
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final a = volRegister(bucket)['a'] as Map;
+    expect(a.keys.toSet(), {'A', 'B'});
+    expect((a['A'] as Map)['g'], 0.5);
+    expect((a['B'] as Map)['g'], 0.8);
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.volumesKey),
+      ),
+      {'A': 0.5, 'B': 0.8},
+    );
+    await db.close();
+  });
+
+  test('author volume sync: same-ms tie breaks lexicographically', () async {
+    final db = await volDb({'A': 0.4}, {'A': now});
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'A': {'g': 0.8, 't': now}},
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.volumesKey),
+      ),
+      {'A': 0.8},
+    );
+
+    final db2 = await volDb({'A': 0.8}, {'A': now});
+    final bucket2 = FakeBucket();
+    bucket2.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'A': {'g': 0.4, 't': now}},
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db2).sync(s3(bucket2), device: 'dev-a', nowMs: now);
+    expect((volRegister(bucket2)['a'] as Map)['A'], {'g': 0.8, 't': now});
+    await db.close();
+    await db2.close();
+  });
+
+  test('author volume sync: malformed remote treated as absent', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 1000});
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        'not json';
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((volRegister(bucket)['a'] as Map).keys, ['A']);
+
+    final db2 = await volDb({'A': 0.5}, {'A': now - 1000});
+    final bucket2 = FakeBucket();
+    bucket2.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {
+        'A': {'g': 0, 't': now},
+        'B': {'g': 'x', 't': now},
+      },
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db2).sync(s3(bucket2), device: 'dev-a', nowMs: now);
+    final a = volRegister(bucket2)['a'] as Map;
+    expect(a.keys, ['A']);
+    expect((a['A'] as Map)['g'], 0.5);
+    await db.close();
+    await db2.close();
+  });
+
+  test('author volume sync rides the history sync cycle', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 1000});
+    final bucket = FakeBucket();
+    final state = HistorySyncState(db);
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    Map<String, double>? appliedV;
+    state.onAuthorVolumes = (v, t) async => appliedV = v;
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(state.lastError, '');
+    expect(volRegister(bucket)['device'], 'dev-a');
+    expect(appliedV, isNull);
+
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'A': {'g': 2.5, 't': now + 1}},
+      'device': 'dev-b',
+    });
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(appliedV, {'A': 2.5});
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.volumesKey),
+      ),
+      {'A': 2.5},
+    );
+    state.dispose();
+    await db.close();
+  });
+
+  test('author volume store records survive restart and clamp', () async {
+    final db = await newDb();
+    final store = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store.init();
+    await store.setVideoVolume(2.5, author: 'A');
+    await store.setVideoVolume(0, author: 'A');
+    expect(store.authorVolume('A'), 2.5);
+    await store.setVideoVolume(1.5);
+    expect(store.authorVolumes.keys, ['A']);
+    expect(store.authorVolume(''), isNull);
+    final store2 = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store2.init();
+    expect(store2.authorVolume('A'), 2.5);
+    expect(store2.authorVolumesAt['A'], isNotNull);
+    await store2.applySyncedAuthorVolumes({'A': 9.0}, {'A': now});
+    expect(store2.authorVolume('A'), 3.0);
+    store.dispose();
+    store2.dispose();
     await db.close();
   });
 }

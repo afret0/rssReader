@@ -37,6 +37,7 @@ String _fmtVideoTime(Duration d) {
 class VideoSession extends ChangeNotifier {
   final AppStore store;
   final RssVideoRef ref;
+  final String volumeAuthor;
   VideoPlayerController? controller;
   VideoStream? stream;
   bool starting = false;
@@ -47,6 +48,7 @@ class VideoSession extends ChangeNotifier {
   bool autoPaused = false;
   bool _playingIntent = false;
   int _gen = 0;
+  double? _appliedGain;
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
   static final Set<VideoSession> _sessions = {};
@@ -67,18 +69,34 @@ class VideoSession extends ChangeNotifier {
         !c.value.isCompleted;
   }
 
-  VideoSession(this.store, this.ref) {
+  VideoSession(this.store, this.ref, {this.volumeAuthor = ''}) {
     _sessions.add(this);
   }
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
+  double get _startVolume =>
+      store.authorVolume(volumeAuthor) ?? store.videoVolume;
+
+  void _adoptAuthorVolume() {
+    final v = store.authorVolume(volumeAuthor);
+    if (v == null) return;
+    if (v != store.videoVolume) unawaited(store.setVideoVolume(v));
+    final c = controller;
+    if (c != null && c.value.isInitialized && _appliedGain != v) {
+      _appliedGain = v;
+      unawaited(applyVideoGain(c, v));
+    }
+  }
+
   Future<void> boot() async {
+    _adoptAuthorVolume();
     final run = _preloadRun;
     if (run != null) {
       await run;
       final c = controller;
       if (c != null && c.value.isInitialized) {
+        _adoptAuthorVolume();
         _playingIntent = true;
         userPaused = false;
         autoPaused = false;
@@ -238,7 +256,8 @@ class VideoSession extends ChangeNotifier {
         deleteBiliManifest(stream.manifestPath);
         return;
       }
-      await applyVideoGain(next, store.videoVolume);
+      final gain = _startVolume;
+      await applyVideoGain(next, gain);
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
@@ -257,6 +276,7 @@ class VideoSession extends ChangeNotifier {
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
       controller = next;
+      _appliedGain = gain;
       _byController[next] = this;
       this.stream = stream;
       starting = false;
@@ -318,6 +338,7 @@ class VideoSession extends ChangeNotifier {
       userPaused = true;
       unawaited(pauseVideoNow(c));
     } else {
+      _adoptAuthorVolume();
       _playingIntent = true;
       userPaused = false;
       autoPaused = false;
@@ -330,6 +351,7 @@ class VideoSession extends ChangeNotifier {
   void autoplayResume() {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
+    _adoptAuthorVolume();
     _playingIntent = true;
     autoPaused = false;
     claimPlayback();
@@ -349,9 +371,10 @@ class VideoSession extends ChangeNotifier {
 
   void setVolume(double v) {
     final volume = v.clamp(0.0, videoVolumeMax);
-    unawaited(store.setVideoVolume(volume));
+    unawaited(store.setVideoVolume(volume, author: volumeAuthor));
     final c = controller;
     if (c != null && c.value.isInitialized) {
+      _appliedGain = volume;
       unawaited(applyVideoGain(c, volume));
     }
   }
@@ -383,6 +406,7 @@ class VideoBlock extends StatefulWidget {
   final double capHeight;
   final bool active;
   final bool resizable;
+  final String author;
   final void Function(Size size)? onNatural;
   const VideoBlock({
     super.key,
@@ -391,6 +415,7 @@ class VideoBlock extends StatefulWidget {
     required this.capHeight,
     this.active = true,
     this.resizable = true,
+    this.author = '',
     this.onNatural,
   });
 
@@ -400,7 +425,11 @@ class VideoBlock extends StatefulWidget {
 
 class _VideoBlockState extends State<VideoBlock>
     with SingleTickerProviderStateMixin {
-  late final VideoSession _session = VideoSession(widget.store, widget.ref);
+  late final VideoSession _session = VideoSession(
+    widget.store,
+    widget.ref,
+    volumeAuthor: widget.author,
+  );
   Size? _posterNatural;
   String? _biliCover;
   bool _controlsVisible = true;

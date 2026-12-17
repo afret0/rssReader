@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../data/app_db.dart';
+import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
 import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
@@ -83,6 +84,8 @@ class AppStore extends ChangeNotifier {
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
   static const videoLastVolumeKey = 'video.lastVolume';
+  static const videoAuthorVolumesKey = AuthorVolumeSync.volumesKey;
+  static const videoAuthorVolumesAtKey = AuthorVolumeSync.stampsKey;
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
   static const weiboCookieKey = 'weibo.cookie';
@@ -129,6 +132,8 @@ class AppStore extends ChangeNotifier {
   double videoVolume = 1;
   double _videoLastVolume = 1;
   double get videoLastVolume => _videoLastVolume;
+  Map<String, double> authorVolumes = {};
+  Map<String, int> authorVolumesAt = {};
   String biliSessdata = '';
   String weiboCookie = '';
   ImageLoadMode imageLoadMode = ImageLoadMode.race;
@@ -185,6 +190,7 @@ class AppStore extends ChangeNotifier {
     historySync.onBiliSessdata = applySyncedBiliSessdata;
     historySync.onWeiboCookie = applySyncedWeiboCookie;
     historySync.onMinifluxConfig = applySyncedMinifluxConfig;
+    historySync.onAuthorVolumes = applySyncedAuthorVolumes;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -307,6 +313,12 @@ class AppStore extends ChangeNotifier {
       1,
     );
     if (_videoLastVolume <= 0) _videoLastVolume = 1;
+    authorVolumes = AuthorVolumeSync.decodeVolumes(
+      await db.readSetting(videoAuthorVolumesKey),
+    ).map((k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)));
+    authorVolumesAt = AuthorVolumeSync.decodeStamps(
+      await db.readSetting(videoAuthorVolumesAtKey),
+    );
     videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     weiboCookie = (await db.readSetting(weiboCookieKey)) ?? '';
@@ -1643,7 +1655,10 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setVideoVolume(double volume) async {
+  double? authorVolume(String author) =>
+      author.isEmpty ? null : authorVolumes[author];
+
+  Future<void> setVideoVolume(double volume, {String? author}) async {
     final v = volume.isNaN ? 1.0 : volume.clamp(0.0, videoVolumeMax);
     videoVolume = v;
     await db.writeSetting(videoVolumeKey, '$v');
@@ -1651,7 +1666,24 @@ class AppStore extends ChangeNotifier {
       _videoLastVolume = v;
       await db.writeSetting(videoLastVolumeKey, '$v');
     }
+    if (author != null && author.isNotEmpty && v > 0) {
+      authorVolumes[author] = v;
+      final at = DateTime.now().millisecondsSinceEpoch;
+      authorVolumesAt[author] = at;
+      await db.writeSetting(videoAuthorVolumesKey, jsonEncode(authorVolumes));
+      await db.writeSetting(videoAuthorVolumesAtKey, jsonEncode(authorVolumesAt));
+    }
     videoVolumeNotifier.value = v;
+  }
+
+  Future<void> applySyncedAuthorVolumes(
+    Map<String, double> volumes,
+    Map<String, int> stamps,
+  ) async {
+    authorVolumes = volumes.map(
+      (k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)),
+    );
+    authorVolumesAt = stamps;
   }
 
   Future<void> setBiliSessdata(String sessdata) async {
