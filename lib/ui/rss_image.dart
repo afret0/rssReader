@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import '../data/image_cache_engine.dart';
 import 'image_copy.dart';
 import 'image_fallback.dart';
 import 'rss_widgets.dart';
@@ -67,6 +68,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   bool _fallbackDoneLogged = false;
   bool _gaveUpLogged = false;
   bool _settled = false;
+  String? _diskPath;
   Timer? _hedgeTimer;
   ImageStream? _hedgeStream;
   ImageStreamListener? _hedgeListener;
@@ -76,9 +78,17 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     super.initState();
     _activeUrl = resolveImageTierUrl(widget.url, widget.tier);
     _fallbackL = imageTierFallbackL(widget.url, widget.tier);
+    _consultDisk();
     _armHedge();
     imageLoadModeNotifier.addListener(_onLoadModeChanged);
     imageHedgeSecondsNotifier.addListener(_onHedgeSecondsChanged);
+  }
+
+  void _consultDisk() {
+    _diskPath = widget.tier == RssImageTier.display
+        ? imageDiskCache.filePathFor(_activeUrl)
+        : null;
+    if (_diskPath != null) imageDiskCache.touch(_activeUrl);
   }
 
   @override
@@ -90,7 +100,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   }
 
   void _armHedge() {
-    if (kIsWeb || _settled) return;
+    if (kIsWeb || _settled || _diskPath != null) return;
     if (imageLoadModeNotifier.value != ImageLoadMode.race) return;
     final proxyUrl = widget.url;
     if (_activeUrl == proxyUrl) return;
@@ -157,6 +167,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
     if (resolved == _activeUrl) {
       _cancelHedge();
       _fallbackL = imageTierFallbackL(widget.url, widget.tier);
+      _consultDisk();
       _armHedge();
       return;
     }
@@ -168,6 +179,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
       _fallbackDoneLogged = false;
       _gaveUpLogged = false;
       _settled = false;
+      _consultDisk();
     });
     _armHedge();
     _notifyUrl();
@@ -190,6 +202,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
       _fallbackDoneLogged = false;
       _gaveUpLogged = false;
       _settled = false;
+      _consultDisk();
       _armHedge();
       _notifyUrl();
     }
@@ -221,9 +234,22 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
 
   void _onImageError(Object error) {
     final failedUrl = _activeUrl;
+    final failedDisk = _diskPath;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _activeUrl != failedUrl) return;
       _cancelHedge();
+      if (failedDisk != null && _diskPath == failedDisk) {
+        developer.log(
+          'hit, 磁盘缓存图片解码失败回退网络, url: $_activeUrl, err: $error',
+        );
+        unawaited(imageDiskCache.evict(_activeUrl));
+        setState(() {
+          _diskPath = null;
+          _settled = false;
+        });
+        _armHedge();
+        return;
+      }
       if (_attempt >= _fallbackL.length) {
         if (!_gaveUpLogged) {
           _gaveUpLogged = true;
@@ -241,6 +267,7 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
         _activeUrl = next;
         _attempt++;
         _settled = false;
+        _consultDisk();
       });
       _armHedge();
       _notifyUrl();
@@ -249,6 +276,57 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
 
   @override
   Widget build(BuildContext context) {
+    final diskPath = _diskPath;
+    Widget frameBuilder(
+      BuildContext context,
+      Widget child,
+      int? frame,
+      bool syncLoaded,
+    ) {
+      final firstFrame = frame != null && !_settled;
+      if (frame != null) {
+        if (!_settled) {
+          _settled = true;
+          _cancelHedge();
+        }
+        if (_attempt > 0 && !_fallbackDoneLogged) {
+          _fallbackDoneLogged = true;
+          developer.log(
+            'done, 图片兜底加载成功, url: $_activeUrl, attempt: ${_attempt + 1}',
+          );
+        }
+        if (firstFrame &&
+            diskPath == null &&
+            widget.tier == RssImageTier.display) {
+          imageDiskCache.enqueue(
+            _activeUrl,
+            headers: imageRequestHeaders(_activeUrl),
+          );
+        }
+        _reportNatural(child);
+      }
+      return widget.frameBuilder?.call(context, child, frame, syncLoaded) ??
+          child;
+    }
+
+    Widget errorBuilder(BuildContext context, Object error, StackTrace? stack) {
+      _onImageError(error);
+      return widget.errorBuilder?.call(context, error, stack) ??
+          const SizedBox.shrink();
+    }
+
+    if (diskPath != null) {
+      return Image.file(
+        File(diskPath),
+        cacheWidth: widget.cacheWidth,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        alignment: widget.alignment,
+        frameBuilder: frameBuilder,
+        errorBuilder: errorBuilder,
+      );
+    }
     return Image.network(
       _activeUrl,
       headers: imageRequestHeaders(_activeUrl),
@@ -257,34 +335,9 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
       height: widget.height,
       fit: widget.fit,
       alignment: widget.alignment,
-      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-        if (frame != null) {
-          if (!_settled) {
-            _settled = true;
-            _cancelHedge();
-          }
-          if (_attempt > 0 && !_fallbackDoneLogged) {
-            _fallbackDoneLogged = true;
-            developer.log(
-              'done, 图片兜底加载成功, url: $_activeUrl, attempt: ${_attempt + 1}',
-            );
-          }
-          _reportNatural(child);
-        }
-        return widget.frameBuilder?.call(
-              context,
-              child,
-              frame,
-              wasSynchronouslyLoaded,
-            ) ??
-            child;
-      },
+      frameBuilder: frameBuilder,
       loadingBuilder: widget.loadingBuilder,
-      errorBuilder: (context, error, stack) {
-        _onImageError(error);
-        return widget.errorBuilder?.call(context, error, stack) ??
-            const SizedBox.shrink();
-      },
+      errorBuilder: errorBuilder,
     );
   }
 }

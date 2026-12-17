@@ -282,6 +282,17 @@ class AppDb extends _$AppDb {
     return (select(articles)..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
+  Future<List<Article>> unreadMediaPage({int? before}) {
+    final q = select(articles)..where((t) => t.isRead.equals(false));
+    if (before != null) {
+      q.where((t) => t.publishedAt.isSmallerThanValue(before));
+    }
+    q
+      ..orderBy([(t) => OrderingTerm.desc(t.publishedAt)])
+      ..limit(articlePageLength);
+    return q.get();
+  }
+
   Future<void> setRead(String id, bool value) async {
     await (update(articles)..where((t) => t.id.equals(id)))
         .write(ArticlesCompanion(isRead: Value(value)));

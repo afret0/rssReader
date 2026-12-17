@@ -9,6 +9,7 @@ class VideoCache {
   int maxConcurrent = videoPreloadDefaultLimit;
   bool allowCellular = true;
   int capBytes = videoCacheCapBytes;
+  bool lastMetered = false;
 
   set client(http.Client? client) {}
 
@@ -27,6 +28,8 @@ class VideoCache {
   Future<int> bytes() async => 0;
 
   Future<void> clear() async {}
+
+  Future<bool> isMetered() async => false;
 }
 
 VideoPlayerController videoCacheController(String url) =>

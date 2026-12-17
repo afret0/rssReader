@@ -218,7 +218,9 @@ void main() {
     await store.init();
     expect(store.videoPreload, isTrue);
     expect(store.videoPreloadLimit, 3);
-    expect(store.videoCacheCellular, isTrue);
+    expect(store.mediaPrefetchEnabled, isTrue);
+    expect(store.mediaCacheCellular, isFalse);
+    expect(videoCache.allowCellular, isFalse);
     expect(videoCache.maxConcurrent, 3);
     await tester.pumpWidget(MaterialApp(
       theme: buildRssTheme(Brightness.dark),
@@ -252,15 +254,24 @@ void main() {
     expect(store.videoPreloadLimit, 5);
     expect(videoCache.maxConcurrent, 5);
     expect(await db.readSetting(AppStore.videoPreloadLimitKey), '5');
+    final prefetch = find.widgetWithText(SwitchListTile, '拉取时预取媒体');
+    await tester.scrollUntilVisible(prefetch, 200, scrollable: scrollable);
+    await tester.tap(prefetch);
+    await tester.pump();
+    expect(store.mediaPrefetchEnabled, isFalse);
+    expect(await db.readSetting(AppStore.mediaPrefetchKey), 'false');
+    await tester.tap(prefetch);
+    await tester.pump();
+    expect(store.mediaPrefetchEnabled, isTrue);
     final cellular = find.widgetWithText(SwitchListTile, '蜂窝网络也缓存');
     await tester.scrollUntilVisible(cellular, 200, scrollable: scrollable);
     await tester.tap(cellular);
     await tester.pump();
-    expect(store.videoCacheCellular, isFalse);
-    expect(videoCache.allowCellular, isFalse);
-    expect(await db.readSetting(AppStore.videoCacheCellularKey), 'false');
+    expect(store.mediaCacheCellular, isTrue);
+    expect(videoCache.allowCellular, isTrue);
+    expect(await db.readSetting(AppStore.mediaCacheCellularKey), 'true');
     expect(find.text('2.00 GB'), findsOneWidget);
-    final clear = find.widgetWithText(TextButton, '清理');
+    final clear = find.widgetWithText(TextButton, '清理').first;
     await tester.scrollUntilVisible(clear, 200, scrollable: scrollable);
     await tester.tap(clear);
     await tester.pump();

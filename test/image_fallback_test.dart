@@ -9,9 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/image_fallback.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
 
 Future<AppStore> _store() async {
@@ -772,5 +774,89 @@ void main() {
     store.dispose();
     imageLoadModeNotifier.value = ImageLoadMode.race;
     await db.close();
+  });
+
+  testWidgets('disk-cached display image loads from file without network', (
+    tester,
+  ) async {
+    final png = await _png(tester);
+    final dir = Directory.systemTemp.createTempSync('rss_disk_hit');
+    final cache = ImageDiskCache()..dirOverride = dir.path;
+    imageDiskCacheOverride = cache;
+    const url = 'https://img.example/disk-hit.png';
+    final path = '${dir.path}/image_cache/ic_${ImageDiskCache.hashOf(url)}';
+    await tester.runAsync(() async {
+      Directory('${dir.path}/image_cache').createSync(recursive: true);
+      File(path).writeAsBytesSync(png);
+      await cache.init();
+    });
+    debugNetworkImageHttpClientProvider =
+        () => throw StateError('network must not be used for disk hit');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: const Scaffold(
+          body: RssFallbackImage(
+            url: url,
+            tier: RssImageTier.display,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    final img = tester.widget<Image>(find.byType(Image));
+    expect(img.image, isA<FileImage>());
+    debugNetworkImageHttpClientProvider = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('corrupt disk cache evicts and falls back to network', (
+    tester,
+  ) async {
+    final png = await _png(tester);
+    final dir = Directory.systemTemp.createTempSync('rss_disk_corrupt');
+    final cache = ImageDiskCache()..dirOverride = dir.path;
+    imageDiskCacheOverride = cache;
+    const url = 'https://img.example/disk-corrupt.png';
+    final path = '${dir.path}/image_cache/ic_${ImageDiskCache.hashOf(url)}';
+    await tester.runAsync(() async {
+      Directory('${dir.path}/image_cache').createSync(recursive: true);
+      File(path).writeAsBytesSync([1, 2, 3, 4]);
+      await cache.init();
+    });
+    final client = _RoutingClient(png);
+    debugNetworkImageHttpClientProvider = () => client;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: const Scaffold(
+          body: RssFallbackImage(
+            url: url,
+            tier: RssImageTier.display,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    for (var i = 0; i < 20 && File(path).existsSync(); i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(cache.filePathFor(url), isNull);
+    expect(File(path).existsSync(), isFalse);
+    final img = tester.widget<Image>(find.byType(Image));
+    expect(img.image, isA<NetworkImage>());
+    debugNetworkImageHttpClientProvider = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+    await tester.pump(const Duration(milliseconds: 20));
   });
 }

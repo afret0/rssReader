@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../data/app_db.dart';
 import '../data/credential_sync.dart';
+import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
 import '../data/sync_client.dart';
@@ -19,6 +20,7 @@ import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
 import '../video_gain.dart';
 import 'history_sync_state.dart';
+import 'media_prefetch.dart';
 
 enum ScopeKind { all, unread, starred, history, feed, group }
 
@@ -70,7 +72,8 @@ class AppStore extends ChangeNotifier {
   static const videoAutoplayKey = 'video.autoplay';
   static const videoPreloadKey = 'video.preload';
   static const videoPreloadLimitKey = 'video.preloadLimit';
-  static const videoCacheCellularKey = 'video.cacheCellular';
+  static const mediaPrefetchKey = 'media.prefetch';
+  static const mediaCacheCellularKey = 'media.cacheCellular';
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
@@ -113,7 +116,8 @@ class AppStore extends ChangeNotifier {
   bool videoAutoplay = false;
   bool videoPreload = true;
   int videoPreloadLimit = videoPreloadDefaultLimit;
-  bool videoCacheCellular = true;
+  bool mediaPrefetchEnabled = true;
+  bool mediaCacheCellular = false;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
   double videoVolume = 1;
@@ -265,11 +269,17 @@ class AppStore extends ChangeNotifier {
         (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
                 videoPreloadDefaultLimit)
             .clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
-    videoCacheCellular =
-        (await db.readSetting(videoCacheCellularKey)) != 'false';
+    mediaPrefetchEnabled =
+        (await db.readSetting(mediaPrefetchKey)) != 'false';
+    mediaCacheCellular =
+        (await db.readSetting(mediaCacheCellularKey)) == 'true';
     videoCache.client = httpClient;
     videoCache.maxConcurrent = videoPreloadLimit;
-    videoCache.allowCellular = videoCacheCellular;
+    videoCache.allowCellular = mediaCacheCellular;
+    imageDiskCache.client = httpClient;
+    imageDiskCache.allowCellular = mediaCacheCellular;
+    imageDiskCache.meteredProbe = videoCache.isMetered;
+    unawaited(imageDiskCache.init());
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
     videoVolume = _clampScale(
@@ -1041,6 +1051,7 @@ class AppStore extends ChangeNotifier {
     await reloadArticles();
     refreshing = false;
     _safeNotify();
+    if (summary != null) mediaPrefetch.kick(this);
     return summary;
   }
 
@@ -1065,14 +1076,17 @@ class AppStore extends ChangeNotifier {
   Future<void> refreshSingle(String feedId) async {
     final feed = await db.feedById(feedId);
     if (feed == null || !minifluxConfigured) return;
+    var ok = true;
     try {
       await _serialized(() => puller.pull(minifluxClient(), feedId: feed.serverId));
     } catch (e) {
+      ok = false;
       lastRefreshError = '$e';
       debugPrint('fail, 拉取单源失败, serverId: ${feed.serverId}, err: $e');
     }
     await reloadArticles();
     _safeNotify();
+    if (ok) mediaPrefetch.kick(this);
   }
 
   Future<Feed> addFeed(String url, {String groupName = ''}) async {
@@ -1492,10 +1506,18 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setVideoCacheCellular(bool enabled) async {
-    videoCacheCellular = enabled;
+  Future<void> setMediaPrefetch(bool enabled) async {
+    mediaPrefetchEnabled = enabled;
+    await db.writeSetting(mediaPrefetchKey, '$enabled');
+    if (enabled) mediaPrefetch.kick(this);
+    _safeNotify();
+  }
+
+  Future<void> setMediaCacheCellular(bool enabled) async {
+    mediaCacheCellular = enabled;
     videoCache.allowCellular = enabled;
-    await db.writeSetting(videoCacheCellularKey, '$enabled');
+    imageDiskCache.allowCellular = enabled;
+    await db.writeSetting(mediaCacheCellularKey, '$enabled');
     _safeNotify();
   }
 

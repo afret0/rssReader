@@ -1,4 +1,4 @@
-const videoCacheCapBytes = 5 * 1024 * 1024 * 1024;
+const videoCacheCapBytes = 50 * 1024 * 1024 * 1024;
 const videoPreloadDefaultLimit = 3;
 const videoPreloadMinLimit = 1;
 const videoPreloadMaxLimit = 5;

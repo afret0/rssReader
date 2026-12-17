@@ -3445,7 +3445,7 @@ void main() {
       await tester.pump();
       expect(store.videoPreload, isTrue);
       expect(store.videoPreloadLimit, 3);
-      expect(store.videoCacheCellular, isTrue);
+      expect(store.mediaCacheCellular, isFalse);
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
         fakePlatform.createdSources,
@@ -3524,6 +3524,43 @@ void main() {
       expect(find.byType(VideoPlayer), findsNothing);
       expect(find.byIcon(Icons.play_arrow), findsOneWidget);
       expect((videoCacheOverride as _FakeVideoCache).enqueued, isEmpty);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('wifi-only skips visible preload on cellular, tap still plays', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      (videoCacheOverride as _FakeVideoCache).lastMetered = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      expect((videoCacheOverride as _FakeVideoCache).enqueued, isEmpty);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

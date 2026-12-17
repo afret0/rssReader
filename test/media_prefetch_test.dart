@@ -1,0 +1,246 @@
+import 'dart:io';
+
+import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:rss_reader/data/app_db.dart';
+import 'package:rss_reader/data/image_cache_engine.dart';
+import 'package:rss_reader/data/video_cache_engine.dart';
+import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/state/media_prefetch.dart';
+
+String _douyinLink(String id) => 'https://www.douyin.com/video/$id';
+
+String _videoHtml(String line, String poster) =>
+    '<video poster="$poster">'
+    '<source src="https://aweme.snssdk.com/aweme/v1/play/?video_id=$line">'
+    '</video>';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late AppDb db;
+  late AppStore store;
+  late VideoCache videos;
+  late ImageDiskCache images;
+  late MediaPrefetch prefetch;
+  late List<String> requests;
+  var goneIds = <String>{};
+  var failIds = <String>{};
+
+  Future<void> seedArticle(
+    String id,
+    String link,
+    String html, {
+    bool read = false,
+    int publishedAt = 1,
+  }) async {
+    await db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: id,
+        feedId: 'f1',
+        title: 'T$id',
+        link: Value(link),
+        contentHtml: Value(html),
+        publishedAt: publishedAt,
+        fetchedAt: 1,
+        isRead: Value(read),
+      ),
+    ]);
+  }
+
+  setUp(() async {
+    requests = [];
+    goneIds = {};
+    failIds = {};
+    dir = Directory.systemTemp.createTempSync('rss_prefetch_test');
+    videos = VideoCache()..dirOverride = '${dir.path}/v';
+    images = ImageDiskCache()
+      ..dirOverride = dir.path
+      ..startGap = Duration.zero;
+    videoCacheOverride = videos;
+    imageDiskCacheOverride = images;
+    await images.init();
+    final client = MockClient((req) async {
+      requests.add('${req.method} ${req.url}');
+      final url = req.url.toString();
+      if (url.contains('/aweme/v1/play')) {
+        final line = req.url.queryParameters['video_id'] ?? '';
+        if (goneIds.contains(line)) return http.Response('', 404);
+        if (failIds.contains(line)) return http.Response('', 403);
+        return http.Response.bytes([1, 2, 3, 4], 200);
+      }
+      if (url.startsWith('https://img.example/')) {
+        return http.Response.bytes([9, 9, 9], 200);
+      }
+      return http.Response('', 400);
+    });
+    db = AppDb(NativeDatabase.memory());
+    store = AppStore(db, httpClient: client);
+    await store.init();
+    await db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    prefetch = MediaPrefetch()
+      ..videoGap = Duration.zero
+      ..videoJitter = Duration.zero
+      ..failCooldown = const Duration(milliseconds: 120);
+  });
+
+  tearDown(() async {
+    store.dispose();
+    await db.close();
+    videoCacheOverride = null;
+    imageDiskCacheOverride = null;
+    dir.deleteSync(recursive: true);
+  });
+
+  test('prefetch downloads unread videos and images, skips read articles', () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+      publishedAt: 3,
+    );
+    await seedArticle(
+      'mf-2',
+      _douyinLink('222'),
+      _videoHtml('v2', 'https://img.example/p2.jpg'),
+      read: true,
+      publishedAt: 2,
+    );
+    await seedArticle(
+      'mf-3',
+      'https://example.com/post',
+      '<img src="https://img.example/a3.jpg"/>',
+      publishedAt: 1,
+    );
+    await prefetch.run(store);
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(await videos.lookup('douyin:222'), isNull);
+    expect(requests.where((r) => r.contains('video_id=v2')), isEmpty);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+    expect(images.filePathFor('https://img.example/a3.jpg'), isNotNull);
+    expect(images.filePathFor('https://img.example/p2.jpg'), isNull);
+  });
+
+  test('second round dedupes attempted videos and cached images', () async {
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    await videos.idle();
+    await images.idle();
+    final first = requests.length;
+    expect(first, greaterThan(0));
+    await prefetch.run(store);
+    await videos.idle();
+    await images.idle();
+    expect(requests.length, first);
+  });
+
+  test('all lines 404 marks the video gone and skips it', () async {
+    goneIds = {'v1'};
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    expect(store.isVideoGone('douyin:111'), isTrue);
+    expect(await videos.lookup('douyin:111'), isNull);
+    final first = requests.length;
+    await prefetch.run(store);
+    expect(requests.length, first);
+  });
+
+  test('three consecutive resolve failures cool down then continue', () async {
+    failIds = {'v1', 'v2', 'v3'};
+    for (var i = 1; i <= 4; i++) {
+      await seedArticle(
+        'mf-$i',
+        _douyinLink('10$i'),
+        _videoHtml('v$i', 'https://img.example/p$i.jpg'),
+        publishedAt: 10 - i,
+      );
+    }
+    final sw = Stopwatch()..start();
+    await prefetch.run(store);
+    await videos.idle();
+    await images.idle();
+    expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(120));
+    expect(await videos.lookup('douyin:101'), isNull);
+    expect(await videos.lookup('douyin:104'), isNotNull);
+  });
+
+  test('wifi-only skips prefetch on metered network', () async {
+    videos.meteredOverride = true;
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    expect(requests, isEmpty);
+    expect(await videos.lookup('douyin:111'), isNull);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNull);
+  });
+
+  test('cellular allowed caches even on metered network', () async {
+    videos.meteredOverride = true;
+    await store.setMediaCacheCellular(true);
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+  });
+
+  test('prefetch toggle off skips the scan', () async {
+    await store.setMediaPrefetch(false);
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    expect(requests, isEmpty);
+  });
+
+  test('image cache lru evicts oldest beyond cap', () async {
+    images.client = MockClient(
+      (req) async => http.Response.bytes(List.filled(100, 7), 200),
+    );
+    const a = 'https://img.example/a.jpg';
+    const b = 'https://img.example/b.jpg';
+    const c = 'https://img.example/c.jpg';
+    images.enqueue(a);
+    images.enqueue(b);
+    images.enqueue(c);
+    await images.idle();
+    expect(images.filePathFor(a), isNotNull);
+    final now = DateTime.now();
+    File(images.filePathFor(a)!).setLastModifiedSync(
+      now.subtract(const Duration(minutes: 3)),
+    );
+    File(images.filePathFor(b)!).setLastModifiedSync(
+      now.subtract(const Duration(minutes: 2)),
+    );
+    File(images.filePathFor(c)!).setLastModifiedSync(now);
+    images.capBytes = 250;
+    await images.enforceCap();
+    expect(images.filePathFor(a), isNull);
+    expect(images.filePathFor(b), isNotNull);
+    expect(images.filePathFor(c), isNotNull);
+  });
+
+  test('evict removes the cached file and index entry', () async {
+    images.client = MockClient(
+      (req) async => http.Response.bytes([1, 2, 3], 200),
+    );
+    const url = 'https://img.example/e.jpg';
+    images.enqueue(url);
+    await images.idle();
+    final path = images.filePathFor(url);
+    expect(path, isNotNull);
+    await images.evict(url);
+    expect(images.filePathFor(url), isNull);
+    expect(File(path!).existsSync(), isFalse);
+  });
+}

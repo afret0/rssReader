@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../data/app_db.dart';
 import '../data/bg_theme.dart';
 import '../data/bili_login.dart';
+import '../data/image_cache_engine.dart';
 import '../data/login_check.dart';
 import '../data/video_cache_engine.dart';
 import '../data/weibo_login.dart';
@@ -49,6 +50,8 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _preloadLimit;
   int _videoCacheBytes = 0;
   bool _clearingCache = false;
+  int _imageCacheBytes = 0;
+  bool _clearingImageCache = false;
   final _focus = FocusNode();
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
@@ -93,6 +96,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _hedgeSecs = store.imageHedgeSeconds.toDouble();
     _preloadLimit = store.videoPreloadLimit.toDouble();
     unawaited(_loadVideoCacheBytes());
+    unawaited(_loadImageCacheBytes());
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
     _minifluxUser = TextEditingController(text: store.minifluxUsername);
     _minifluxPass = TextEditingController(text: store.minifluxPassword);
@@ -156,6 +160,12 @@ class _SettingsPageState extends State<SettingsPage> {
     final bytes = await videoCache.bytes();
     if (!mounted) return;
     setState(() => _videoCacheBytes = bytes);
+  }
+
+  Future<void> _loadImageCacheBytes() async {
+    final bytes = await imageDiskCache.bytes();
+    if (!mounted) return;
+    setState(() => _imageCacheBytes = bytes);
   }
 
   Future<void> _checkBili() async {
@@ -236,6 +246,16 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _clearingCache = false);
     await _loadVideoCacheBytes();
     messenger.showSnackBar(const SnackBar(content: Text('已清理视频缓存')));
+  }
+
+  Future<void> _clearImageCache() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _clearingImageCache = true);
+    await imageDiskCache.clear();
+    if (!mounted) return;
+    setState(() => _clearingImageCache = false);
+    await _loadImageCacheBytes();
+    messenger.showSnackBar(const SnackBar(content: Text('已清理图片缓存')));
   }
 
   void _syncMinifluxFields() {
@@ -522,11 +542,37 @@ class _SettingsPageState extends State<SettingsPage> {
         if (!kIsWeb) ...[
           SwitchListTile(
             title: Text(
+              '拉取时预取媒体',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '拉到新文章后，后台把未读文章（含存量）的视频和图片下载到本地，阅读时直接本地播放；视频逐个限速取流防风控',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.mediaPrefetchEnabled,
+            onChanged: store.setMediaPrefetch,
+            contentPadding: EdgeInsets.zero,
+          ),
+          SwitchListTile(
+            title: Text(
+              '蜂窝网络也缓存',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '默认只在 Wi-Fi 下后台缓存视频和图片；开启后用手机流量也缓存（在线播放不受影响）',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.mediaCacheCellular,
+            onChanged: store.setMediaCacheCellular,
+            contentPadding: EdgeInsets.zero,
+          ),
+          SwitchListTile(
+            title: Text(
               '视频预加载',
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；缓存上限 5GB，超限删最旧',
+              '视频出现在屏幕上就提前取流并把整片下载到本地，点播放不用等；缓存上限 50GB，超限删最旧',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.videoPreload,
@@ -545,19 +591,6 @@ class _SettingsPageState extends State<SettingsPage> {
               (v) => setState(() => _preloadLimit = v),
               (v) => store.setVideoPreloadLimit(v.round()),
             ),
-          SwitchListTile(
-            title: Text(
-              '蜂窝网络也缓存',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '关闭后用手机流量时只提前取流，不下载整片；Wi-Fi 不受影响',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.videoCacheCellular,
-            onChanged: store.setVideoCacheCellular,
-            contentPadding: EdgeInsets.zero,
-          ),
           _row(
             context,
             '视频缓存',
@@ -571,6 +604,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 TextButton(
                   onPressed: _clearingCache ? null : _clearVideoCache,
+                  child: const Text('清理'),
+                ),
+              ],
+            ),
+          ),
+          _row(
+            context,
+            '图片缓存',
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_cacheSize(_imageCacheBytes)}（上限 20GB）',
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _clearingImageCache ? null : _clearImageCache,
                   child: const Text('清理'),
                 ),
               ],

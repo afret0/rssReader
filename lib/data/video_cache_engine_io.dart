@@ -42,6 +42,7 @@ class VideoCache {
   final _ready = <String>{};
   Future<Directory>? _dir;
   int _epoch = 0;
+  bool lastMetered = false;
 
   set client(http.Client? client) => _client = client;
 
@@ -395,15 +396,26 @@ class VideoCache {
     }
   }
 
+  Future<bool> isMetered() => _metered();
+
   Future<bool> _metered() async {
     final override = meteredOverride;
-    if (override != null) return override;
-    if (kIsWeb || !Platform.isAndroid) return false;
+    if (override != null) {
+      lastMetered = override;
+      return override;
+    }
+    if (kIsWeb || !Platform.isAndroid) {
+      lastMetered = false;
+      return false;
+    }
     try {
-      return await const MethodChannel(
-            'rss_reader/update',
-          ).invokeMethod<bool>('isNetworkMetered') ??
-          false;
+      final metered =
+          await const MethodChannel(
+                'rss_reader/update',
+              ).invokeMethod<bool>('isNetworkMetered') ??
+              false;
+      lastMetered = metered;
+      return metered;
     } catch (e) {
       debugPrint('fail, 读蜂窝网络状态失败, err: $e');
       return false;
