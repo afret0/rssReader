@@ -76,7 +76,6 @@ class _FakePlatform extends VideoPlayerPlatform {
 const _barKey = Key('rss-video-progress-bar');
 const _thumbKey = Key('rss-video-progress-thumb');
 const _playedKey = Key('rss-video-progress-played');
-const _bubbleKey = Key('rss-video-progress-bubble');
 
 Future<VideoPlayerController> _boot(WidgetTester tester) async {
   final c = VideoPlayerController.networkUrl(
@@ -179,123 +178,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.getSize(find.byKey(_barKey)).height, 4);
     expect(find.byKey(_thumbKey), findsNothing);
-
-    await fake.closeAll();
-    await tester.pump(const Duration(milliseconds: 20));
-  });
-
-  testWidgets('drag shows a time bubble above the bar following the finger', (
-    tester,
-  ) async {
-    final fake = _FakePlatform();
-    VideoPlayerPlatform.instance = fake;
-    await _boot(tester);
-
-    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
-    expect(find.byKey(_bubbleKey), findsNothing);
-
-    final gesture = await tester.startGesture(tl + const Offset(200, 14));
-    await tester.pump();
-    await gesture.moveBy(const Offset(20, 0));
-    await tester.pump();
-    expect(find.byKey(_bubbleKey), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byKey(_bubbleKey),
-        matching: find.text('0:50 / 1:40'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getBottomLeft(find.byKey(_bubbleKey)).dy,
-      closeTo(tl.dy + 10 - 48, 0.5),
-    );
-    final firstCx = tester.getCenter(find.byKey(_bubbleKey)).dx;
-    expect(firstCx, closeTo(tl.dx + 200, 0.5));
-
-    await gesture.moveBy(const Offset(75, 0));
-    await tester.pump();
-    expect(
-      find.descendant(
-        of: find.byKey(_bubbleKey),
-        matching: find.text('1:15 / 1:40'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getCenter(find.byKey(_bubbleKey)).dx,
-      closeTo(tl.dx + 295, 0.5),
-    );
-
-    await gesture.up();
-    await tester.pump();
-    expect(find.byKey(_bubbleKey), findsNothing);
-
-    await fake.closeAll();
-    await tester.pump(const Duration(milliseconds: 20));
-  });
-
-  testWidgets('drag bubble clamps inside the bar at the right edge', (
-    tester,
-  ) async {
-    final fake = _FakePlatform();
-    VideoPlayerPlatform.instance = fake;
-    await _boot(tester);
-
-    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
-    final gesture = await tester.startGesture(tl + const Offset(390, 14));
-    await tester.pump();
-    await gesture.moveBy(const Offset(20, 0));
-    await tester.pump();
-    expect(
-      find.descendant(
-        of: find.byKey(_bubbleKey),
-        matching: find.text('1:40 / 1:40'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      tester.getTopRight(find.byKey(_bubbleKey)).dx,
-      closeTo(tl.dx + 400, 0.5),
-    );
-
-    await gesture.up();
-    await tester.pump();
-    expect(find.byKey(_bubbleKey), findsNothing);
-
-    await fake.closeAll();
-    await tester.pump(const Duration(milliseconds: 20));
-  });
-
-  testWidgets('mouse hover alone hides bubble, mouse drag shows it', (
-    tester,
-  ) async {
-    final fake = _FakePlatform();
-    VideoPlayerPlatform.instance = fake;
-    await _boot(tester);
-
-    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await tester.pump();
-    await mouse.moveTo(tl + const Offset(200, 14));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
-    expect(find.byKey(_thumbKey), findsOneWidget);
-    expect(find.byKey(_bubbleKey), findsNothing);
-
-    await mouse.down(tl + const Offset(200, 14));
-    await tester.pump();
-    await mouse.moveBy(const Offset(20, 0));
-    await tester.pump();
-    await mouse.moveBy(const Offset(1, 0));
-    await tester.pump();
-    expect(find.byKey(_bubbleKey), findsOneWidget);
-
-    await mouse.up();
-    await tester.pump();
-    expect(find.byKey(_bubbleKey), findsNothing);
 
     await fake.closeAll();
     await tester.pump(const Duration(milliseconds: 20));

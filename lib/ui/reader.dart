@@ -1581,7 +1581,6 @@ class _ReaderPaneState extends State<ReaderPane> {
                   articleId: articleId,
                   videos: [for (var k = i; k < j; k++) _blocks[k].video!],
                   capHeight: cap,
-                  author: _effectiveItem?.article.author ?? '',
                 ),
               ),
             ),
@@ -1695,7 +1694,6 @@ class _ReaderPaneState extends State<ReaderPane> {
             store: store,
             ref: video,
             capHeight: MediaQuery.sizeOf(context).height * 0.8,
-            author: _effectiveItem?.article.author ?? '',
           ),
         );
       case BlockKind.pre:
@@ -2397,120 +2395,117 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                 targetW =
                                     widget.capHeight * n.width / n.height;
                               }
-                              return MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    if (isLinkOpenModifier) {
-                                      widget.onOpen(
-                                        resolveImageTierUrl(
-                                          ref.fullUrl,
-                                          RssImageTier.full,
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    widget.onView(widget.startIndex + i);
-                                  },
-                                  onLongPressStart: (d) => showImageMenu(
-                                    context,
-                                    d.globalPosition,
-                                    resolveImageTierUrl(
-                                      ref.fullUrl,
-                                      RssImageTier.full,
-                                    ),
-                                    onOpen: widget.onOpen,
+                              return GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (isLinkOpenModifier) {
+                                    widget.onOpen(
+                                      resolveImageTierUrl(
+                                        ref.fullUrl,
+                                        RssImageTier.full,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  widget.onView(widget.startIndex + i);
+                                },
+                                onLongPressStart: (d) => showImageMenu(
+                                  context,
+                                  d.globalPosition,
+                                  resolveImageTierUrl(
+                                    ref.fullUrl,
+                                    RssImageTier.full,
                                   ),
-                                  onSecondaryTapUp: (d) => showImageMenu(
-                                    context,
-                                    d.globalPosition,
-                                    resolveImageTierUrl(
-                                      ref.fullUrl,
-                                      RssImageTier.full,
-                                    ),
-                                    onOpen: widget.onOpen,
+                                  onOpen: widget.onOpen,
+                                ),
+                                onSecondaryTapUp: (d) => showImageMenu(
+                                  context,
+                                  d.globalPosition,
+                                  resolveImageTierUrl(
+                                    ref.fullUrl,
+                                    RssImageTier.full,
                                   ),
-                                  child: Center(
-                                    child: Hero(
-                                      tag: ref.tag,
-                                      child: SizedBox(
+                                  onOpen: widget.onOpen,
+                                ),
+                                child: Center(
+                                  child: Hero(
+                                    tag: ref.tag,
+                                    child: SizedBox(
+                                      width: targetW,
+                                      height: h,
+                                      child: RssFallbackImage(
+                                        url: ref.url,
+                                        tier: RssImageTier.display,
+                                        cacheWidth:
+                                            (width *
+                                                    MediaQuery.devicePixelRatioOf(
+                                                      context,
+                                                    ))
+                                                .ceil(),
                                         width: targetW,
                                         height: h,
-                                        child: RssFallbackImage(
-                                          url: ref.url,
-                                          tier: RssImageTier.display,
-                                          cacheWidth:
-                                              (width *
-                                                      MediaQuery.devicePixelRatioOf(
-                                                        context,
-                                                      ))
-                                                  .ceil(),
-                                          width: targetW,
-                                          height: h,
-                                          fit: BoxFit.contain,
-                                          onNatural: (s) {
-                                            if (!mounted) return;
-                                            final old = _natural[i];
-                                            if (old == null ||
-                                                old.width != s.width ||
-                                                old.height != s.height) {
-                                              setState(() => _natural[i] = s);
-                                              final target = _centerTarget;
-                                              final ctx = _bandKey.currentContext;
-                                              final pos = ctx == null
-                                                  ? null
-                                                  : Scrollable.maybeOf(
-                                                      ctx,
-                                                    )?.position;
-                                              if (i == _index &&
-                                                  target != null &&
-                                                  pos != null &&
-                                                  (pos.pixels - target).abs() <
-                                                      1) {
-                                                _scheduleCenter();
-                                              }
+                                        fit: BoxFit.contain,
+                                        onNatural: (s) {
+                                          if (!mounted) return;
+                                          final old = _natural[i];
+                                          if (old == null ||
+                                              old.width != s.width ||
+                                              old.height != s.height) {
+                                            setState(() => _natural[i] = s);
+                                            final target = _centerTarget;
+                                            final ctx = _bandKey.currentContext;
+                                            final pos = ctx == null
+                                                ? null
+                                                : Scrollable.maybeOf(
+                                                    ctx,
+                                                  )?.position;
+                                            if (i == _index &&
+                                                target != null &&
+                                                pos != null &&
+                                                (pos.pixels - target).abs() <
+                                                    1) {
+                                              _scheduleCenter();
                                             }
-                                          },
-                                          frameBuilder:
-                                              (context, child, frame, sync) {
-                                                if (frame != null) {
-                                                  WidgetsBinding.instance
-                                                      .addPostFrameCallback(
-                                                        (_) => widget.onLoaded(),
-                                                      );
-                                                }
+                                          }
+                                        },
+                                        frameBuilder:
+                                            (context, child, frame, sync) {
+                                              if (frame != null) {
+                                                WidgetsBinding.instance
+                                                    .addPostFrameCallback(
+                                                      (_) => widget.onLoaded(),
+                                                    );
+                                              }
+                                              return child;
+                                            },
+                                        loadingBuilder:
+                                            (context, child, progress) {
+                                              if (progress == null) {
                                                 return child;
-                                              },
-                                          loadingBuilder:
-                                              (context, child, progress) {
-                                                if (progress == null) {
-                                                  return child;
-                                                }
-                                                return Container(
-                                                  height: 120,
-                                                  alignment: Alignment.center,
-                                                  decoration: BoxDecoration(
-                                                    color: t.surfaceAlt,
-                                                    borderRadius: RssRadius.field,
-                                                  ),
-                                                  child: const SizedBox(
-                                                    width: 20,
-                                                    height: 20,
-                                                    child:
-                                                        CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                        ),
-                                                  ),
-                                                );
-                                              },
-                                          errorBuilder: (context, error, stack) =>
-                                              imageErrorBadge(context),
-                                        ),
+                                              }
+                                              return Container(
+                                                height: 120,
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: t.surfaceAlt,
+                                                  borderRadius: RssRadius.field,
+                                                ),
+                                                child: const SizedBox(
+                                                  width: 20,
+                                                  height: 20,
+                                                  child:
+                                                      CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                      ),
+                                                ),
+                                              );
+                                            },
+                                        errorBuilder: (context, error, stack) =>
+                                            imageErrorBadge(context),
                                       ),
                                     ),
                                   ),
-  );
+                                ),
                               );
                             },
                           ),
@@ -2622,14 +2617,12 @@ class _VideoCarousel extends StatefulWidget {
   final String articleId;
   final List<RssVideoRef> videos;
   final double capHeight;
-  final String author;
   const _VideoCarousel({
     super.key,
     required this.store,
     required this.articleId,
     required this.videos,
     required this.capHeight,
-    this.author = '',
   });
 
   @override
@@ -2835,7 +2828,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   capHeight: widget.capHeight,
                                   active: i == _index,
                                   resizable: false,
-                                  author: widget.author,
                                   onNatural: (s) {
                                     if (!mounted) return;
                                     final old = _natural[i];

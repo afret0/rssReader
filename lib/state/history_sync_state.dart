@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../data/app_db.dart';
-import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
 import '../data/sync_client.dart';
 import '../data/sync_engine.dart';
@@ -12,7 +11,6 @@ class HistorySyncState extends ChangeNotifier {
   Future<void> Function(String sessdata, int updatedAt)? onBiliSessdata;
   Future<void> Function(String cookie, int updatedAt)? onWeiboCookie;
   Future<void> Function(String config, int updatedAt)? onMinifluxConfig;
-  AuthorVolumeApply? onAuthorVolumes;
 
   static const providerKey = 'sync.provider';
   static const s3EndpointKey = 'sync.s3.endpoint';
@@ -182,15 +180,12 @@ class HistorySyncState extends ChangeNotifier {
       final engine = HistorySyncEngine(db);
       await _reuploadIfNewStorage(engine);
       final result = await engine.sync(client);
-      final device = await engine.ensureDevice();
       await CredentialSync(
         db,
         onBiliSessdata: onBiliSessdata,
         onWeiboCookie: onWeiboCookie,
         onMinifluxConfig: onMinifluxConfig,
-      ).sync(client, device: device);
-      await AuthorVolumeSync(db, onApplied: onAuthorVolumes)
-          .sync(client, device: device);
+      ).sync(client, device: await engine.ensureDevice());
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';
       await db.writeSetting(lastOkAtKey, '$lastOkAt');
