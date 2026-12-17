@@ -3282,6 +3282,36 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    test('dedupeVideoQualities collapses same-resolution tiers', () {
+      const tiers = [
+        VideoQuality(id: 112, label: '高清 1080P+'),
+        VideoQuality(id: 80, label: '高清 1080P'),
+        VideoQuality(id: 74, label: '高清 720P60'),
+        VideoQuality(id: 64, label: '高清 720P'),
+        VideoQuality(id: 32, label: '清晰 480P'),
+        VideoQuality(id: 16, label: '流畅 360P'),
+      ];
+      final onPlus = dedupeVideoQualities(tiers, 112);
+      expect(onPlus.map((q) => q.id), [112, 74, 32, 16]);
+      expect(onPlus.map((q) => q.label), [
+        '高清 1080P',
+        '高清 720P',
+        '清晰 480P',
+        '流畅 360P',
+      ]);
+      final onPlain = dedupeVideoQualities(tiers, 80);
+      expect(onPlain.map((q) => q.id), [80, 74, 32, 16]);
+      final on720 = dedupeVideoQualities(tiers, 64);
+      expect(on720.map((q) => q.id), [112, 64, 32, 16]);
+    });
+
+    test('plainVideoQualityLabel keeps 360P intact', () {
+      expect(plainVideoQualityLabel('流畅 360P'), '流畅 360P');
+      expect(plainVideoQualityLabel('高清 1080P+'), '高清 1080P');
+      expect(plainVideoQualityLabel('高清 1080P60'), '高清 1080P');
+      expect(plainVideoQualityLabel('高清 1080P 高码率'), '高清 1080P');
+    });
+
     test('bilibili resolver sends cookie and exposes qualities', () async {
       final seen = <String, Map<String, String>>{};
       final client = MockClient((req) async {
@@ -3329,8 +3359,8 @@ void main() {
       expect(play.queryParameters['fourk'], '1');
       expect(play.queryParameters.containsKey('platform'), isFalse);
       expect(stream.quality, 112);
-      expect(stream.qualities.map((q) => q.id), [112, 80]);
-      expect(stream.qualities.first.label, '高清 1080P+');
+      expect(stream.qualities.map((q) => q.id), [112]);
+      expect(stream.qualities.first.label, '高清 1080P');
       expect(stream.url, startsWith('file://'));
       expect(stream.url, endsWith('.mp4'));
       expect(stream.headers, isEmpty);

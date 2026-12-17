@@ -50,6 +50,37 @@ class VideoQuality {
   const VideoQuality({required this.id, required this.label});
 }
 
+String plainVideoQualityLabel(String label) {
+  return label
+      .replaceAll('+', '')
+      .replaceAll('60帧', '')
+      .replaceAll('P60', 'P')
+      .replaceAll(RegExp(r'\s*高码率'), '')
+      .trim();
+}
+
+List<VideoQuality> dedupeVideoQualities(List<VideoQuality> tiers, int current) {
+  final order = <String>[];
+  final groups = <String, List<int>>{};
+  for (final q in tiers) {
+    final label = plainVideoQualityLabel(q.label);
+    final ids = groups.putIfAbsent(label, () {
+      order.add(label);
+      return <int>[];
+    });
+    ids.add(q.id);
+  }
+  return [
+    for (final label in order)
+      VideoQuality(
+        id: groups[label]!.contains(current)
+            ? current
+            : groups[label]!.reduce((a, b) => a > b ? a : b),
+        label: label,
+      ),
+  ];
+}
+
 class VideoStream {
   final String url;
   final Map<String, String> headers;
@@ -469,6 +500,7 @@ class VideoResolver {
       qualities.add(VideoQuality(id: q, label: label));
     }
     final picked = (playData?['quality'] as int?) ?? (quality ?? 64);
+    final displayQualities = dedupeVideoQualities(qualities, picked);
     const cdnHeaders = {
       'User-Agent': _desktopUa,
       'Referer': 'https://www.bilibili.com',
@@ -476,7 +508,7 @@ class VideoResolver {
     return VideoStream(
       url: url,
       headers: headers,
-      qualities: qualities,
+      qualities: displayQualities,
       quality: picked,
       cache: VideoCacheSpec(
         videoKey: '${VideoProvider.bilibili.name}:$id',
@@ -486,7 +518,7 @@ class VideoResolver {
         ],
         headers: cdnHeaders,
         qualities: [
-          for (final q in qualities)
+          for (final q in displayQualities)
             VideoCacheQuality(id: q.id, label: q.label),
         ],
       ),
@@ -574,11 +606,12 @@ class VideoResolver {
       '${DateTime.now().millisecondsSinceEpoch}.mp4',
       mpd,
     );
+    final displayQualities = dedupeVideoQualities([
+      for (final q in tiers) VideoQuality(id: q, label: descById[q] ?? '$q'),
+    ], pick);
     return VideoStream(
       url: Uri.file(path).toString(),
-      qualities: [
-        for (final q in tiers) VideoQuality(id: q, label: descById[q] ?? '$q'),
-      ],
+      qualities: displayQualities,
       quality: pick,
       manifestPath: path,
       cache: VideoCacheSpec(
@@ -594,8 +627,8 @@ class VideoResolver {
         },
         manifestTemplate: template,
         qualities: [
-          for (final q in tiers)
-            VideoCacheQuality(id: q, label: descById[q] ?? '$q'),
+          for (final q in displayQualities)
+            VideoCacheQuality(id: q.id, label: q.label),
         ],
       ),
     );
