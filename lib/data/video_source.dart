@@ -327,6 +327,22 @@ class VideoResolver {
     return data;
   }
 
+  Future<String> bilibiliCover(String id) async {
+    final query = id.startsWith('BV') ? 'bvid=$id' : 'aid=$id';
+    final data = await _getJson(
+      Uri.parse('https://api.bilibili.com/x/web-interface/view?$query'),
+      const {
+        'User-Agent': _desktopUa,
+        'Referer': 'https://www.bilibili.com',
+      },
+    );
+    if (data['code'] != 0) {
+      throw VideoResolveException('bilibili view ${data['message']}');
+    }
+    final pic = (data['data'] as Map?)?['pic'];
+    return pic is String ? pic : '';
+  }
+
   Future<VideoStream> _resolveWeibo(
     String bid,
     int? quality,

@@ -96,9 +96,10 @@ void main() {
     final manifest = File(Uri.parse(hit!.url).toFilePath());
     expect(manifest.path.endsWith('.mp4'), isTrue);
     final mpd = manifest.readAsStringSync();
-    expect(mpd, contains('_v.m4s'));
-    expect(mpd, contains('_a.m4s'));
-    expect(mpd, contains('file://'));
+    final hash = VideoCache.hashOf('bilibili:BV1', 80);
+    expect(mpd, contains('<BaseURL>vc_${hash}_v.m4s</BaseURL>'));
+    expect(mpd, contains('<BaseURL>vc_${hash}_a.m4s</BaseURL>'));
+    expect(mpd, isNot(contains('file://')));
     expect(mpd, isNot(contains('upos.example')));
     expect(mpd, isNot(contains(videoCacheVideoToken)));
     expect(hit.qualities.single.id, 80);
@@ -110,6 +111,41 @@ void main() {
         manifest.path.replaceAll('.mp4', '_a.m4s'),
       ]),
     );
+  });
+
+  test('legacy percent-encoded manifest self-heals to relative on lookup', () async {
+    final spaced = Directory('${tmp.path}/app support')..createSync();
+    final cache = VideoCache()
+      ..dirOverride = spaced.path
+      ..client = MockClient(
+        (req) async => http.Response.bytes(List.filled(16, 1), 200),
+      );
+    const key = 'bilibili:BVlegacy';
+    final hash = VideoCache.hashOf(key, 80);
+    final dir = Directory('${spaced.path}/video_cache')
+      ..createSync(recursive: true);
+    File('${dir.path}/vc_${hash}_v.m4s').writeAsBytesSync(List.filled(64, 1));
+    File('${dir.path}/vc_${hash}_a.m4s').writeAsBytesSync(List.filled(32, 2));
+    File('${dir.path}/vc_$hash.json').writeAsStringSync(
+      '{"v":1,"key":"$key","quality":80,"dash":true,'
+      '"roles":["video","audio"],'
+      '"qualities":[{"id":80,"label":"1080P"}]}',
+    );
+    final legacyBase = Uri.file('${dir.path}/vc_${hash}_v.m4s')
+        .toString()
+        .replaceAll('vc_${hash}_v.m4s', '');
+    expect(legacyBase, contains('%20'));
+    File('${dir.path}/vc_$hash.mp4').writeAsStringSync(
+      '<MPD><BaseURL>${legacyBase}vc_${hash}_v.m4s</BaseURL>'
+      '<BaseURL>${legacyBase}vc_${hash}_a.m4s</BaseURL></MPD>',
+    );
+    final hit = await cache.lookup(key, quality: 80);
+    expect(hit, isNotNull);
+    final mpd = File('${dir.path}/vc_$hash.mp4').readAsStringSync();
+    expect(mpd, contains('<BaseURL>vc_${hash}_v.m4s</BaseURL>'));
+    expect(mpd, contains('<BaseURL>vc_${hash}_a.m4s</BaseURL>'));
+    expect(mpd, isNot(contains('file://')));
+    expect(mpd, isNot(contains('%20')));
   });
 
   test('evicts the oldest entry once the cap is exceeded', () async {

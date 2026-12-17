@@ -20,6 +20,7 @@ import 'package:rss_reader/data/video_source.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/video_progress.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
@@ -1167,6 +1168,91 @@ void main() {
       store.videoPreload = false;
       return store;
     }
+
+    testWidgets('bilibili card without poster fetches cover from view api', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      debugClearBiliCoverCache();
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final seen = <Uri>[];
+      final store = await seedStore(
+        MockClient((req) async {
+          seen.add(req.url);
+          return _json({
+            'code': 0,
+            'data': {
+              'pic': 'https://i0.hdslb.com/bfs/archive/c.jpg',
+              'cid': 7,
+            },
+          });
+        }),
+        '<p><iframe src="https://player.bilibili.com/player.html?bvid=BV1vJkez1Eec"></iframe></p>',
+        'https://www.ithome.com/0/123.htm',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(seen.any((u) => u.path == '/x/web-interface/view'), isTrue);
+      expect(find.textContaining('播放视频'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(VideoBlock),
+          matching: find.byType(RssFallbackImage),
+        ),
+        findsOneWidget,
+      );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+      debugClearBiliCoverCache();
+    });
+
+    testWidgets('bilibili cover fetch failure keeps the compact bar', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      debugClearBiliCoverCache();
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json({'code': -404, 'message': '啥都木有'})),
+        '<p><iframe src="https://player.bilibili.com/player.html?bvid=BV1vJkez1Eec"></iframe></p>',
+        'https://www.ithome.com/0/123.htm',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('播放视频'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(VideoBlock),
+          matching: find.byType(RssFallbackImage),
+        ),
+        findsNothing,
+      );
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+      debugClearBiliCoverCache();
+    });
 
     testWidgets('weibo card plays inline with controls and fullscreen entry', (
       tester,
@@ -3533,6 +3619,7 @@ void main() {
 
     testWidgets('preload never exceeds the concurrency limit', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      debugClearBiliCoverCache();
       tester.view.physicalSize = const Size(800, 1400);
       tester.view.devicePixelRatio = 1.0;
       final fakePlatform = _FakeVideoPlatform();
@@ -3560,8 +3647,10 @@ void main() {
           });
         }),
         '<iframe src="https://player.bilibili.com/player.html?bvid=BV1"></iframe>'
+        '<img src="https://example.com/c1.jpg"/>'
         '<p>隔开两个视频</p>'
-        '<iframe src="https://player.bilibili.com/player.html?bvid=BV2"></iframe>',
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV2"></iframe>'
+        '<img src="https://example.com/c2.jpg"/>',
         'https://example.com/post',
       );
       store.videoPreload = true;
@@ -3594,6 +3683,7 @@ void main() {
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
       debugDefaultTargetPlatformOverride = null;
+      debugClearBiliCoverCache();
     });
 
     testWidgets('autoplay plays the preloaded video with a single controller', (

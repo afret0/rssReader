@@ -23,6 +23,11 @@ import 'video_volume.dart';
 
 VideoPlayerController? _activeInlineController;
 
+final Map<String, Future<String>> _biliCoverFetches = {};
+
+@visibleForTesting
+void debugClearBiliCoverCache() => _biliCoverFetches.clear();
+
 String _fmtVideoTime(Duration d) {
   final m = d.inMinutes;
   final s = d.inSeconds % 60;
@@ -375,6 +380,7 @@ class _VideoBlockState extends State<VideoBlock>
     with SingleTickerProviderStateMixin {
   late final VideoSession _session = VideoSession(widget.store, widget.ref);
   Size? _posterNatural;
+  String? _biliCover;
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
@@ -398,6 +404,8 @@ class _VideoBlockState extends State<VideoBlock>
       defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS;
   VideoPlayerController? get _controller => _session.controller;
+  String get _effectivePoster =>
+      ref.posterUrl.isNotEmpty ? ref.posterUrl : (_biliCover ?? '');
 
   @override
   void initState() {
@@ -406,6 +414,26 @@ class _VideoBlockState extends State<VideoBlock>
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
     _queueMediaCheck();
+    unawaited(_loadBiliCover());
+  }
+
+  Future<void> _loadBiliCover() async {
+    if (ref.posterUrl.isNotEmpty ||
+        ref.provider != VideoProvider.bilibili ||
+        kIsWeb) {
+      return;
+    }
+    final key = _videoKey;
+    try {
+      final url = await (_biliCoverFetches[key] ??= VideoResolver(
+        store.httpClient,
+      ).bilibiliCover(ref.id));
+      if (!mounted || url.isEmpty) return;
+      setState(() => _biliCover = url);
+    } catch (e) {
+      _biliCoverFetches.remove(key);
+      debugPrint('skip, b站封面获取失败保持小条, id: ${ref.id}, err: $e');
+    }
   }
 
   @override
@@ -836,7 +864,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   Widget _poster(double? stored) {
     final t = inkOf(context);
-    final poster = ref.posterUrl;
+    final poster = _effectivePoster;
     final body = poster.isEmpty
         ? Container(
             height: 56,

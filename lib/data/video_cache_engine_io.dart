@@ -126,7 +126,19 @@ class VideoCache {
         return null;
       }
     }
-    if (dash && !await File('${dir.path}/vc_$hash.mp4').exists()) return null;
+    if (dash) {
+      final mpdFile = File('${dir.path}/vc_$hash.mp4');
+      if (!await mpdFile.exists()) return null;
+      final mpd = await mpdFile.readAsString();
+      if (mpd.contains('file://')) {
+        final fixed = mpd.replaceAllMapped(
+          RegExp(r'<BaseURL>[^<]*(_v\.m4s|_a\.m4s)</BaseURL>'),
+          (m) => '<BaseURL>vc_$hash${m[1]}</BaseURL>',
+        );
+        await mpdFile.writeAsString(fixed);
+        debugPrint('done, 缓存MPD改相对BaseURL修%20播放失败, hash: $hash');
+      }
+    }
     return _CacheEntry(
       hash: hash,
       videoKey: '${raw['key']}',
@@ -209,15 +221,11 @@ class VideoCache {
         final mpd = template
             .replaceAll(
               videoCacheVideoToken,
-              Uri.file(
-                '${dir.path}/${_partName(hash, videoCacheRoleVideo)}',
-              ).toString(),
+              _partName(hash, videoCacheRoleVideo),
             )
             .replaceAll(
               videoCacheAudioToken,
-              Uri.file(
-                '${dir.path}/${_partName(hash, videoCacheRoleAudio)}',
-              ).toString(),
+              _partName(hash, videoCacheRoleAudio),
             );
         await File('${dir.path}/vc_$hash.mp4').writeAsString(mpd);
       }
