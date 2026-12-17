@@ -64,7 +64,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `rfi_backfill.py` / `rfi_backfill.log` / `rfi_backfill_ids.txt` | RFI 239 号源存量全文回填脚本、日志与已更新 id 清单（2026-12-09 一次性跑完：66/66 更新，ids 供抬 changed_at 用） |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
-| `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）；镜像升级 hash 变要重打 |
+| `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档）、bilibili-video（完整简介+空间源视频地址链接）；镜像升级 hash 变要重打 |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
@@ -212,6 +212,14 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 部署三连（douyin 先例）：compose 挂载+`docker compose up -d rsshub` → 清 redis `weibo:user:*` 与 `rsshub:cacheTtl:weibo:user:*` → 清响应层 `rsshub:koa-redis-cache:*`。验证：196 号源置顶生日帖（R7DsZaC1C，2026-07-08）refresh 后标题变卡片文案、正文=代理卡片图，公网 GET 200。
 - **存量 16 篇 SQL 回填**（旧帖出 feed 窗口，补丁管不到）：本机匿名走 m.weibo.cn API 取卡片图+标题 → `UPDATE entries SET content='<img src直链 loading=lazy/>', title=…, changed_at=now()`（442 已由 refresh 修好，跳过）→ `docker exec -i rss-postgres-1 psql -U miniflux -d miniflux`。标题三级兜底后仍有 3 篇保持 URL（平台就没给标题）。16/16 经 API+代理图 GET 200 验证、imgcache 已预热。
 - **m.weibo.cn 匿名 API 会软风控**：同一 bid 起初回全量 `page_info`（含 scheme/title），连续探测几十次后降级成只剩 `page_pic`（无报错、ok=1），重试/换 UA 无效；detail 页匿名 0 字节、weibo.com ajax 要登录。**取数要一次拿全并落盘**，别指望回头补取。卡片图 `pc.us.sinaimg.cn`/`n.sinaimg.cn` 匿名可取（与 wx1-4 的 Referer 闸不同），经 Miniflux 代理+imgcache 国内可看。2026-12-10 起服务器带 `WEIBO_COOKIES` 登录态（见「微博 Cookie 维护」），RSSHub 抓 feed 不再走匿名通道；本机临时探测脚本仍匿名，同样受此软风控约束。
+
+### b站空间源视频地址链接（2026-12-17，bilibili-video 补丁第二处改动）
+
+用户报「朱两只吖吖的视频看不了」（272 号源，阅读器只显示封面图）。根因：`/bilibili/user/video/:uid/:embed?` 的 **embed 参数填任意值即关闭内嵌**（与 YouTube 同语义、与抖音相反，`/0` `/1` 都是关），关闭态 `renderUGCDescription` 只输出 `img+br+简介`，播放器仅放 `<enclosure type=text/html>`（Miniflux 不并进正文）→ App 无 iframe/链接可转播放卡，54 个空间源全部只显示封面（动态源带「视频地址：」链接不受影响；镜像里 2158 篇 b站文章 0 篇含 iframe）。**用户拍板走服务器补丁**（否决 App 按文章链接兜底）。
+
+- 补丁 `/opt/rss/patches/bilibili-video-JavuQunJ.mjs`（该文件此前已有 `__fullDesc` 完整简介补丁，本次叠加）：item 的 description 在 embed 关闭态于开头 `img+br` 后插入 `视频地址：<a href="视频页URL">URL</a><br>`（动态源同形态，App 既有合并逻辑把封面并入 poster、无需改 App）；embed 开启态不动。备份 `.bak-videolink`（改前版）。
+- 部署：原位覆写补丁文件（**单文件 bind mount 认 inode，禁止 mv 替换**，`cat >` 原位写）→ `docker restart rss-rsshub-1` → 清 redis `rsshub:*`（路径缓存+响应层+cacheTtl 伴生键）→ 54 源逐个 `PUT /v1/feeds/<id>/refresh`（docker python 先例，admin 密码读 `/opt/rss/.env` 的 `ADMIN_PASSWORD` 不回显）。
+- **refresh 原位更新内容不抬 changed_at**（上游已知坑）：窗口内 1375 篇靠 SQL 抬；窗口外旧文补不到——77 篇无任何链接的按 `regexp_replace(content,'^(<img[^>]*>(<br>)?)','\1视频地址：<a…>…</a><br>')` 回填（URL 取 entries.url），103 篇旧版 RSSHub 自带「▶ 在 B 站观看视频」链接本就能播、不动；最后对全部 1555 篇空间源条目统一 `changed_at=now()` 让设备增量重拉。验证：公网 API 取 8292 内容含链接、changed_at 已抬；App parseHtmlBlocks 对该真实 HTML 出单张 bilibili 播放卡（poster=代理封面）；游客 view→playurl(720p)→CDN Range 206 全通。
 
 ### b站纪录片频道上新（2026-12-07，222 号源，脚本生成 feed）
 
