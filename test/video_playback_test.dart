@@ -146,6 +146,11 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     );
   }
 
+  void complete(int playerId) {
+    positions[playerId] = const Duration(seconds: 42);
+    _streams[playerId]?.add(VideoEvent(eventType: VideoEventType.completed));
+  }
+
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     seeks.add((playerId, position));
@@ -3748,6 +3753,82 @@ void main() {
       await tester.pump();
       expect(fakePlatform.createdSources, hasLength(1));
       expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay on a preloaded video reflects the playing state', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      store.videoAutoplay = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('completed video shows a replay button that restarts from zero', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.replay), findsNWidgets(2));
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      await tester.tap(find.byIcon(Icons.replay).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.seeks, contains((1, Duration.zero)));
+      expect(fakePlatform.playedIds.last, 1);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

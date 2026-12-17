@@ -312,8 +312,19 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       autoPaused = false;
       claimPlayback();
+      if (c.value.isCompleted) unawaited(c.seekTo(Duration.zero));
       unawaited(c.play());
     }
+  }
+
+  void autoplayResume() {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    _playingIntent = true;
+    autoPaused = false;
+    claimPlayback();
+    notifyListeners();
+    unawaited(c.play());
   }
 
   void seekBy(Duration delta) {
@@ -722,9 +733,7 @@ class _VideoBlockState extends State<VideoBlock>
       setState(() => _session.starting = true);
       unawaited(_boot());
     } else if (!_session.displayPlaying && !_session.userPaused) {
-      _session.autoPaused = false;
-      _session.claimPlayback();
-      unawaited(c.play());
+      _session.autoplayResume();
     }
   }
 
@@ -1046,7 +1055,10 @@ class _VideoBlockState extends State<VideoBlock>
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           onTap: () => _session.togglePlay(),
-                          child: const _PlayGlyph(size: 56),
+                          child: _PlayGlyph(
+                            size: 56,
+                            replay: c.value.isCompleted,
+                          ),
                         ),
                       ),
                     Positioned(
@@ -1084,8 +1096,14 @@ class _VideoBlockState extends State<VideoBlock>
                                 _ctrlButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
+                                      : c.value.isCompleted
+                                      ? Icons.replay
                                       : Icons.play_arrow,
-                                  label: _session.displayPlaying ? '暂停' : '播放',
+                                  label: _session.displayPlaying
+                                      ? '暂停'
+                                      : c.value.isCompleted
+                                      ? '重播'
+                                      : '播放',
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
@@ -1181,7 +1199,8 @@ class _VideoBlockState extends State<VideoBlock>
 
 class _PlayGlyph extends StatelessWidget {
   final double size;
-  const _PlayGlyph({required this.size});
+  final bool replay;
+  const _PlayGlyph({required this.size, this.replay = false});
 
   @override
   Widget build(BuildContext context) {
@@ -1192,7 +1211,11 @@ class _PlayGlyph extends StatelessWidget {
         color: Colors.black.withValues(alpha: 0.55),
         shape: BoxShape.circle,
       ),
-      child: Icon(Icons.play_arrow, color: Colors.white, size: size * 0.62),
+      child: Icon(
+        replay ? Icons.replay : Icons.play_arrow,
+        color: Colors.white,
+        size: size * 0.62,
+      ),
     );
   }
 }
@@ -1466,7 +1489,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _session.togglePlay(),
-                      child: const _PlayGlyph(size: 56),
+                      child: _PlayGlyph(size: 56, replay: c.value.isCompleted),
                     ),
                   ),
                 ),
@@ -1519,8 +1542,14 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                         _barButton(
                           icon: _session.displayPlaying
                               ? Icons.pause
+                              : c.value.isCompleted
+                              ? Icons.replay
                               : Icons.play_arrow,
-                          label: _session.displayPlaying ? '暂停' : '播放',
+                          label: _session.displayPlaying
+                              ? '暂停'
+                              : c.value.isCompleted
+                              ? '重播'
+                              : '播放',
                           onTap: () => _session.togglePlay(),
                         ),
                         const SizedBox(width: RssSpacing.sm),
@@ -1788,7 +1817,10 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               onTap: () => _session.togglePlay(),
-                              child: const _PlayGlyph(size: 56),
+                              child: _PlayGlyph(
+                                size: 56,
+                                replay: c.value.isCompleted,
+                              ),
                             ),
                           ),
                         ),
@@ -1845,8 +1877,14 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                                 _barButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
+                                      : c.value.isCompleted
+                                      ? Icons.replay
                                       : Icons.play_arrow,
-                                  label: _session.displayPlaying ? '暂停' : '播放',
+                                  label: _session.displayPlaying
+                                      ? '暂停'
+                                      : c.value.isCompleted
+                                      ? '重播'
+                                      : '播放',
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.sm),
