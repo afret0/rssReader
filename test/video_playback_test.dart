@@ -19,6 +19,7 @@ import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/data/video_source.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/state/media_net.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -2121,7 +2122,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.playedIds, [1]);
-      await store.setVideoPreload(true);
+      await store.setVideoPreloadNet(MediaNet.wifi);
       await tester.pump();
       await tester.pump();
       await tester.pump();
@@ -3913,9 +3914,9 @@ void main() {
       await tester.pump();
       expect(store.videoPreload, isTrue);
       expect(store.videoPreloadLimit, 2);
-      expect(store.mediaCacheCellular, isFalse);
-      expect(store.videoPrefetch, isFalse);
-      expect(store.imagePrefetch, isFalse);
+      expect(store.videoPreloadCellular, isFalse);
+      expect(store.videoPrefetch, isTrue);
+      expect(store.imagePrefetch, isTrue);
       expect(find.byType(VideoPlayer), findsOneWidget);
       expect(
         fakePlatform.createdSources,

@@ -9,12 +9,15 @@ import 'package:flutter/services.dart';
 import '../data/app_db.dart';
 import '../data/bg_theme.dart';
 import '../data/bili_login.dart';
+import '../data/image_cache.dart';
 import '../data/image_cache_engine.dart';
 import '../data/login_check.dart';
+import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
 import '../data/weibo_login.dart';
 import '../state/app_store.dart';
 import '../state/bg_state.dart';
+import '../state/media_net.dart';
 import '../update/app_version.dart';
 import '../update/update_flow.dart';
 import '../update/update_prefs.dart';
@@ -49,6 +52,8 @@ class _SettingsPageState extends State<SettingsPage> {
   late double _unreadStay;
   late double _hedgeSecs;
   late double _preloadLimit;
+  late double _imageCapGB;
+  late double _videoCapGB;
   int _videoCacheBytes = 0;
   bool _clearingCache = false;
   int _imageCacheBytes = 0;
@@ -97,6 +102,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _unreadStay = store.unreadStayLimit.toDouble();
     _hedgeSecs = store.imageHedgeSeconds.toDouble();
     _preloadLimit = store.videoPreloadLimit.toDouble();
+    _imageCapGB = store.imageCacheCapGB.toDouble();
+    _videoCapGB = store.videoCacheCapGB.toDouble();
     unawaited(_loadVideoCacheBytes());
     unawaited(_loadImageCacheBytes());
     _minifluxUrl = TextEditingController(text: store.minifluxBaseUrl);
@@ -527,153 +534,41 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: store.setPagerEnabled,
           contentPadding: EdgeInsets.zero,
         ),
-        if (!kIsWeb)
-          SwitchListTile(
-            title: Text(
-              '视频自动播放',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '抖音/微博/B站等视频可见过半时自动播放，滚出视口自动暂停、滚回续播；手动暂停的不续播',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.videoAutoplay,
-            onChanged: store.setVideoAutoplay,
-            contentPadding: EdgeInsets.zero,
-          ),
-        if (!kIsWeb) ...[
-          _subHeading(context, '图片'),
-          SwitchListTile(
-            title: Text(
-              '预下载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '刷新后在后台把全部未读文章的图片下好，没打开的文章也下（更费流量）',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.imagePrefetch,
-            onChanged: store.setImagePrefetch,
-            contentPadding: EdgeInsets.zero,
-          ),
-          SwitchListTile(
-            title: Text(
-              '预加载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '打开文章就把该篇正文图下好（正文用缩小档，更省流量）',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.imagePreload,
-            onChanged: store.setImagePreload,
-            contentPadding: EdgeInsets.zero,
-          ),
-          SwitchListTile(
-            title: Text(
-              '原图预下载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              'Wi-Fi 下打开文章把该篇原图全部下好，点开画廊秒开；手机流量只预下第一张，点开哪张再预下下一张',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.imageFullPrefetch,
-            onChanged: store.setImageFullPrefetch,
-            contentPadding: EdgeInsets.zero,
-          ),
-          _row(
-            context,
-            '图片缓存',
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${_cacheSize(_imageCacheBytes)}（上限 20GB，超限删最旧）',
-                    style: TextStyle(fontSize: 13, color: t.ink),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _clearingImageCache ? null : _clearImageCache,
-                  child: const Text('清理'),
-                ),
-              ],
-            ),
-          ),
-          _subHeading(context, '视频'),
-          SwitchListTile(
-            title: Text(
-              '预下载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '打开文章就把该篇视频整片下好；超过 2 分钟或 50MB 的大视频跳过（更费流量）',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.videoPrefetch,
-            onChanged: store.setVideoPrefetch,
-            contentPadding: EdgeInsets.zero,
-          ),
-          SwitchListTile(
-            title: Text(
-              '预加载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '视频滚进屏幕就提前下好；大视频只下前 60 秒，播放时看到哪下到哪并提前 60 秒',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.videoPreload,
-            onChanged: store.setVideoPreload,
-            contentPadding: EdgeInsets.zero,
-          ),
-          if (store.videoPreload || store.videoPrefetch)
-            _slider(
-              context,
-              '同时下载数',
-              _preloadLimit,
-              1,
-              5,
-              4,
-              '每源 ${_preloadLimit.round()} 个',
-              (v) => setState(() => _preloadLimit = v),
-              (v) => store.setVideoPreloadLimit(v.round()),
-            ),
-          _row(
-            context,
-            '视频缓存',
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${_cacheSize(_videoCacheBytes)}（上限 50GB，超限删最旧）',
-                    style: TextStyle(fontSize: 13, color: t.ink),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _clearingCache ? null : _clearVideoCache,
-                  child: const Text('清理'),
-                ),
-              ],
-            ),
-          ),
-          SwitchListTile(
-            title: Text(
-              '手机流量也下载',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '统管上面的图片与视频；关闭时只在 Wi-Fi 下自动下载，在线观看不受影响',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.mediaCacheCellular,
-            onChanged: store.setMediaCacheCellular,
-            contentPadding: EdgeInsets.zero,
-          ),
-        ],
+        _slider(
+          context,
+          '已读保留',
+          _unreadStay,
+          unreadStayMinLimit.toDouble(),
+          unreadStayMaxLimit.toDouble(),
+          unreadStayMaxLimit - unreadStayMinLimit,
+          '${_unreadStay.round()} 篇',
+          (v) => setState(() => _unreadStay = v),
+          (v) => store.setUnreadStayLimit(v.round()),
+        ),
+        Text(
+          '未读列表只保留最近读过的这么多篇已读文章，读新的一篇就把最旧的移出；0 = 不保留。正在读的那篇始终保留，只影响本机列表显示，不改服务器已读状态。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+        _slider(
+          context,
+          '收藏保留',
+          _starDays,
+          starRetentionMinDays.toDouble(),
+          starRetentionMaxDays.toDouble(),
+          starRetentionMaxDays - starRetentionMinDays,
+          '${_starDays.round()} 天',
+          (v) => setState(() => _starDays = v),
+          (v) => store.setStarRetentionDays(v.round()),
+        ),
+        Text(
+          '收藏超过该天数自动取消收藏（写服务器，对所有设备生效），文章本身不删除；清理在每次拉取完成后执行。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+      ]),
+      _card(context, '图片', [
         _row(
           context,
-          '图片加载',
+          '加载方式',
           DropdownButton<String>(
             value: store.imageLoadMode.name,
             isExpanded: true,
@@ -710,37 +605,136 @@ class _SettingsPageState extends State<SettingsPage> {
             (v) => setState(() => _hedgeSecs = v),
             (v) => store.setImageHedgeSeconds(v.round()),
           ),
-        _slider(
-          context,
-          '已读保留',
-          _unreadStay,
-          unreadStayMinLimit.toDouble(),
-          unreadStayMaxLimit.toDouble(),
-          unreadStayMaxLimit - unreadStayMinLimit,
-          '${_unreadStay.round()} 篇',
-          (v) => setState(() => _unreadStay = v),
-          (v) => store.setUnreadStayLimit(v.round()),
-        ),
-        Text(
-          '未读列表只保留最近读过的这么多篇已读文章，读新的一篇就把最旧的移出；0 = 不保留。正在读的那篇始终保留，只影响本机列表显示，不改服务器已读状态。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
-        ),
-        _slider(
-          context,
-          '收藏保留',
-          _starDays,
-          starRetentionMinDays.toDouble(),
-          starRetentionMaxDays.toDouble(),
-          starRetentionMaxDays - starRetentionMinDays,
-          '${_starDays.round()} 天',
-          (v) => setState(() => _starDays = v),
-          (v) => store.setStarRetentionDays(v.round()),
-        ),
-        Text(
-          '收藏超过该天数自动取消收藏（写服务器，对所有设备生效），文章本身不删除；清理在每次拉取完成后执行。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
-        ),
+        if (!kIsWeb) ...[
+          _netRow(
+            context,
+            '正文图预加载',
+            '打开文章就把正文里的图下好，看图不再等',
+            store.imagePreloadNet,
+            store.setImagePreloadNet,
+          ),
+          _netRow(
+            context,
+            '未读预下载',
+            '每次刷新后，后台把全部未读文章的正文图下好',
+            store.imagePrefetchNet,
+            store.setImagePrefetchNet,
+          ),
+          _netRow(
+            context,
+            '画廊原图',
+            '点开大图看原图时提前下好；流量下只提前备下一张',
+            store.imageFullPrefetchNet,
+            store.setImageFullPrefetchNet,
+          ),
+          _slider(
+            context,
+            '缓存上限',
+            _imageCapGB,
+            imageCacheCapMinGB.toDouble(),
+            imageCacheCapMaxGB.toDouble(),
+            imageCacheCapMaxGB - imageCacheCapMinGB,
+            '${_imageCapGB.round()} GB',
+            (v) => setState(() => _imageCapGB = v),
+            (v) async {
+              await store.setImageCacheCapGB(v.round());
+              await _loadImageCacheBytes();
+            },
+          ),
+          _row(
+            context,
+            '缓存占用',
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_cacheSize(_imageCacheBytes)}（超限删最旧）',
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _clearingImageCache ? null : _clearImageCache,
+                  child: const Text('清理'),
+                ),
+              ],
+            ),
+          ),
+        ],
       ]),
+      if (!kIsWeb)
+        _card(context, '视频', [
+          SwitchListTile(
+            title: Text(
+              '自动播放',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              '抖音/微博/B站等视频可见过半时自动播放，滚出视口自动暂停、滚回续播；手动暂停的不续播',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.videoAutoplay,
+            onChanged: store.setVideoAutoplay,
+            contentPadding: EdgeInsets.zero,
+          ),
+          _netRow(
+            context,
+            '可见预加载',
+            '视频滚进屏幕就提前下；大视频只下前 60 秒，播放时看到哪下到哪并提前 60 秒',
+            store.videoPreloadNet,
+            store.setVideoPreloadNet,
+          ),
+          _netRow(
+            context,
+            '整片预下载',
+            '打开文章就把整片下好；超过 2 分钟或 50MB 的大视频只备开头',
+            store.videoPrefetchNet,
+            store.setVideoPrefetchNet,
+          ),
+          if (store.videoPreload || store.videoPrefetch)
+            _slider(
+              context,
+              '同时下载数',
+              _preloadLimit,
+              1,
+              5,
+              4,
+              '每源 ${_preloadLimit.round()} 个',
+              (v) => setState(() => _preloadLimit = v),
+              (v) => store.setVideoPreloadLimit(v.round()),
+            ),
+          _slider(
+            context,
+            '缓存上限',
+            _videoCapGB,
+            videoCacheCapMinGB.toDouble(),
+            videoCacheCapMaxGB.toDouble(),
+            videoCacheCapMaxGB - videoCacheCapMinGB,
+            '${_videoCapGB.round()} GB',
+            (v) => setState(() => _videoCapGB = v),
+            (v) async {
+              await store.setVideoCacheCapGB(v.round());
+              await _loadVideoCacheBytes();
+            },
+          ),
+          _row(
+            context,
+            '缓存占用',
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '${_cacheSize(_videoCacheBytes)}（超限删最旧）',
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _clearingCache ? null : _clearVideoCache,
+                  child: const Text('清理'),
+                ),
+              ],
+            ),
+          ),
+        ]),
       _card(context, '数据', [
         _row(
           context,
@@ -957,20 +951,47 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _subHeading(BuildContext context, String title) {
+  Widget _netRow(
+    BuildContext context,
+    String label,
+    String note,
+    MediaNet value,
+    ValueChanged<MediaNet> onChanged,
+  ) {
     final t = inkOf(context);
     return Padding(
-      padding: const EdgeInsets.only(
-        top: RssSpacing.sm,
-        bottom: RssSpacing.xs,
-      ),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          color: t.inkMuted,
-        ),
+      padding: const EdgeInsets.symmetric(vertical: RssSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 13, color: t.ink)),
+                const SizedBox(height: 2),
+                Text(
+                  note,
+                  style: TextStyle(fontSize: 12, color: t.inkMuted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: RssSpacing.sm),
+          DropdownButton<MediaNet>(
+            value: value,
+            underline: const SizedBox.shrink(),
+            style: TextStyle(fontSize: 13, color: t.ink),
+            dropdownColor: t.surface,
+            items: [
+              for (final m in MediaNet.values)
+                DropdownMenuItem(value: m, child: Text(m.label)),
+            ],
+            onChanged: (m) {
+              if (m != null) onChanged(m);
+            },
+          ),
+        ],
       ),
     );
   }

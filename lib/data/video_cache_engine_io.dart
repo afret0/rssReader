@@ -258,10 +258,10 @@ class VideoCache {
     try {
       final dir = await _cacheDir();
       final metered = await _metered();
-      if (!allowCellular && metered) {
+      if (!allowCellular && !spec.allowMetered && metered) {
         debugPrint(
           'skip, 蜂窝网络不缓存视频, key: ${spec.videoKey}, '
-          'quality: ${spec.quality}, allowCellular: $allowCellular',
+          'quality: ${spec.quality}, trigger: ${spec.trigger}',
         );
         return;
       }

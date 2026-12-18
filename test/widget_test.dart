@@ -9,9 +9,11 @@ import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/bg_theme.dart';
 import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/data/video_cache.dart';
+import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/state/media_net.dart';
 import 'package:rss_reader/state/bg_state.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/shell_background.dart';
@@ -207,7 +209,7 @@ void main() {
     await db.close();
   });
 
-  testWidgets('视频预加载缺省开, 设置页开关落库, 清理按钮清空缓存', (tester) async {
+  testWidgets('媒体设置分图片/视频两卡, 网络三档与缓存上限落库', (tester) async {
     tester.view.physicalSize = const Size(1400, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -216,15 +218,18 @@ void main() {
     final db = AppDb(NativeDatabase.memory());
     final store = AppStore(db);
     await store.init();
-    expect(store.videoPreload, isTrue);
+    expect(store.videoPreloadNet, MediaNet.wifi);
+    expect(store.videoPrefetchNet, MediaNet.wifi);
+    expect(store.imagePreloadNet, MediaNet.wifi);
+    expect(store.imagePrefetchNet, MediaNet.wifi);
+    expect(store.imageFullPrefetchNet, MediaNet.wifi);
+    expect(store.videoPreloadCellular, isFalse);
+    expect(store.imagePrefetchCellular, isFalse);
     expect(store.videoPreloadLimit, 2);
-    expect(store.imagePrefetch, isFalse);
-    expect(store.imagePreload, isTrue);
-    expect(store.imageFullPrefetch, isTrue);
-    expect(store.videoPrefetch, isFalse);
-    expect(store.mediaCacheCellular, isFalse);
-    expect(videoCache.allowCellular, isFalse);
-    expect(videoCache.maxConcurrent, 2);
+    expect(store.videoCacheCapGB, 50);
+    expect(store.imageCacheCapGB, 20);
+    expect(videoCache.capBytes, 50 * 1024 * 1024 * 1024);
+    expect(imageDiskCache.capBytes, 20 * 1024 * 1024 * 1024);
     await tester.pumpWidget(MaterialApp(
       theme: buildRssTheme(Brightness.dark),
       home: ListenableBuilder(
@@ -241,78 +246,72 @@ void main() {
         .first;
     expect(find.text('图片'), findsOneWidget);
     expect(find.text('视频'), findsOneWidget);
-    final tile = find.widgetWithText(SwitchListTile, '预加载').last;
-    await tester.scrollUntilVisible(tile, 200, scrollable: scrollable);
+    expect(find.text('手机流量也下载'), findsNothing);
+
+    Future<void> pickNet(String label, String option) async {
+      final row = find
+          .ancestor(of: find.text(label), matching: find.byType(Row))
+          .first;
+      final dd = find.descendant(
+        of: row,
+        matching: find.byType(DropdownButton<MediaNet>),
+      );
+      await tester.scrollUntilVisible(dd, 200, scrollable: scrollable);
+      await tester.tap(dd);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    await pickNet('正文图预加载', '关闭');
+    expect(store.imagePreload, isFalse);
+    expect(await db.readSetting(AppStore.imagePreloadKey), 'off');
+    await pickNet('正文图预加载', 'Wi-Fi 和流量');
+    expect(store.imagePreloadCellular, isTrue);
+    expect(await db.readSetting(AppStore.imagePreloadKey), 'all');
+    await pickNet('未读预下载', '关闭');
+    expect(store.imagePrefetch, isFalse);
+    expect(await db.readSetting(AppStore.imagePrefetchKey), 'off');
+    await pickNet('画廊原图', '关闭');
+    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'off');
+    await pickNet('画廊原图', '仅 Wi-Fi');
+    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'wifi');
+    await pickNet('整片预下载', 'Wi-Fi 和流量');
+    expect(store.videoPrefetchCellular, isTrue);
+    expect(await db.readSetting(AppStore.videoPrefetchKey), 'all');
     expect(find.text('同时下载数'), findsOneWidget);
     expect(find.text('每源 2 个'), findsOneWidget);
-    await tester.tap(tile);
-    await tester.pump();
-    await tester.pump();
-    expect(store.videoPreload, isFalse);
-    expect(await db.readSetting(AppStore.videoPreloadKey), 'false');
-    expect(find.text('同时下载数'), findsNothing);
-    await tester.tap(tile);
-    await tester.pump();
-    await tester.pump();
-    expect(store.videoPreload, isTrue);
-    expect(find.text('同时下载数'), findsOneWidget);
     await store.setVideoPreloadLimit(9);
     expect(store.videoPreloadLimit, 5);
     expect(videoCache.maxConcurrent, 5);
-    expect(await db.readSetting(AppStore.videoPreloadLimitKey), '5');
-    final imgPrefetch = find.widgetWithText(SwitchListTile, '预下载').first;
-    await tester.scrollUntilVisible(imgPrefetch, 200, scrollable: scrollable);
-    await tester.tap(imgPrefetch);
-    await tester.pump();
-    expect(store.imagePrefetch, isTrue);
-    expect(await db.readSetting(AppStore.imagePrefetchKey), 'true');
-    await tester.tap(imgPrefetch);
-    await tester.pump();
-    expect(store.imagePrefetch, isFalse);
-    final imgPreload = find.widgetWithText(SwitchListTile, '预加载').first;
-    await tester.tap(imgPreload);
-    await tester.pump();
-    expect(store.imagePreload, isFalse);
-    expect(await db.readSetting(AppStore.imagePreloadKey), 'false');
-    await tester.tap(imgPreload);
-    await tester.pump();
-    expect(store.imagePreload, isTrue);
-    final imgFull = find.widgetWithText(SwitchListTile, '原图预下载');
-    await tester.scrollUntilVisible(imgFull, 200, scrollable: scrollable);
-    await tester.tap(imgFull);
-    await tester.pump();
-    expect(store.imageFullPrefetch, isFalse);
-    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'false');
-    await tester.tap(imgFull);
-    await tester.pump();
-    expect(store.imageFullPrefetch, isTrue);
-    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'true');
-    final vidPrefetch = find.widgetWithText(SwitchListTile, '预下载').last;
-    await tester.scrollUntilVisible(vidPrefetch, 200, scrollable: scrollable);
-    await tester.tap(vidPrefetch);
-    await tester.pump();
-    expect(store.videoPrefetch, isTrue);
-    expect(await db.readSetting(AppStore.videoPrefetchKey), 'true');
-    expect(find.text('同时下载数'), findsOneWidget);
-    await tester.tap(vidPrefetch);
-    await tester.pump();
-    expect(store.videoPrefetch, isFalse);
-    final cellular = find.widgetWithText(SwitchListTile, '手机流量也下载');
-    await tester.scrollUntilVisible(cellular, 200, scrollable: scrollable);
-    await tester.tap(cellular);
-    await tester.pump();
-    expect(store.mediaCacheCellular, isTrue);
-    expect(videoCache.allowCellular, isTrue);
-    expect(await db.readSetting(AppStore.mediaCacheCellularKey), 'true');
-    expect(find.text('2.00 GB（上限 50GB，超限删最旧）'), findsOneWidget);
-    expect(find.text('0.0 MB（上限 20GB，超限删最旧）'), findsOneWidget);
+    await pickNet('可见预加载', '关闭');
+    expect(store.videoPreload, isFalse);
+    expect(await db.readSetting(AppStore.videoPreloadKey), 'off');
+    await pickNet('可见预加载', '仅 Wi-Fi');
+    expect(store.videoPreload, isTrue);
+
+    expect(find.text('缓存上限'), findsNWidgets(2));
+    expect(find.text('2.00 GB（超限删最旧）'), findsOneWidget);
+    expect(find.text('0.0 MB（超限删最旧）'), findsOneWidget);
+    final capSlider = find.byType(Slider).last;
+    await tester.scrollUntilVisible(capSlider, 200, scrollable: scrollable);
+    await tester.drag(capSlider, const Offset(2000, 0));
+    await tester.pumpAndSettle();
+    expect(store.videoCacheCapGB, 200);
+    expect(videoCache.capBytes, 200 * 1024 * 1024 * 1024);
+    expect(await db.readSetting(AppStore.videoCacheCapKey), '200');
+    await store.setImageCacheCapGB(99);
+    expect(store.imageCacheCapGB, 50);
+    expect(imageDiskCache.capBytes, 50 * 1024 * 1024 * 1024);
+    expect(await db.readSetting(AppStore.imageCacheCapKey), '50');
+
     final clear = find.widgetWithText(TextButton, '清理').last;
     await tester.scrollUntilVisible(clear, 200, scrollable: scrollable);
     await tester.tap(clear);
     await tester.pump();
     await tester.pump();
     expect(cache.clears, 1);
-    expect(find.text('0.0 MB（上限 50GB，超限删最旧）'), findsOneWidget);
+    expect(find.text('0.0 MB（超限删最旧）'), findsNWidgets(2));
     expect(find.text('已清理视频缓存'), findsOneWidget);
     videoCacheOverride = null;
     store.dispose();

@@ -11,6 +11,7 @@ import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/data/traffic_log.dart';
 import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/state/media_net.dart';
 import 'package:rss_reader/state/media_prefetch.dart';
 
 String _douyinLink(String id) => 'https://www.douyin.com/video/$id';
@@ -299,9 +300,39 @@ void main() {
     expect(images.filePathFor('https://img.example/p1.jpg'), isNull);
   });
 
+  test('network mode is per function: images on cellular, video wifi-only', () async {
+    videos.meteredOverride = true;
+    await store.setImagePreloadNet(MediaNet.all);
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    await images.idle();
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+    expect(await videos.lookup('douyin:111'), isNull);
+    expect(requests.where((r) => r.contains('video_id=v1')), isEmpty);
+  });
+
+  test('unread scan follows its own network mode', () async {
+    videos.meteredOverride = true;
+    await store.setImagePrefetchNet(MediaNet.all);
+    await store.setImagePreloadNet(MediaNet.off);
+    await store.setImageFullPrefetchNet(MediaNet.off);
+    await store.setVideoPrefetchNet(MediaNet.off);
+    await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
+    await prefetch.run(store);
+    await images.idle();
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    expect(await videos.lookup('douyin:111'), isNull);
+  });
+
   test('cellular allowed caches even on metered network', () async {
     videos.meteredOverride = true;
-    await store.setMediaCacheCellular(true);
+    await store.setImagePreloadNet(MediaNet.all);
+    await store.setImageFullPrefetchNet(MediaNet.all);
+    await store.setVideoPrefetchNet(MediaNet.all);
+    await store.setVideoPreloadNet(MediaNet.all);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
@@ -311,7 +342,7 @@ void main() {
   });
 
   test('image prefetch toggle off skips the unread scan', () async {
-    await store.setImagePrefetch(false);
+    await store.setImagePrefetchNet(MediaNet.off);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.run(store);
     expect(requests, isEmpty);
@@ -322,7 +353,7 @@ void main() {
   });
 
   test('image preload off stops article images but keeps video prefetch', () async {
-    await store.setImagePreload(false);
+    await store.setImagePreloadNet(MediaNet.off);
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
@@ -343,7 +374,7 @@ void main() {
   });
 
   test('all article switches off skip the round entirely', () async {
-    await store.setImagePreload(false);
+    await store.setImagePreloadNet(MediaNet.off);
     store.videoPrefetch = false;
     store.imageFullPrefetch = false;
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
@@ -353,14 +384,16 @@ void main() {
     expect(requests, isEmpty);
   });
 
-  test('switch defaults are prefetch off and preload on', () async {
+  test('switch defaults are wifi-only for every download function', () async {
     final fresh = AppStore(AppDb(NativeDatabase.memory()), httpClient: MockClient((_) async => http.Response('', 400)));
     await fresh.init();
-    expect(fresh.imagePrefetch, isFalse);
-    expect(fresh.videoPrefetch, isFalse);
-    expect(fresh.imagePreload, isTrue);
-    expect(fresh.imageFullPrefetch, isTrue);
-    expect(fresh.videoPreload, isTrue);
+    expect(fresh.imagePrefetchNet, MediaNet.wifi);
+    expect(fresh.videoPrefetchNet, MediaNet.wifi);
+    expect(fresh.imagePreloadNet, MediaNet.wifi);
+    expect(fresh.imageFullPrefetchNet, MediaNet.wifi);
+    expect(fresh.videoPreloadNet, MediaNet.wifi);
+    expect(fresh.imagePrefetchCellular, isFalse);
+    expect(fresh.videoPreloadCellular, isFalse);
     fresh.dispose();
     await fresh.db.close();
   });
@@ -392,8 +425,25 @@ void main() {
     expect(rows['image|wx2.sinaimg.cn|full'], [4, 1, 0, 0, 0, 0]);
   });
 
-  test('metered downloads only the first original, skips display preload', () async {
+  test('wifi-only originals download nothing on metered', () async {
     videos.meteredOverride = true;
+    const a = 'https://wx1.sinaimg.cn/large/ma.jpg';
+    const b = 'https://wx2.sinaimg.cn/large/mb.jpg';
+    await seedArticle(
+      'mf-1',
+      'https://weibo.com/1/ma',
+      '<img src="$a"/><img src="$b"/>',
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await images.idle();
+    expect(images.filePathFor(a), isNull);
+    expect(images.filePathFor(b), isNull);
+    expect(requests, isEmpty);
+  });
+
+  test('cellular originals download only the first, display preload stays off', () async {
+    videos.meteredOverride = true;
+    await store.setImageFullPrefetchNet(MediaNet.all);
     const a = 'https://wx1.sinaimg.cn/large/ma.jpg';
     const b = 'https://wx2.sinaimg.cn/large/mb.jpg';
     await seedArticle(
@@ -411,7 +461,7 @@ void main() {
   });
 
   test('full prefetch off keeps display-only preload', () async {
-    await store.setImageFullPrefetch(false);
+    await store.setImageFullPrefetchNet(MediaNet.off);
     const a = 'https://wx1.sinaimg.cn/large/oa.jpg';
     await seedArticle(
       'mf-1',

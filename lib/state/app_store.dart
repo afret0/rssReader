@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import '../data/app_db.dart';
 import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
+import '../data/image_cache.dart';
 import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
 import '../data/miniflux_puller.dart';
@@ -20,6 +21,7 @@ import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
+import 'media_net.dart';
 import '../video_gain.dart';
 import 'history_sync_state.dart';
 import 'media_prefetch.dart';
@@ -83,7 +85,8 @@ class AppStore extends ChangeNotifier {
   static const imagePreloadKey = 'image.preload';
   static const imageFullPrefetchKey = 'image.fullPrefetch';
   static const videoPrefetchKey = 'video.prefetch';
-  static const mediaCacheCellularKey = 'media.cacheCellular';
+  static const videoCacheCapKey = 'video.cacheCapGB';
+  static const imageCacheCapKey = 'image.cacheCapGB';
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
@@ -127,13 +130,39 @@ class AppStore extends ChangeNotifier {
   double verticalPagerY = 1;
   bool pagerEnabled = true;
   bool videoAutoplay = false;
-  bool videoPreload = true;
+  MediaNet videoPreloadNet = MediaNet.wifi;
   int videoPreloadLimit = videoPreloadDefaultLimit;
-  bool imagePrefetch = false;
-  bool imagePreload = true;
-  bool imageFullPrefetch = true;
-  bool videoPrefetch = false;
-  bool mediaCacheCellular = false;
+  MediaNet imagePrefetchNet = MediaNet.wifi;
+  MediaNet imagePreloadNet = MediaNet.wifi;
+  MediaNet imageFullPrefetchNet = MediaNet.wifi;
+  MediaNet videoPrefetchNet = MediaNet.wifi;
+  int videoCacheCapGB = videoCacheCapDefaultGB;
+  int imageCacheCapGB = imageCacheCapDefaultGB;
+
+  bool get videoPreload => videoPreloadNet.enabled;
+  set videoPreload(bool value) =>
+      videoPreloadNet = value ? MediaNet.wifi : MediaNet.off;
+  bool get videoPreloadCellular => videoPreloadNet.cellular;
+
+  bool get imagePrefetch => imagePrefetchNet.enabled;
+  set imagePrefetch(bool value) =>
+      imagePrefetchNet = value ? MediaNet.wifi : MediaNet.off;
+  bool get imagePrefetchCellular => imagePrefetchNet.cellular;
+
+  bool get imagePreload => imagePreloadNet.enabled;
+  set imagePreload(bool value) =>
+      imagePreloadNet = value ? MediaNet.wifi : MediaNet.off;
+  bool get imagePreloadCellular => imagePreloadNet.cellular;
+
+  bool get imageFullPrefetch => imageFullPrefetchNet.enabled;
+  set imageFullPrefetch(bool value) =>
+      imageFullPrefetchNet = value ? MediaNet.wifi : MediaNet.off;
+  bool get imageFullPrefetchCellular => imageFullPrefetchNet.cellular;
+
+  bool get videoPrefetch => videoPrefetchNet.enabled;
+  set videoPrefetch(bool value) =>
+      videoPrefetchNet = value ? MediaNet.wifi : MediaNet.off;
+  bool get videoPrefetchCellular => videoPrefetchNet.cellular;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
   double videoVolume = 1;
@@ -289,23 +318,30 @@ class AppStore extends ChangeNotifier {
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
-    videoPreload = (await db.readSetting(videoPreloadKey)) != 'false';
+    videoPreloadNet = MediaNetX.parse(await db.readSetting(videoPreloadKey));
     videoPreloadLimit =
         (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
                 videoPreloadDefaultLimit)
             .clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
-    imagePrefetch = (await db.readSetting(imagePrefetchKey)) == 'true';
-    imagePreload = (await db.readSetting(imagePreloadKey)) != 'false';
-    imageFullPrefetch =
-        (await db.readSetting(imageFullPrefetchKey)) != 'false';
-    videoPrefetch = (await db.readSetting(videoPrefetchKey)) == 'true';
-    mediaCacheCellular =
-        (await db.readSetting(mediaCacheCellularKey)) == 'true';
+    imagePrefetchNet = MediaNetX.parse(await db.readSetting(imagePrefetchKey));
+    imagePreloadNet = MediaNetX.parse(await db.readSetting(imagePreloadKey));
+    imageFullPrefetchNet = MediaNetX.parse(
+      await db.readSetting(imageFullPrefetchKey),
+    );
+    videoPrefetchNet = MediaNetX.parse(await db.readSetting(videoPrefetchKey));
+    videoCacheCapGB =
+        (int.tryParse(await db.readSetting(videoCacheCapKey) ?? '') ??
+                videoCacheCapDefaultGB)
+            .clamp(videoCacheCapMinGB, videoCacheCapMaxGB);
+    imageCacheCapGB =
+        (int.tryParse(await db.readSetting(imageCacheCapKey) ?? '') ??
+                imageCacheCapDefaultGB)
+            .clamp(imageCacheCapMinGB, imageCacheCapMaxGB);
     videoCache.client = httpClient;
+    videoCache.capBytes = videoCacheCapGB * 1024 * 1024 * 1024;
+    imageDiskCache.capBytes = imageCacheCapGB * 1024 * 1024 * 1024;
     videoCache.maxConcurrent = videoPreloadLimit;
-    videoCache.allowCellular = mediaCacheCellular;
     imageDiskCache.client = httpClient;
-    imageDiskCache.allowCellular = mediaCacheCellular;
     imageDiskCache.meteredProbe = videoCache.isMetered;
     unawaited(imageDiskCache.init());
     unawaited(trafficLog.init());
@@ -1618,9 +1654,10 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setVideoPreload(bool enabled) async {
-    videoPreload = enabled;
-    await db.writeSetting(videoPreloadKey, '$enabled');
+  Future<void> setVideoPreloadNet(MediaNet mode) async {
+    if (videoPreloadNet == mode) return;
+    videoPreloadNet = mode;
+    await db.writeSetting(videoPreloadKey, mode.id);
     _safeNotify();
   }
 
@@ -1632,40 +1669,58 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
-  Future<void> setImagePrefetch(bool enabled) async {
-    imagePrefetch = enabled;
-    await db.writeSetting(imagePrefetchKey, '$enabled');
-    if (enabled) mediaPrefetch.kick(this);
+  Future<void> setImagePrefetchNet(MediaNet mode) async {
+    if (imagePrefetchNet == mode) return;
+    imagePrefetchNet = mode;
+    await db.writeSetting(imagePrefetchKey, mode.id);
+    if (mode.enabled) mediaPrefetch.kick(this);
     _safeNotify();
   }
 
-  Future<void> setImagePreload(bool enabled) async {
-    imagePreload = enabled;
-    await db.writeSetting(imagePreloadKey, '$enabled');
-    _safeNotify();
-  }
-
-  Future<void> setImageFullPrefetch(bool enabled) async {
-    imageFullPrefetch = enabled;
-    await db.writeSetting(imageFullPrefetchKey, '$enabled');
+  Future<void> setImagePreloadNet(MediaNet mode) async {
+    if (imagePreloadNet == mode) return;
+    imagePreloadNet = mode;
+    await db.writeSetting(imagePreloadKey, mode.id);
     final id = selectedArticleId;
-    if (enabled && id != null) mediaPrefetch.kickArticle(this, id);
+    if (mode.enabled && id != null) mediaPrefetch.kickArticle(this, id);
     _safeNotify();
   }
 
-  Future<void> setVideoPrefetch(bool enabled) async {
-    videoPrefetch = enabled;
-    await db.writeSetting(videoPrefetchKey, '$enabled');
+  Future<void> setImageFullPrefetchNet(MediaNet mode) async {
+    if (imageFullPrefetchNet == mode) return;
+    imageFullPrefetchNet = mode;
+    await db.writeSetting(imageFullPrefetchKey, mode.id);
     final id = selectedArticleId;
-    if (enabled && id != null) mediaPrefetch.kickArticle(this, id);
+    if (mode.enabled && id != null) mediaPrefetch.kickArticle(this, id);
     _safeNotify();
   }
 
-  Future<void> setMediaCacheCellular(bool enabled) async {
-    mediaCacheCellular = enabled;
-    videoCache.allowCellular = enabled;
-    imageDiskCache.allowCellular = enabled;
-    await db.writeSetting(mediaCacheCellularKey, '$enabled');
+  Future<void> setVideoPrefetchNet(MediaNet mode) async {
+    if (videoPrefetchNet == mode) return;
+    videoPrefetchNet = mode;
+    await db.writeSetting(videoPrefetchKey, mode.id);
+    final id = selectedArticleId;
+    if (mode.enabled && id != null) mediaPrefetch.kickArticle(this, id);
+    _safeNotify();
+  }
+
+  Future<void> setVideoCacheCapGB(int gb) async {
+    final n = gb.clamp(videoCacheCapMinGB, videoCacheCapMaxGB);
+    if (n == videoCacheCapGB) return;
+    videoCacheCapGB = n;
+    videoCache.capBytes = n * 1024 * 1024 * 1024;
+    await db.writeSetting(videoCacheCapKey, '$n');
+    unawaited(videoCache.enforceCap());
+    _safeNotify();
+  }
+
+  Future<void> setImageCacheCapGB(int gb) async {
+    final n = gb.clamp(imageCacheCapMinGB, imageCacheCapMaxGB);
+    if (n == imageCacheCapGB) return;
+    imageCacheCapGB = n;
+    imageDiskCache.capBytes = n * 1024 * 1024 * 1024;
+    await db.writeSetting(imageCacheCapKey, '$n');
+    unawaited(imageDiskCache.enforceCap());
     _safeNotify();
   }
 

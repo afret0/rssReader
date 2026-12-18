@@ -1,4 +1,7 @@
-const videoCacheCapBytes = 50 * 1024 * 1024 * 1024;
+const videoCacheCapDefaultGB = 50;
+const videoCacheCapMinGB = 1;
+const videoCacheCapMaxGB = 200;
+const videoCacheCapBytes = videoCacheCapDefaultGB * 1024 * 1024 * 1024;
 const videoPreloadDefaultLimit = 2;
 const videoPreloadMinLimit = 1;
 const videoPreloadMaxLimit = 5;
@@ -68,6 +71,7 @@ class VideoCacheSpec {
   final int? durationMs;
   final int? sizeBytes;
   final String trigger;
+  final bool allowMetered;
   const VideoCacheSpec({
     required this.videoKey,
     required this.quality,
@@ -78,9 +82,10 @@ class VideoCacheSpec {
     this.durationMs,
     this.sizeBytes,
     this.trigger = 'play',
+    this.allowMetered = false,
   });
 
-  VideoCacheSpec withTrigger(String value) => VideoCacheSpec(
+  VideoCacheSpec withTrigger(String value, {bool? allowMetered}) => VideoCacheSpec(
     videoKey: videoKey,
     quality: quality,
     parts: parts,
@@ -90,6 +95,7 @@ class VideoCacheSpec {
     durationMs: durationMs,
     sizeBytes: sizeBytes,
     trigger: value,
+    allowMetered: allowMetered ?? this.allowMetered,
   );
 
   bool get big =>

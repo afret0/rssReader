@@ -224,7 +224,12 @@ class VideoSession extends ChangeNotifier {
           deleteBiliManifest(stream.manifestPath);
           stream = _cachedStream(hit);
         } else if (headOnly && spec.big && spec.progressive) {
-          videoCache.enqueue(spec.withTrigger('preload'));
+          videoCache.enqueue(
+            spec.withTrigger(
+              'preload',
+              allowMetered: store.videoPreloadCellular,
+            ),
+          );
           await videoCache.idle();
           deleteBiliManifest(stream.manifestPath);
           if (gen != _gen) return null;
@@ -828,7 +833,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted || _lent || !store.videoPreload || !_playableHere) return;
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
-    if (!store.mediaCacheCellular && videoCache.lastMetered) return;
+    if (!store.videoPreloadCellular && videoCache.lastMetered) return;
     if (_controller != null ||
         _session.starting ||
         _session.preloading ||

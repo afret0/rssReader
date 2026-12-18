@@ -10,6 +10,7 @@ import '../data/video_source.dart';
 import '../ui/image_fallback.dart';
 import '../ui/reader.dart';
 import 'app_store.dart';
+import 'media_net.dart';
 
 const prefetchVideoGap = Duration(seconds: 3);
 const prefetchVideoJitter = Duration(seconds: 2);
@@ -91,9 +92,20 @@ class MediaPrefetch {
   }
 
   Future<void> _articleRound(AppStore store, String id) async {
-    final metered = !videoCache.allowCellular && await videoCache.isMetered();
-    if (metered && !store.imageFullPrefetch) {
-      debugPrint('skip, 蜂窝网络跳过当前文章预取, id: $id');
+    final metered = await videoCache.isMetered();
+    final wantImages =
+        store.imagePreload &&
+        (store.imagePreloadCellular || !metered) &&
+        imageDiskCache.ready;
+    final wantFull = store.imageFullPrefetch && imageDiskCache.ready;
+    final wantVideos =
+        store.videoPrefetch && (store.videoPrefetchCellular || !metered);
+    if (!wantImages && !wantFull && !wantVideos) {
+      debugPrint(
+        'skip, 当前文章无可预取项, id: $id, metered: $metered, '
+        'preload: ${store.imagePreloadNet.id}, full: ${store.imageFullPrefetchNet.id}, '
+        'video: ${store.videoPrefetchNet.id}',
+      );
       return;
     }
     final a = await store.db.articleById(id);
@@ -107,27 +119,34 @@ class MediaPrefetch {
         holder,
         articleLink: a.link,
       );
-      final wantImages =
-          !metered && store.imagePreload && imageDiskCache.ready;
-      final wantFull = store.imageFullPrefetch && imageDiskCache.ready;
       final fullUrlL = <String>[];
       for (final b in blocks) {
         if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
-          if (wantImages) _enqueueImage(b.imageUrl, trigger: 'preload');
+          if (wantImages) {
+            _enqueueImage(
+              b.imageUrl,
+              trigger: 'preload',
+              allowMetered: store.imagePreloadCellular,
+            );
+          }
           if (wantFull) fullUrlL.add(b.imageFullUrl);
         } else if (b.kind == BlockKind.video && b.video != null) {
           final ref = b.video!;
           if (wantImages && ref.posterUrl.isNotEmpty) {
-            _enqueueImage(ref.posterUrl, trigger: 'preload');
+            _enqueueImage(
+              ref.posterUrl,
+              trigger: 'preload',
+              allowMetered: store.imagePreloadCellular,
+            );
           }
-          if (!store.videoPrefetch || !ref.playable) continue;
+          if (!wantVideos || !ref.playable) continue;
           if (seen.add('${ref.provider.name}:${ref.id}')) videos.add(ref);
         }
       }
       if (fullUrlL.isNotEmpty) {
         final count = metered ? 1 : fullUrlL.length;
         for (final raw in fullUrlL.take(count)) {
-          _enqueueFull(raw, allowMetered: metered);
+          _enqueueFull(raw, allowMetered: store.imageFullPrefetchCellular);
         }
       }
       final bySource = <String, List<RssVideoRef>>{};
@@ -177,7 +196,7 @@ class MediaPrefetch {
     try {
       while (true) {
         if (!store.imagePrefetch) return;
-        if (!videoCache.allowCellular && await videoCache.isMetered()) {
+        if (!store.imagePrefetchCellular && await videoCache.isMetered()) {
           debugPrint('skip, 蜂窝网络跳过媒体预取, articles: $articles');
           return;
         }
@@ -192,10 +211,21 @@ class MediaPrefetch {
           );
           for (final b in blocks) {
             if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
-              if (_enqueueImage(b.imageUrl)) images++;
+              if (_enqueueImage(
+                b.imageUrl,
+                allowMetered: store.imagePrefetchCellular,
+              )) {
+                images++;
+              }
             } else if (b.kind == BlockKind.video && b.video != null) {
               final poster = b.video!.posterUrl;
-              if (poster.isNotEmpty && _enqueueImage(poster)) images++;
+              if (poster.isNotEmpty &&
+                  _enqueueImage(
+                    poster,
+                    allowMetered: store.imagePrefetchCellular,
+                  )) {
+                images++;
+              }
             }
           }
         }
@@ -211,7 +241,11 @@ class MediaPrefetch {
     }
   }
 
-  bool _enqueueImage(String rawUrl, {String trigger = 'prefetch'}) {
+  bool _enqueueImage(
+    String rawUrl, {
+    String trigger = 'prefetch',
+    bool allowMetered = false,
+  }) {
     final url = resolveImageTierUrl(rawUrl, RssImageTier.display);
     if (!url.startsWith('http')) return false;
     if (imageDiskCache.filePathFor(url) != null) return false;
@@ -219,6 +253,7 @@ class MediaPrefetch {
       url,
       headers: imageRequestHeaders(url),
       trigger: trigger,
+      allowMetered: allowMetered,
     );
     return true;
   }
@@ -256,7 +291,7 @@ class MediaPrefetch {
       _videoAttempted.add(key);
       return false;
     }
-    if (!videoCache.allowCellular && await videoCache.isMetered()) {
+    if (!store.videoPrefetchCellular && await videoCache.isMetered()) {
       debugPrint('skip, 蜂窝网络跳过视频取流, key: $key');
       return false;
     }
@@ -276,7 +311,12 @@ class MediaPrefetch {
           'durationMs: ${spec.durationMs}, sizeBytes: ${spec.sizeBytes}',
         );
       } else if (spec != null) {
-        videoCache.enqueue(spec.withTrigger('prefetch'));
+        videoCache.enqueue(
+          spec.withTrigger(
+            'prefetch',
+            allowMetered: store.videoPrefetchCellular,
+          ),
+        );
       }
       _videoAttempted.add(key);
       _failStreak.remove(source);
