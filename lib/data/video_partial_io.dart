@@ -140,7 +140,7 @@ class VideoPartialCache {
       ..addAll(merged);
     await _indexFile(e.hash).writeAsString(
       jsonEncode({
-        'v': 1,
+        'v': 2,
         'key': e.videoKey,
         'quality': e.quality,
         'dash': false,

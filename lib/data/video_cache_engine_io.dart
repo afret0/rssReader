@@ -48,6 +48,7 @@ class VideoCache {
   final _hitLogged = <String>{};
   Future<Directory>? _dir;
   int _epoch = 0;
+  bool _legacyDouyinSwept = false;
   bool lastMetered = false;
 
   set client(http.Client? client) {
@@ -70,6 +71,10 @@ class VideoCache {
       videoPartial.useDir(dir);
       videoPartial.client = _client;
       videoPartial.meteredProbe = isMetered;
+      if (!_legacyDouyinSwept) {
+        _legacyDouyinSwept = true;
+        await _sweepLegacyDouyin(dir);
+      }
       return dir;
     } catch (e) {
       _dir = null;
@@ -181,6 +186,35 @@ class VideoCache {
             ),
       ],
     );
+  }
+
+  Future<void> _sweepLegacyDouyin(Directory dir) async {
+    final hashes = <String>[];
+    try {
+      await for (final f in dir.list()) {
+        if (f is! File) continue;
+        final name = f.uri.pathSegments.last;
+        if (!name.startsWith('vc_') || !name.endsWith('.json')) continue;
+        try {
+          final raw = jsonDecode(await f.readAsString());
+          if (raw is! Map) continue;
+          if (videoSourceOf('${raw['key']}') != 'douyin') continue;
+          if ((raw['v'] as int? ?? 1) >= 2) continue;
+          hashes.add(name.substring(3, name.length - 5));
+        } catch (_) {
+          continue;
+        }
+      }
+      for (final hash in hashes) {
+        await _deleteHash(dir, hash, partial: true);
+        _ready.remove(hash);
+      }
+      if (hashes.isNotEmpty) {
+        debugPrint('done, 清理抖音 dash 时代无声旧缓存, count: ${hashes.length}');
+      }
+    } catch (e) {
+      debugPrint('fail, 清理抖音无声旧缓存失败, swept: ${hashes.length}, err: $e');
+    }
   }
 
   Future<void> _touch(Directory dir, _CacheEntry entry) async {
@@ -311,7 +345,7 @@ class VideoCache {
       }
       await File('${dir.path}/${_sidecarName(hash)}').writeAsString(
         jsonEncode({
-          'v': 1,
+          'v': 2,
           'key': spec.videoKey,
           'quality': spec.quality,
           'dash': template != null,

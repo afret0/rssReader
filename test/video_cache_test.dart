@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -310,5 +311,54 @@ void main() {
     await cache.clear();
     expect(await cache.bytes(), 0);
     expect(await cache.lookup('weibo:multi'), isNull);
+  });
+
+  test('legacy douyin cache is swept and fresh downloads mark v2', () async {
+    void seed(String key, int quality, int v, {bool partial = false}) {
+      final hash = VideoCache.hashOf(key, quality);
+      File('${tmp.path}/vc_$hash.mp4').writeAsBytesSync(List.filled(64, 9));
+      File('${tmp.path}/vc_$hash.json').writeAsStringSync(
+        jsonEncode({
+          'v': v,
+          'key': key,
+          'quality': quality,
+          'dash': false,
+          'roles': [videoCacheRoleMedia],
+          if (partial) ...{
+            'partial': true,
+            'total': 64,
+            'ranges': [
+              [0, 63],
+            ],
+          },
+          'qualities': [],
+        }),
+      );
+    }
+
+    seed('douyin:legacy', 0, 1);
+    seed('douyin:partial', 0, 1, partial: true);
+    seed('douyin:fresh', 0, 2);
+    seed('weibo:old', 720, 1);
+    final cache = cacheWith(
+      (req) async => http.Response.bytes(List.filled(128, 5), 200),
+    );
+    expect(await cache.lookup('douyin:legacy', quality: 0), isNull);
+    final legacy = VideoCache.hashOf('douyin:legacy', 0);
+    expect(File('${tmp.path}/vc_$legacy.mp4').existsSync(), isFalse);
+    expect(File('${tmp.path}/vc_$legacy.json').existsSync(), isFalse);
+    final partial = VideoCache.hashOf('douyin:partial', 0);
+    expect(File('${tmp.path}/vc_$partial.mp4').existsSync(), isFalse);
+    expect(File('${tmp.path}/vc_$partial.json').existsSync(), isFalse);
+    expect(await cache.lookup('douyin:fresh', quality: 0), isNotNull);
+    expect(await cache.lookup('weibo:old', quality: 720), isNotNull);
+    cache.enqueue(_media('douyin:legacy', quality: 0));
+    await cache.idle();
+    expect(await cache.lookup('douyin:legacy', quality: 0), isNotNull);
+    final raw =
+        jsonDecode(File('${tmp.path}/vc_$legacy.json').readAsStringSync())
+            as Map;
+    expect(raw['v'], 2);
+    expect(File('${tmp.path}/vc_$legacy.mp4').lengthSync(), 128);
   });
 }
