@@ -1661,6 +1661,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 videos: [for (final k in g.at) _blocks[k].video!],
                 capHeight: cap,
                 author: _effectiveItem?.article.author ?? '',
+                feedServerId: _effectiveItem?.feed.serverId ?? 0,
               ),
             ),
           ),
@@ -1701,6 +1702,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   videos: [for (var k = i; k < j; k++) _blocks[k].video!],
                   capHeight: cap,
                   author: _effectiveItem?.article.author ?? '',
+                  feedServerId: _effectiveItem?.feed.serverId ?? 0,
                 ),
               ),
             ),
@@ -1815,6 +1817,7 @@ class _ReaderPaneState extends State<ReaderPane> {
             ref: video,
             capHeight: MediaQuery.sizeOf(context).height * 0.8,
             author: _effectiveItem?.article.author ?? '',
+            feedServerId: _effectiveItem?.feed.serverId ?? 0,
           ),
         );
       case BlockKind.pre:
@@ -2743,6 +2746,7 @@ class _VideoCarousel extends StatefulWidget {
   final List<RssVideoRef> videos;
   final double capHeight;
   final String author;
+  final int feedServerId;
   const _VideoCarousel({
     super.key,
     required this.store,
@@ -2750,6 +2754,7 @@ class _VideoCarousel extends StatefulWidget {
     required this.videos,
     required this.capHeight,
     this.author = '',
+    this.feedServerId = 0,
   });
 
   @override
@@ -2956,6 +2961,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   active: i == _index,
                                   resizable: false,
                                   author: widget.author,
+                                  feedServerId: widget.feedServerId,
                                   onNatural: (s) {
                                     if (!mounted) return;
                                     final old = _natural[i];

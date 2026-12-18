@@ -5,6 +5,7 @@ import 'video_kernel.dart';
 export 'video_kernel.dart' show videoGainSupported;
 
 const videoVolumeMax = 3.0;
+const videoVolumeDefault = 1.0;
 
 typedef VideoGainApplier =
     Future<void> Function(VideoPlayerController controller, double gain);

@@ -1184,4 +1184,93 @@ void main() {
     store2.dispose();
     await db.close();
   });
+
+  test('feed volume sync: local records upload beside remote authors', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 1000});
+    await db.writeSetting(
+      AuthorVolumeSync.feedVolumesKey,
+      jsonEncode({'7': 1.8}),
+    );
+    await db.writeSetting(
+      AuthorVolumeSync.feedStampsKey,
+      jsonEncode({'7': now - 500}),
+    );
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'B': {'g': 0.8, 't': now - 2000}},
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final register = volRegister(bucket);
+    expect((register['a'] as Map).keys.toSet(), {'A', 'B'});
+    expect((register['f'] as Map)['7'], {'g': 1.8, 't': now - 500});
+    await db.close();
+  });
+
+  test('feed volume sync: newer remote applies with callback', () async {
+    final db = await volDb({}, {});
+    await db.writeSetting(
+      AuthorVolumeSync.feedVolumesKey,
+      jsonEncode({'7': 1.2}),
+    );
+    await db.writeSetting(
+      AuthorVolumeSync.feedStampsKey,
+      jsonEncode({'7': now - 5000}),
+    );
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'f': {'7': {'g': 2.2, 't': now}},
+      'device': 'dev-b',
+    });
+    Map<String, double>? appliedV;
+    Map<String, int>? appliedT;
+    await AuthorVolumeSync(db, onFeedApplied: (v, t) async {
+      appliedV = v;
+      appliedT = t;
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.feedVolumesKey),
+        label: '源',
+      ),
+      {'7': 2.2},
+    );
+    expect(appliedV, {'7': 2.2});
+    expect(appliedT, {'7': now});
+    await db.close();
+  });
+
+  test('feed volume store records survive restart, clamp, author wins', () async {
+    final db = await newDb();
+    final store = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store.init();
+    await store.setVideoVolume(2.5, feedServerId: 7);
+    await store.setVideoVolume(0, feedServerId: 7);
+    expect(store.feedVolume(7), 2.5);
+    expect(store.rememberedVolume(feedServerId: 7), 2.5);
+    await store.setVideoVolume(1.4, author: 'A');
+    expect(store.rememberedVolume(author: 'A', feedServerId: 7), 1.4);
+    expect(store.rememberedVolume(feedServerId: 7), 2.5);
+    expect(store.rememberedVolume(author: 'Z', feedServerId: 9), isNull);
+    expect(store.feedVolume(0), isNull);
+    final store2 = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store2.init();
+    expect(store2.feedVolume(7), 2.5);
+    expect(store2.feedVolumesAt['7'], isNotNull);
+    await store2.applySyncedFeedVolumes({'7': 9.0}, {'7': now});
+    expect(store2.feedVolume(7), 3.0);
+    store.dispose();
+    store2.dispose();
+    await db.close();
+  });
 }

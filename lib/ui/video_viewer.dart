@@ -38,6 +38,7 @@ class VideoSession extends ChangeNotifier {
   final AppStore store;
   final RssVideoRef ref;
   final String volumeAuthor;
+  final int volumeFeedId;
   VideoPlayerController? controller;
   VideoStream? stream;
   bool starting = false;
@@ -100,18 +101,26 @@ class VideoSession extends ChangeNotifier {
     return lastPosition;
   }
 
-  VideoSession(this.store, this.ref, {this.volumeAuthor = ''}) {
+  VideoSession(
+    this.store,
+    this.ref, {
+    this.volumeAuthor = '',
+    this.volumeFeedId = 0,
+  }) {
     _sessions.add(this);
   }
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
-  double get _startVolume =>
-      store.authorVolume(volumeAuthor) ?? store.videoVolume;
+  double? get _rememberedVolume => store.rememberedVolume(
+    author: volumeAuthor,
+    feedServerId: volumeFeedId,
+  );
 
-  void _adoptAuthorVolume() {
-    final v = store.authorVolume(volumeAuthor);
-    if (v == null) return;
+  double get _startVolume => _rememberedVolume ?? videoVolumeDefault;
+
+  void _adoptVolume() {
+    final v = _startVolume;
     if (v != store.videoVolume) unawaited(store.setVideoVolume(v));
     final c = controller;
     if (c != null && c.value.isInitialized && _appliedGain != v) {
@@ -121,7 +130,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> boot() async {
-    _adoptAuthorVolume();
+    _adoptVolume();
     final live = controller;
     if (live != null && live.value.isInitialized && !hasError) {
       _playingIntent = true;
@@ -137,7 +146,7 @@ class VideoSession extends ChangeNotifier {
       await run;
       final c = controller;
       if (c != null && c.value.isInitialized) {
-        _adoptAuthorVolume();
+        _adoptVolume();
         _playingIntent = true;
         userPaused = false;
         autoPaused = false;
@@ -427,7 +436,7 @@ class VideoSession extends ChangeNotifier {
       userPaused = true;
       unawaited(pauseVideoNow(c));
     } else {
-      _adoptAuthorVolume();
+      _adoptVolume();
       _playingIntent = true;
       userPaused = false;
       autoPaused = false;
@@ -440,7 +449,7 @@ class VideoSession extends ChangeNotifier {
   void autoplayResume() {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    _adoptAuthorVolume();
+    _adoptVolume();
     _playingIntent = true;
     autoPaused = false;
     claimPlayback();
@@ -467,7 +476,13 @@ class VideoSession extends ChangeNotifier {
 
   void setVolume(double v) {
     final volume = v.clamp(0.0, videoVolumeMax);
-    unawaited(store.setVideoVolume(volume, author: volumeAuthor));
+    unawaited(
+      store.setVideoVolume(
+        volume,
+        author: volumeAuthor,
+        feedServerId: volumeFeedId,
+      ),
+    );
     final c = controller;
     if (c != null && c.value.isInitialized) {
       _appliedGain = volume;
@@ -476,7 +491,11 @@ class VideoSession extends ChangeNotifier {
   }
 
   void toggleMute() {
-    setVolume(store.videoVolume > 0 ? 0 : store.videoLastVolume);
+    setVolume(
+      store.videoVolume > 0
+          ? 0
+          : (_rememberedVolume ?? store.videoLastVolume),
+    );
   }
 
   void release() {
@@ -503,6 +522,7 @@ class VideoBlock extends StatefulWidget {
   final bool active;
   final bool resizable;
   final String author;
+  final int feedServerId;
   final void Function(Size size)? onNatural;
   const VideoBlock({
     super.key,
@@ -512,6 +532,7 @@ class VideoBlock extends StatefulWidget {
     this.active = true,
     this.resizable = true,
     this.author = '',
+    this.feedServerId = 0,
     this.onNatural,
   });
 
@@ -525,6 +546,7 @@ class _VideoBlockState extends State<VideoBlock>
     widget.store,
     widget.ref,
     volumeAuthor: widget.author,
+    volumeFeedId: widget.feedServerId,
   );
   Size? _posterNatural;
   String? _biliCover;

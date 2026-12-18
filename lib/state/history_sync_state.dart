@@ -13,6 +13,7 @@ class HistorySyncState extends ChangeNotifier {
   Future<void> Function(String cookie, int updatedAt)? onWeiboCookie;
   Future<void> Function(String config, int updatedAt)? onMinifluxConfig;
   AuthorVolumeApply? onAuthorVolumes;
+  AuthorVolumeApply? onFeedVolumes;
 
   static const providerKey = 'sync.provider';
   static const s3EndpointKey = 'sync.s3.endpoint';
@@ -189,8 +190,11 @@ class HistorySyncState extends ChangeNotifier {
         onWeiboCookie: onWeiboCookie,
         onMinifluxConfig: onMinifluxConfig,
       ).sync(client, device: device);
-      await AuthorVolumeSync(db, onApplied: onAuthorVolumes)
-          .sync(client, device: device);
+      await AuthorVolumeSync(
+        db,
+        onApplied: onAuthorVolumes,
+        onFeedApplied: onFeedVolumes,
+      ).sync(client, device: device);
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';
       await db.writeSetting(lastOkAtKey, '$lastOkAt');

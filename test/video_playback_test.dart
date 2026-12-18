@@ -1206,6 +1206,7 @@ void main() {
           id: 'f1',
           url: 'https://f.example/feed',
           title: const Value('F'),
+          serverId: const Value(7),
           createAt: 1,
         ),
       );
@@ -3060,7 +3061,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('boot and quality switch apply persisted volume', (
+    testWidgets('boot and quality switch apply remembered source volume', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3071,7 +3072,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(0.3);
+      await store.setVideoVolume(0.3, feedServerId: 7);
       final session = VideoSession(
         store,
         const RssVideoRef(
@@ -3079,6 +3080,7 @@ void main() {
           id: 'Ru4TwcDrj',
           pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
         ),
+        volumeFeedId: 7,
       );
       await session.boot();
       expect(fakePlatform.volumes, contains((1, 0.3)));
@@ -3189,6 +3191,147 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('unremembered source boots at 100% after another was boosted', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(2.5, author: 'A');
+      expect(store.videoVolume, 2.5);
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'Ru4TwcDrj',
+        pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        ref,
+        volumeAuthor: 'B',
+        volumeFeedId: 7,
+      );
+      await session.boot();
+      await tester.pump();
+      expect(fakePlatform.volumes, contains((1, 1.0)));
+      expect(store.videoVolume, 1.0);
+      expect(videoVolumeNotifier.value, 1.0);
+      expect(store.authorVolume('B'), isNull);
+      expect(store.feedVolume(7), isNull);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('author-less source remembers volume per feed', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gains = <double>[];
+      videoGainApplierOverride = (c, gain) async => gains.add(gain);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'Ru4TwcDrj',
+        pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(store, ref, volumeFeedId: 7);
+      await session.boot();
+      expect(gains.last, 1.0);
+      session.setVolume(1.8);
+      await tester.pump();
+      expect(gains.last, 1.8);
+      expect(store.feedVolume(7), 1.8);
+      expect(store.feedVolumesAt['7'], isNotNull);
+      expect(store.authorVolumes, isEmpty);
+      session.toggleMute();
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      expect(store.feedVolume(7), 1.8);
+      session.toggleMute();
+      await tester.pump();
+      expect(store.videoVolume, 1.8);
+      session.release();
+
+      final store2 = AppStore(
+        store.db,
+        httpClient: MockClient((req) async => _json(_weiboOk)),
+      );
+      await store2.init();
+      expect(store2.feedVolume(7), 1.8);
+      store2.dispose();
+
+      final again = VideoSession(store, ref, volumeFeedId: 7);
+      await again.boot();
+      expect(gains.last, 1.8);
+      again.release();
+      final otherFeed = VideoSession(store, ref, volumeFeedId: 8);
+      await otherFeed.boot();
+      expect(gains.last, 1.0);
+      otherFeed.release();
+      videoGainApplierOverride = null;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('author record wins over feed record, adjust writes author', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gains = <double>[];
+      videoGainApplierOverride = (c, gain) async => gains.add(gain);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(1.2, feedServerId: 7);
+      await store.setVideoVolume(2.0, author: 'A');
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'Ru4TwcDrj',
+        pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        ref,
+        volumeAuthor: 'A',
+        volumeFeedId: 7,
+      );
+      await session.boot();
+      expect(gains.last, 2.0);
+      session.setVolume(2.4);
+      await tester.pump();
+      expect(store.authorVolume('A'), 2.4);
+      expect(store.feedVolume(7), 1.2);
+      session.release();
+      videoGainApplierOverride = null;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('preload keeps global volume, boot adopts author record', (
       tester,
     ) async {
@@ -3237,7 +3380,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(0.4);
+      await store.setVideoVolume(0.4, feedServerId: 7);
       await tester.pumpWidget(
         MaterialApp(
           theme: buildRssTheme(Brightness.dark),
@@ -3521,7 +3664,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(2.5);
+      await store.setVideoVolume(2.5, feedServerId: 7);
       final session = VideoSession(
         store,
         const RssVideoRef(
@@ -3529,6 +3672,7 @@ void main() {
           id: 'Ru4TwcDrj',
           pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
         ),
+        volumeFeedId: 7,
       );
       await session.boot();
       expect(gains, [2.5]);
@@ -3555,7 +3699,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(2.5);
+      await store.setVideoVolume(2.5, feedServerId: 7);
       final session = VideoSession(
         store,
         const RssVideoRef(
@@ -3563,6 +3707,7 @@ void main() {
           id: 'Ru4TwcDrj',
           pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
         ),
+        volumeFeedId: 7,
       );
       await session.boot();
       expect(store.videoVolume, 2.5);
