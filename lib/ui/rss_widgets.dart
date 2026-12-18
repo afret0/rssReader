@@ -55,7 +55,8 @@ Future<void> copyText(BuildContext context, String text) async {
 }
 
 class RssIconButton extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
+  final Widget? iconWidget;
   final String label;
   final VoidCallback? onPressed;
   final bool selected;
@@ -64,14 +65,15 @@ class RssIconButton extends StatelessWidget {
   final VisualDensity density;
   const RssIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.label,
     required this.onPressed,
     this.selected = false,
     this.size = 18,
     this.minHit = 32,
     this.density = VisualDensity.compact,
-  });
+  }) : assert(icon != null || iconWidget != null);
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +85,7 @@ class RssIconButton extends StatelessWidget {
         button: true,
         label: label,
         child: IconButton(
-          icon: Icon(icon, size: size),
+          icon: iconWidget ?? Icon(icon, size: size),
           onPressed: onPressed,
           isSelected: selected,
           visualDensity: density,

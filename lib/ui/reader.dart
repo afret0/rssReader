@@ -18,6 +18,7 @@ import 'feed_manage_page.dart';
 import 'image_fallback.dart';
 import 'image_viewer.dart';
 import 'reader_boundary.dart';
+import 'rss_icons.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -1329,7 +1330,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-copy-link'),
-                  icon: Icons.link,
+                  iconWidget: const RssGlyphIcon(
+                    RssGlyph.link,
+                    size: _toolbarIconSize,
+                  ),
                   label: '复制文章链接',
                   size: _toolbarIconSize,
                   minHit: _toolbarHit,
@@ -1340,9 +1344,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-toggle-read'),
-                  icon: article.isRead
-                      ? Icons.circle_outlined
-                      : Icons.check_circle_outline,
+                  iconWidget: RssGlyphIcon(
+                    article.isRead ? RssGlyph.circleDot : RssGlyph.circleCheck,
+                    size: _toolbarIconSize,
+                  ),
                   label: article.isRead ? '标为未读' : '标为已读',
                   size: _toolbarIconSize,
                   minHit: _toolbarHit,
@@ -1351,7 +1356,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-toggle-star'),
-                  icon: article.starred ? Icons.star : Icons.star_outline,
+                  iconWidget: RssGlyphIcon(
+                    article.starred ? RssGlyph.starFilled : RssGlyph.star,
+                    size: _toolbarIconSize,
+                  ),
                   label: article.starred ? '取消收藏' : '收藏',
                   selected: article.starred,
                   size: _toolbarIconSize,

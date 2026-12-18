@@ -12,6 +12,7 @@ import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/floating_pager.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_icons.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
@@ -1693,19 +1694,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(VerticalReaderPage), findsOneWidget);
 
-    expect(find.byIcon(Icons.star_outline), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.star_outline));
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star), findsOneWidget);
+    await tester.tap(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star));
     await tester.pump();
     await tester.pump();
 
-    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled), findsOneWidget);
     expect((await store.db.articleById('mf-1'))!.starred, true);
     expect(store.items.first.article.starred, true);
 
-    await tester.tap(find.byIcon(Icons.star));
+    await tester.tap(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled));
     await tester.pump();
     await tester.pump();
-    expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star), findsOneWidget);
     expect((await store.db.articleById('mf-1'))!.starred, false);
 
     store.dispose();
@@ -2060,12 +2061,15 @@ void main() {
     expect(store.selectedArticleId, 'mf-$a1');
 
     Finder page(String id) => find.byKey(ValueKey(id), skipOffstage: false);
-    Finder toggle(String id, IconData icon) => find.descendant(
+    Finder toggle(String id, RssGlyph glyph) => find.descendant(
       of: page(id),
-      matching: find.byIcon(icon, skipOffstage: false),
+      matching: find.byWidgetPredicate(
+        (w) => w is RssGlyphIcon && w.glyph == glyph,
+        skipOffstage: false,
+      ),
       skipOffstage: false,
     );
-    expect(toggle('mf-$a2', Icons.check_circle_outline), findsOneWidget);
+    expect(toggle('mf-$a2', RssGlyph.circleCheck), findsOneWidget);
 
     server.entries[a2]!['status'] = 'read';
     server.entries[a2]!['changed_at'] =
@@ -2084,8 +2088,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(toggle('mf-$a2', Icons.check_circle_outline), findsNothing);
-    expect(toggle('mf-$a2', Icons.circle_outlined), findsOneWidget);
+    expect(toggle('mf-$a2', RssGlyph.circleCheck), findsNothing);
+    expect(toggle('mf-$a2', RssGlyph.circleDot), findsOneWidget);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

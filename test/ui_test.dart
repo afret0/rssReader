@@ -13,6 +13,7 @@ import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/article_list.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_icons.dart';
 import 'package:rss_reader/ui/rss_widgets.dart';
 import 'package:rss_reader/ui/sidebar.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -1067,7 +1068,7 @@ void main() {
     final reader = find.byType(ReaderPane);
     final starFilled = find.descendant(
       of: reader,
-      matching: find.byIcon(Icons.star),
+      matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled),
     );
     expect(starFilled, findsOneWidget);
     final readToggle = find.descendant(
@@ -1099,7 +1100,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.star_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star),
       ),
       findsOneWidget,
     );
@@ -1225,7 +1226,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.check_circle_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.circleCheck),
       ),
       findsNothing,
     );
@@ -1240,7 +1241,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.check_circle_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.circleCheck),
       ),
       findsOneWidget,
     );
