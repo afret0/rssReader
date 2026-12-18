@@ -867,6 +867,9 @@ typedef _PaneSnapshot = ({
 });
 
 class _ReaderPaneState extends State<ReaderPane> {
+  static const double _toolbarIconSize = 24;
+  static const double _toolbarHit = 48;
+
   late final ScrollController _scroll =
       widget.scrollController ?? ScrollController();
   final _holder = LinkCursorHolder();
@@ -1321,6 +1324,38 @@ class _ReaderPaneState extends State<ReaderPane> {
                     onTap: () => _openFeedList(selected.feed),
                   ),
                 ),
+                RssIconButton(
+                  key: const Key('reader-copy-link'),
+                  icon: Icons.link,
+                  label: '复制文章链接',
+                  size: _toolbarIconSize,
+                  minHit: _toolbarHit,
+                  density: VisualDensity.standard,
+                  onPressed: article.link.isEmpty
+                      ? null
+                      : () => copyText(context, article.link),
+                ),
+                RssIconButton(
+                  key: const Key('reader-toggle-read'),
+                  icon: article.isRead
+                      ? Icons.circle_outlined
+                      : Icons.check_circle_outline,
+                  label: article.isRead ? '标为未读' : '标为已读',
+                  size: _toolbarIconSize,
+                  minHit: _toolbarHit,
+                  density: VisualDensity.standard,
+                  onPressed: () => store.toggleRead(article.id),
+                ),
+                RssIconButton(
+                  key: const Key('reader-toggle-star'),
+                  icon: article.starred ? Icons.star : Icons.star_outline,
+                  label: article.starred ? '取消收藏' : '收藏',
+                  selected: article.starred,
+                  size: _toolbarIconSize,
+                  minHit: _toolbarHit,
+                  density: VisualDensity.standard,
+                  onPressed: () => store.toggleStar(article.id),
+                ),
                 if (hasTruncationMarker(article.plainLower)) ...[
                   if (_fetchingFull)
                     const Padding(
@@ -1333,31 +1368,15 @@ class _ReaderPaneState extends State<ReaderPane> {
                     )
                   else
                     RssIconButton(
+                      key: const Key('reader-fetch-full'),
                       icon: Icons.article_outlined,
                       label: '获取全文',
+                      size: _toolbarIconSize,
+                      minHit: _toolbarHit,
+                      density: VisualDensity.standard,
                       onPressed: () => _fetchFull(article.id),
                     ),
                 ],
-                RssIconButton(
-                  icon: article.isRead
-                      ? Icons.mark_email_unread_outlined
-                      : Icons.mark_email_read_outlined,
-                  label: article.isRead ? '标为未读' : '标为已读',
-                  onPressed: () => store.toggleRead(article.id),
-                ),
-                RssIconButton(
-                  icon: article.starred ? Icons.star : Icons.star_outline,
-                  label: article.starred ? '取消收藏' : '收藏',
-                  selected: article.starred,
-                  onPressed: () => store.toggleStar(article.id),
-                ),
-                RssIconButton(
-                  icon: Icons.open_in_new,
-                  label: '打开原文',
-                  onPressed: article.link.isEmpty
-                      ? null
-                      : () => _openLink(article.link),
-                ),
               ],
             ),
           ),
@@ -1554,9 +1573,109 @@ class _ReaderPaneState extends State<ReaderPane> {
     return _bodyCache = _bodyChildren(t, articleId);
   }
 
+  bool get _mediaOnlyArticle {
+    var media = 0;
+    for (final b in _blocks) {
+      if (b.kind == BlockKind.image || b.kind == BlockKind.video) {
+        media++;
+        continue;
+      }
+      if (b.kind == BlockKind.hr) continue;
+      if (b.plainText.trim().isNotEmpty) return false;
+    }
+    return media >= 2;
+  }
+
+  List<Widget> _mergedMediaChildren(
+    RssTokens t,
+    String articleId,
+    double cap,
+    List<RssImageRef> refs,
+  ) {
+    final images = <int>[];
+    final videos = <int>[];
+    for (var i = 0; i < _blocks.length; i++) {
+      if (_blocks[i].kind == BlockKind.image) images.add(i);
+      if (_blocks[i].kind == BlockKind.video) videos.add(i);
+    }
+    final groups = <({bool image, List<int> at})>[
+      if (images.isNotEmpty) (image: true, at: images),
+      if (videos.isNotEmpty) (image: false, at: videos),
+    ]..sort((a, b) => a.at.first.compareTo(b.at.first));
+    final widgets = <Widget>[];
+    for (final g in groups) {
+      final first = g.at.first;
+      if (g.image) {
+        if (g.at.length == 1) {
+          widgets.add(
+            _measure(
+              Padding(
+                key: _paragraphKeys[first],
+                padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+                child: _ImageBlock(
+                  url: _blocks[first].imageUrl,
+                  fullUrl: _blocks[first].imageFullUrl,
+                  tag: refs[0].tag,
+                  capHeight: cap,
+                  onLoaded: _onImageLoaded,
+                  onOpen: (url) => _openLink(url),
+                  onView: () => _openViewer(articleId, 0),
+                ),
+              ),
+            ),
+          );
+        } else {
+          widgets.add(
+            _measure(
+              Padding(
+                key: _paragraphKeys[first],
+                padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+                child: _ImageCarousel(
+                  key: ValueKey('image-carousel:$articleId:merged'),
+                  images: refs,
+                  startIndex: 0,
+                  galleryIndex: _galleryIndex,
+                  capHeight: cap,
+                  onLoaded: _onImageLoaded,
+                  onOpen: (url) => _openLink(url),
+                  onView: (g) => _openViewer(articleId, g),
+                ),
+              ),
+            ),
+          );
+        }
+        continue;
+      }
+      if (g.at.length == 1) {
+        widgets.add(_measure(_blockWidget(t, _blocks[first], first)));
+      } else {
+        widgets.add(
+          _measure(
+            Padding(
+              key: _paragraphKeys[first],
+              padding: const EdgeInsets.symmetric(vertical: RssSpacing.md),
+              child: _VideoCarousel(
+                key: ValueKey('video-carousel:$articleId:merged'),
+                store: store,
+                articleId: articleId,
+                videos: [for (final k in g.at) _blocks[k].video!],
+                capHeight: cap,
+                author: _effectiveItem?.article.author ?? '',
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    return [for (final w in widgets) RepaintBoundary(child: w)];
+  }
+
   List<Widget> _bodyChildren(RssTokens t, String articleId) {
     final cap = MediaQuery.sizeOf(context).height * 0.8;
     final refs = _imageRefs(articleId);
+    if (_mediaOnlyArticle) {
+      return _mergedMediaChildren(t, articleId, cap, refs);
+    }
     final widgets = <Widget>[];
     var globalImage = 0;
     var i = 0;
@@ -2109,6 +2228,7 @@ class _ImageCarousel extends StatefulWidget {
   final void Function(String url) onOpen;
   final void Function(int globalIndex) onView;
   const _ImageCarousel({
+    super.key,
     required this.images,
     required this.startIndex,
     required this.galleryIndex,

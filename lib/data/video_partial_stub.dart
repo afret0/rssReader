@@ -5,6 +5,12 @@ import 'package:http/http.dart' as http;
 import 'video_cache.dart';
 
 class VideoPartialCache {
+  static const windowBytes = 4 * 1024 * 1024;
+  static const chunkBytes = 256 * 1024;
+  static const upstreamTimeout = Duration(seconds: 20);
+  static const rangeAttempts = 3;
+  static const rangeRetryGap = Duration(milliseconds: 250);
+
   Future<bool> Function()? meteredProbe;
 
   set client(http.Client? client) {}

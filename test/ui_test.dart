@@ -1072,19 +1072,23 @@ void main() {
     expect(starFilled, findsOneWidget);
     final readToggle = find.descendant(
       of: reader,
-      matching: find.byIcon(Icons.mark_email_unread_outlined),
+      matching: find.byKey(const Key('reader-toggle-read')),
     );
-    final openOriginal = find.descendant(
+    final copyLink = find.descendant(
       of: reader,
-      matching: find.byIcon(Icons.open_in_new),
+      matching: find.byKey(const Key('reader-copy-link')),
+    );
+    expect(
+      find.descendant(of: reader, matching: find.byIcon(Icons.open_in_new)),
+      findsNothing,
     );
     expect(
       tester.getCenter(starFilled).dx,
       greaterThan(tester.getCenter(readToggle).dx),
     );
     expect(
-      tester.getCenter(starFilled).dx,
-      lessThan(tester.getCenter(openOriginal).dx),
+      tester.getCenter(readToggle).dx,
+      greaterThan(tester.getCenter(copyLink).dx),
     );
 
     await tester.tap(starFilled);
@@ -1173,6 +1177,80 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
   }
+
+  testWidgets('reader toolbar copies the article link and toggles read state', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store, link: 'https://example.com/post/1');
+    final copied = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await store.openArticle('mf-11');
+    await tester.pump();
+
+    final reader = find.byType(ReaderPane);
+    await tester.tap(
+      find.descendant(
+        of: reader,
+        matching: find.byKey(const Key('reader-copy-link')),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(copied, ['https://example.com/post/1']);
+    expect(find.text('已复制'), findsOneWidget);
+
+    expect(
+      tester.getSize(
+        find.descendant(
+          of: reader,
+          matching: find.byKey(const Key('reader-copy-link')),
+        ),
+      ),
+      const Size(48, 48),
+    );
+    expect(
+      find.descendant(
+        of: reader,
+        matching: find.byIcon(Icons.check_circle_outline),
+      ),
+      findsNothing,
+    );
+    await tester.tap(
+      find.descendant(
+        of: reader,
+        matching: find.byKey(const Key('reader-toggle-read')),
+      ),
+    );
+    await tester.pump();
+    expect((await store.db.articleById('mf-11'))!.isRead, false);
+    expect(
+      find.descendant(
+        of: reader,
+        matching: find.byIcon(Icons.check_circle_outline),
+      ),
+      findsOneWidget,
+    );
+
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 
   testWidgets('system back walks scope history then exits app', (tester) async {
     tester.view.physicalSize = const Size(400, 800);

@@ -41,6 +41,8 @@ class VideoPartialCache {
   static const windowBytes = 4 * 1024 * 1024;
   static const chunkBytes = 256 * 1024;
   static const upstreamTimeout = Duration(seconds: 20);
+  static const rangeAttempts = 3;
+  static const rangeRetryGap = Duration(milliseconds: 250);
 
   http.Client? _client;
   http.Client? _own;
@@ -175,52 +177,73 @@ class VideoPartialCache {
   Future<void> _fetchRange(_PartialEntry e, int start, int end) async {
     Object? last;
     for (final url in e.urls) {
-      try {
-        final req = http.Request('GET', Uri.parse(url))
-          ..headers.addAll(e.headers)
-          ..headers[HttpHeaders.rangeHeader] = 'bytes=$start-$end';
-        final resp = await _http.send(req).timeout(upstreamTimeout);
-        if (resp.statusCode != 206 && resp.statusCode != 200) {
-          await resp.stream.drain<void>();
-          last = 'HTTP ${resp.statusCode}';
-          continue;
-        }
-        final total = _totalOf(resp.headers['content-range']) ??
-            (resp.statusCode == 200 ? resp.contentLength : null);
-        if (total != null && total > 0) e.total = total;
-        final file = _dataFile(e.hash);
-        if (!await file.exists()) await file.create();
-        final raf = await file.open(mode: FileMode.append);
-        var pos = resp.statusCode == 200 ? 0 : start;
-        try {
-          await for (final chunk in resp.stream.timeout(upstreamTimeout)) {
-            await raf.setPosition(pos);
-            await raf.writeFrom(chunk);
-            pos += chunk.length;
-          }
-        } finally {
-          await raf.close();
-        }
-        if (pos <= (resp.statusCode == 200 ? 0 : start)) {
-          last = 'empty body';
-          continue;
-        }
-        final from = resp.statusCode == 200 ? 0 : start;
-        e.ranges.add([from, pos - 1]);
-        await _persist(e);
-        trafficLog.add(
-          source: videoSourceOf(e.videoKey),
-          kind: 'video',
-          trigger: e.trigger,
-          bytes: pos - from,
-          metered: await (meteredProbe?.call() ?? Future.value(false)),
+      for (var attempt = 1; attempt <= rangeAttempts; attempt++) {
+        final retry = await _tryRange(e, url, start, end);
+        if (retry == null) return;
+        last = retry.err;
+        if (!retry.retryable || attempt == rangeAttempts) break;
+        debugPrint(
+          'skip, 分段取流重试, key: ${e.videoKey}, range: $start-$end, '
+          'attempt: $attempt/$rangeAttempts, err: ${retry.err}',
         );
-        return;
-      } catch (err) {
-        last = err;
+        await Future<void>.delayed(rangeRetryGap * attempt);
       }
     }
     throw VideoCacheException('range fetch failed: $last');
+  }
+
+  Future<({Object err, bool retryable})?> _tryRange(
+    _PartialEntry e,
+    String url,
+    int start,
+    int end,
+  ) async {
+    try {
+      final req = http.Request('GET', Uri.parse(url))
+        ..headers.addAll(e.headers)
+        ..headers[HttpHeaders.rangeHeader] = 'bytes=$start-$end';
+      final resp = await _http.send(req).timeout(upstreamTimeout);
+      if (resp.statusCode != 206 && resp.statusCode != 200) {
+        await resp.stream.drain<void>();
+        final code = resp.statusCode;
+        return (
+          err: 'HTTP $code',
+          retryable: code != 404 && code != 410 && code != 401,
+        );
+      }
+      final total = _totalOf(resp.headers['content-range']) ??
+          (resp.statusCode == 200 ? resp.contentLength : null);
+      if (total != null && total > 0) e.total = total;
+      final file = _dataFile(e.hash);
+      if (!await file.exists()) await file.create();
+      final raf = await file.open(mode: FileMode.append);
+      var pos = resp.statusCode == 200 ? 0 : start;
+      try {
+        await for (final chunk in resp.stream.timeout(upstreamTimeout)) {
+          await raf.setPosition(pos);
+          await raf.writeFrom(chunk);
+          pos += chunk.length;
+        }
+      } finally {
+        await raf.close();
+      }
+      if (pos <= (resp.statusCode == 200 ? 0 : start)) {
+        return (err: 'empty body', retryable: true);
+      }
+      final from = resp.statusCode == 200 ? 0 : start;
+      e.ranges.add([from, pos - 1]);
+      await _persist(e);
+      trafficLog.add(
+        source: videoSourceOf(e.videoKey),
+        kind: 'video',
+        trigger: e.trigger,
+        bytes: pos - from,
+        metered: await (meteredProbe?.call() ?? Future.value(false)),
+      );
+      return null;
+    } catch (err) {
+      return (err: err, retryable: true);
+    }
   }
 
   static int? _totalOf(String? contentRange) {

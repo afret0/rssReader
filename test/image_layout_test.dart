@@ -1583,6 +1583,74 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('media-only article merges images and videos into two carousels', (
+    tester,
+  ) async {
+    const video =
+        '<video poster="https://example.com/p.jpg">'
+        '<source src="https://f.video.weibocdn.com/v1.mp4"/></video>';
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/>$video'
+      '<img src="https://x.example/b.jpg"/>',
+      link: 'https://weibo.com/1835110811/Ru4TwcDrj',
+    );
+    await _pumpReader(tester, store);
+    final images = find.byKey(const ValueKey('image-carousel:mf-11:merged'));
+    expect(images, findsOneWidget);
+    expect(find.byType(VideoBlock), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
+    expect(
+      tester.getTopLeft(images).dy,
+      lessThan(tester.getTopLeft(find.byType(VideoBlock)).dy),
+    );
+    await _teardown(tester, store);
+  });
+
+  testWidgets('media-only merge keeps first-appearance order with videos first', (
+    tester,
+  ) async {
+    const v1 =
+        '<video poster="https://example.com/p1.jpg">'
+        '<source src="https://f.video.weibocdn.com/v1.mp4"/></video>';
+    const v2 =
+        '<video poster="https://example.com/p2.jpg">'
+        '<source src="https://f.video.weibocdn.com/v2.mp4"/></video>';
+    final store = await _store();
+    await _seed(
+      store,
+      '$v1<img src="https://x.example/a.jpg"/>$v2'
+      '<img src="https://x.example/b.jpg"/>',
+      link: 'https://weibo.com/1835110811/Ru4TwcDrj',
+    );
+    await _pumpReader(tester, store);
+    final videos = find.byKey(const ValueKey('video-carousel:mf-11:merged'));
+    final images = find.byKey(const ValueKey('image-carousel:mf-11:merged'));
+    expect(videos, findsOneWidget);
+    expect(images, findsOneWidget);
+    expect(tester.getTopLeft(videos).dy, lessThan(tester.getTopLeft(images).dy));
+    await _teardown(tester, store);
+  });
+
+  testWidgets('article with text keeps images and videos unmerged', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><p>body text</p>'
+      '<img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    expect(
+      find.byKey(const ValueKey('image-carousel:mf-11:merged')),
+      findsNothing,
+    );
+    expect(find.byType(PageView), findsNothing);
+    await _teardown(tester, store);
+  });
+
   testWidgets('carousel boundary arrow absorbs tap instead of opening viewer', (
     tester,
   ) async {

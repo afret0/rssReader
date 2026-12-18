@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rss_reader/ui/video_progress.dart';
 import 'package:video_player/video_player.dart';
@@ -11,6 +12,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 class _FakePlatform extends VideoPlayerPlatform {
   final _streams = <int, StreamController<VideoEvent>>{};
   final seeks = <(int, Duration)>[];
+  final positions = <int, Duration>{};
   int _next = 0;
 
   @override
@@ -54,7 +56,8 @@ class _FakePlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Future<Duration> getPosition(int playerId) async => Duration.zero;
+  Future<Duration> getPosition(int playerId) async =>
+      positions[playerId] ?? Duration.zero;
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
@@ -64,6 +67,12 @@ class _FakePlatform extends VideoPlayerPlatform {
 
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+
+  void fail(int playerId) {
+    _streams[playerId]?.addError(
+      PlatformException(code: 'VideoError', message: 'cdn 403'),
+    );
+  }
 
   Future<void> closeAll() async {
     for (final c in _streams.values) {
@@ -301,6 +310,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
   });
 
+  testWidgets('long press scrubs proportionally without hitting the thumb', (
+    tester,
+  ) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    await _boot(tester);
+
+    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
+    final gesture = await tester.startGesture(tl + const Offset(200, 14));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(fake.seeks.last.$2, const Duration(seconds: 50));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 190);
+    expect(find.byKey(_bubbleKey), findsOneWidget);
+
+    await gesture.moveBy(const Offset(95, 0));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 75));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 285);
+
+    await gesture.moveBy(const Offset(400, 0));
+    await tester.pump();
+    expect(fake.seeks.last.$2, const Duration(seconds: 100));
+    expect(tester.getSize(find.byKey(_playedKey)).width, 380);
+
+    await gesture.up();
+    await tester.pump();
+    expect(find.byKey(_bubbleKey), findsNothing);
+
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
   testWidgets('touch tap seeks without hover growth', (tester) async {
     final fake = _FakePlatform();
     VideoPlayerPlatform.instance = fake;
@@ -313,6 +354,82 @@ void main() {
     expect(tester.getSize(find.byKey(_barKey)).height, 4);
     expect(find.byKey(_thumbKey), findsNothing);
 
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('played portion paints green and survives a playback error', (
+    tester,
+  ) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    final c = VideoPlayerController.networkUrl(
+      Uri.parse('https://example.com/v.mp4'),
+    );
+    await c.initialize();
+    const boundary = Key('progress-probe');
+
+    Future<void> pump({
+      Duration fallbackPosition = Duration.zero,
+      Duration fallbackDuration = Duration.zero,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: RepaintBoundary(
+                key: boundary,
+                child: SizedBox(
+                  width: 400,
+                  child: RssVideoProgress(
+                    c,
+                    padding: const EdgeInsets.all(10),
+                    fallbackPosition: fallbackPosition,
+                    fallbackDuration: fallbackDuration,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Future<List<int>> pixelAt(double barX) async {
+      final box =
+          tester.renderObject(find.byKey(boundary)) as RenderRepaintBoundary;
+      final bar = tester.getRect(find.byKey(_barKey));
+      final origin = tester.getTopLeft(find.byKey(boundary));
+      late List<int> rgba;
+      await tester.runAsync(() async {
+        final img = await box.toImage();
+        final data = await img.toByteData();
+        final x = (bar.left - origin.dx + barX).round();
+        final y = (bar.center.dy - origin.dy).round();
+        final off = (y * img.width + x) * 4;
+        rgba = data!.buffer.asUint8List().sublist(off, off + 4);
+        img.dispose();
+      });
+      return rgba;
+    }
+
+    await pump();
+    await c.play();
+    fake.positions[1] = const Duration(seconds: 50);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(await pixelAt(100), [147, 198, 169, 255]);
+    expect(await pixelAt(300), isNot([147, 198, 169, 255]));
+
+    fake.fail(1);
+    await tester.pump();
+    await pump(
+      fallbackPosition: const Duration(seconds: 50),
+      fallbackDuration: const Duration(seconds: 100),
+    );
+    expect(await pixelAt(100), [147, 198, 169, 255]);
+
+    await c.pause();
     await fake.closeAll();
     await tester.pump(const Duration(milliseconds: 20));
   });

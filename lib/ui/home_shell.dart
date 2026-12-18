@@ -423,9 +423,9 @@ class _HomeShellState extends State<HomeShell> {
         );
         sidebar -= cutSide;
       }
-      body = Material(
-        color: bgTheme == null ? t.paper : Colors.transparent,
-        child: SafeArea(
+      body = Scaffold(
+        backgroundColor: bgTheme == null ? t.paper : Colors.transparent,
+        body: SafeArea(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

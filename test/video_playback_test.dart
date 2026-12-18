@@ -77,6 +77,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final pausedIds = <int>[];
   final seeks = <(int, Duration)>[];
   final volumes = <(int, double)>[];
+  final speeds = <(int, double)>[];
   final positions = <int, Duration>{};
   Size size = const Size(1280, 720);
   int hangCreates = 0;
@@ -171,7 +172,15 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 
   @override
-  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {
+    speeds.add((playerId, speed));
+  }
+
+  void fail(int playerId) {
+    _streams[playerId]?.addError(
+      PlatformException(code: 'VideoError', message: 'cdn 403'),
+    );
+  }
 
   Future<void> closeAll() async {
     for (final c in _streams.values) {
@@ -585,6 +594,47 @@ void main() {
         'https://www.douyin.com/aweme/v1/play/?file_id=good',
         'https://goodcdn.example/v.mp4',
       ]));
+    });
+
+    test('douyin skips video-only dash lines and keeps audio backups',
+        () async {
+      final seen = <String>[];
+      final resolver = VideoResolver(MockClient((req) async {
+        seen.add(req.url.toString());
+        final u = req.url.toString();
+        if (u.contains('file_id=hd') || u.contains('badcdn')) {
+          if (req.url.host == 'www.douyin.com') {
+            return http.Response('', 302, headers: {
+              'location': 'https://badcdn.example/v.mp4',
+            });
+          }
+          return http.Response('403 Forbidden', 403);
+        }
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://goodcdn.example/v.mp4',
+          });
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=hd',
+          streamUrlL: [
+            'https://www.douyin.com/aweme/v1/play/dash/?file_id=hd',
+            'https://www.douyin.com/aweme/v1/play/?file_id=sd',
+          ],
+        ),
+      );
+      expect(stream.url, 'https://goodcdn.example/v.mp4');
+      expect(seen.where((u) => u.contains('/play/dash/')), isEmpty);
+      final urls = stream.cache!.parts.single.urls;
+      expect(urls.first, 'https://goodcdn.example/v.mp4');
+      expect(urls, contains('https://www.douyin.com/aweme/v1/play/?file_id=sd'));
+      expect(urls.any((u) => u.contains('/play/dash/')), isFalse);
     });
 
     test('douyin resolves relative redirect location against play url',
@@ -2403,6 +2453,166 @@ void main() {
       await tester.pump();
       expect(fakePlatform.pausedIds, contains(1));
       await tester.pump();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('playback error keeps the picture and tap resumes where it was', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.fail(1);
+      await tester.pump();
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(VideoBlock),
+          matching: find.byType(RssFallbackImage),
+        ),
+        findsNothing,
+      );
+
+      fakePlatform.createdSources.clear();
+      fakePlatform.seeks.clear();
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      await tester.tapAt(
+        Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.seeks.last.$2, const Duration(seconds: 12));
+      expect(fakePlatform.playedIds, contains(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('long press right plays at 2x and release restores speed', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final right = Offset(
+        rect.left + rect.width * 0.9,
+        rect.top + rect.height * 0.3,
+      );
+      final gesture = await tester.startGesture(right);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(fakePlatform.speeds.last.$2, 2.0);
+      expect(find.byKey(const Key('video-speed-badge')), findsOneWidget);
+      expect(find.text('2 倍速播放'), findsOneWidget);
+
+      await gesture.up();
+      await tester.pump();
+      expect(fakePlatform.speeds.last.$2, 1.0);
+      expect(find.byKey(const Key('video-speed-badge')), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('long press left rewinds continuously until release', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      fakePlatform.positions[1] = const Duration(seconds: 30);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.seeks.clear();
+
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final left = Offset(
+        rect.left + rect.width * 0.1,
+        rect.top + rect.height * 0.3,
+      );
+      final gesture = await tester.startGesture(left);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(fakePlatform.seeks.last.$2, const Duration(seconds: 28));
+      expect(find.text('快退 ×10'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fakePlatform.seeks.length, greaterThanOrEqualTo(3));
+      expect(
+        fakePlatform.seeks.last.$2,
+        lessThan(const Duration(seconds: 26)),
+      );
+
+      await gesture.up();
+      await tester.pump();
+      final after = fakePlatform.seeks.length;
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fakePlatform.seeks.length, after);
+      expect(find.byKey(const Key('video-speed-badge')), findsNothing);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

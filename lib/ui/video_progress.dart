@@ -8,11 +8,15 @@ import 'package:video_player/video_player.dart';
 class RssVideoProgress extends StatefulWidget {
   final VideoPlayerController controller;
   final EdgeInsets padding;
+  final Duration fallbackPosition;
+  final Duration fallbackDuration;
 
   const RssVideoProgress(
     this.controller, {
     super.key,
     this.padding = const EdgeInsets.symmetric(vertical: 8),
+    this.fallbackPosition = Duration.zero,
+    this.fallbackDuration = Duration.zero,
   });
 
   @override
@@ -22,9 +26,9 @@ class RssVideoProgress extends StatefulWidget {
 class _RssVideoProgressState extends State<RssVideoProgress> {
   static const _idleHeight = 4.0;
   static const _activeHeight = 8.0;
-  static const _thumbSize = 14.0;
+  static const _thumbSize = 16.0;
   static const _playedColor = Color(0xFF93C6A9);
-  static const _bufferedColor = Colors.white30;
+  static const _bufferedColor = Colors.white24;
   static const _backgroundColor = Colors.white12;
   static const _bubbleLift = 48.0;
   static const _bubblePadH = 10.0;
@@ -75,15 +79,20 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
     }
   }
 
+  bool get _live =>
+      _c.value.isInitialized && _c.value.duration > Duration.zero;
+
+  Duration get _duration =>
+      _live ? _c.value.duration : widget.fallbackDuration;
+
+  Duration get _position =>
+      _live ? _c.value.position : widget.fallbackPosition;
+
   double get _fraction {
     if (_dragging) return _dragFraction;
-    final v = _c.value;
-    if (!v.isInitialized || v.duration.inMilliseconds == 0) return 0;
-    return clampDouble(
-      v.position.inMilliseconds / v.duration.inMilliseconds,
-      0,
-      1,
-    );
+    final total = _duration.inMilliseconds;
+    if (total == 0) return 0;
+    return clampDouble(_position.inMilliseconds / total, 0, 1);
   }
 
   double get _bufferedFraction {
@@ -111,16 +120,25 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   }
 
   void _dragStart(DragStartDetails d) {
+    _dragStartAt(_downLocal ?? d.localPosition);
+  }
+
+  void _dragStartAt(Offset local) {
     setState(() {
       _dragging = true;
-      _dragFraction = _fractionAt(_downLocal ?? d.localPosition);
+      _dragFraction = _fractionAt(local);
     });
     _seekTo(_dragFraction);
     _syncBubble();
   }
 
   void _dragUpdate(DragUpdateDetails d) {
-    setState(() => _dragFraction = _fractionAt(d.localPosition));
+    _dragUpdateAt(d.localPosition);
+  }
+
+  void _dragUpdateAt(Offset local) {
+    if (!_dragging) return;
+    setState(() => _dragFraction = _fractionAt(local));
     _seekTo(_dragFraction);
   }
 
@@ -130,8 +148,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   }
 
   void _syncBubble() {
-    final v = _c.value;
-    final want = _dragging && v.isInitialized && v.duration.inMilliseconds > 0;
+    final want = _dragging && _duration > Duration.zero;
     if (want && !_bubble.isShowing) {
       _bubble.show();
     } else if (!want && _bubble.isShowing) {
@@ -146,7 +163,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   }
 
   Widget _buildBubble(BuildContext overlayContext) {
-    final duration = _c.value.duration;
+    final duration = _duration;
     final label =
         '${_fmtTime(duration * _dragFraction)} / ${_fmtTime(duration)}';
     final style = DefaultTextStyle.of(overlayContext).style.merge(
@@ -219,6 +236,11 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
               onHorizontalDragUpdate: _dragUpdate,
               onHorizontalDragEnd: (_) => _dragEnd(),
               onHorizontalDragCancel: _dragEnd,
+              onLongPressStart: (d) => _dragStartAt(d.localPosition),
+              onLongPressMoveUpdate: (d) =>
+                  _dragUpdateAt(d.localPosition),
+              onLongPressEnd: (_) => _dragEnd(),
+              onLongPressCancel: _dragEnd,
               child: Padding(
                 padding: widget.padding,
                 child: LayoutBuilder(
@@ -249,30 +271,31 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
                                       barHeight / 2,
                                     ),
                                     child: Stack(
-                                      fit: StackFit.expand,
                                       children: [
-                                        const ColoredBox(
-                                          color: _backgroundColor,
-                                        ),
-                                        Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: FractionallySizedBox(
-                                            widthFactor: _bufferedFraction,
-                                            child: const ColoredBox(
-                                              color: _bufferedColor,
-                                            ),
+                                        const Positioned.fill(
+                                          child: ColoredBox(
+                                            color: _backgroundColor,
                                           ),
                                         ),
-                                        Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: FractionallySizedBox(
-                                            key: const Key(
+                                        Positioned(
+                                          left: 0,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: width * _bufferedFraction,
+                                          child: const ColoredBox(
+                                            color: _bufferedColor,
+                                          ),
+                                        ),
+                                        Positioned(
+                                          left: 0,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: width * fraction,
+                                          child: const ColoredBox(
+                                            key: Key(
                                               'rss-video-progress-played',
                                             ),
-                                            widthFactor: fraction,
-                                            child: const ColoredBox(
-                                              color: _playedColor,
-                                            ),
+                                            color: _playedColor,
                                           ),
                                         ),
                                       ],

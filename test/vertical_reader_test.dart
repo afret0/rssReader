@@ -666,6 +666,9 @@ void main() {
   testWidgets('medium article marks read at bottom shorter than title', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 640);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     final store = await _store();
     await _seed(store, longSecond: 9);
     await tester.pumpWidget(
@@ -2062,7 +2065,7 @@ void main() {
       matching: find.byIcon(icon, skipOffstage: false),
       skipOffstage: false,
     );
-    expect(toggle('mf-$a2', Icons.mark_email_read_outlined), findsOneWidget);
+    expect(toggle('mf-$a2', Icons.check_circle_outline), findsOneWidget);
 
     server.entries[a2]!['status'] = 'read';
     server.entries[a2]!['changed_at'] =
@@ -2081,8 +2084,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(toggle('mf-$a2', Icons.mark_email_read_outlined), findsNothing);
-    expect(toggle('mf-$a2', Icons.mark_email_unread_outlined), findsOneWidget);
+    expect(toggle('mf-$a2', Icons.check_circle_outline), findsNothing);
+    expect(toggle('mf-$a2', Icons.circle_outlined), findsOneWidget);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

@@ -47,6 +47,10 @@ class VideoSession extends ChangeNotifier {
   bool switching = false;
   bool userPaused = false;
   bool autoPaused = false;
+  Duration lastPosition = Duration.zero;
+  Duration lastDuration = Duration.zero;
+  double? lastAspect;
+  double _speed = 1.0;
   bool _playingIntent = false;
   int _gen = 0;
   double? _appliedGain;
@@ -68,6 +72,32 @@ class VideoSession extends ChangeNotifier {
         !userPaused &&
         !autoPaused &&
         !c.value.isCompleted;
+  }
+
+  bool get hasError => controller?.value.hasError ?? false;
+
+  Duration get progressDuration {
+    final c = controller;
+    if (c != null && c.value.isInitialized && c.value.duration > Duration.zero) {
+      return c.value.duration;
+    }
+    return lastDuration;
+  }
+
+  Duration get progressPosition {
+    final c = controller;
+    if (c != null && c.value.isInitialized && c.value.duration > Duration.zero) {
+      return c.value.position;
+    }
+    return lastPosition;
+  }
+
+  Duration get _resumeAt {
+    if (lastPosition <= Duration.zero) return Duration.zero;
+    if (lastDuration > Duration.zero && lastPosition >= lastDuration) {
+      return Duration.zero;
+    }
+    return lastPosition;
   }
 
   VideoSession(this.store, this.ref, {this.volumeAuthor = ''}) {
@@ -92,6 +122,16 @@ class VideoSession extends ChangeNotifier {
 
   Future<void> boot() async {
     _adoptAuthorVolume();
+    final live = controller;
+    if (live != null && live.value.isInitialized && !hasError) {
+      _playingIntent = true;
+      userPaused = false;
+      autoPaused = false;
+      claimPlayback();
+      notifyListeners();
+      await live.play();
+      return;
+    }
     final run = _preloadRun;
     if (run != null) {
       await run;
@@ -108,7 +148,14 @@ class VideoSession extends ChangeNotifier {
       }
     }
     _playingIntent = true;
-    return _load(null, Duration.zero, autoplay: true);
+    return _load(null, _resumeAt, autoplay: true);
+  }
+
+  Future<void> recover() {
+    _playingIntent = true;
+    userPaused = false;
+    autoPaused = false;
+    return _load(null, _resumeAt, autoplay: true);
   }
 
   Future<void> preload() async {
@@ -289,6 +336,7 @@ class VideoSession extends ChangeNotifier {
       }
       final gain = _startVolume;
       await applyVideoGain(next, gain);
+      if (_speed != 1.0) await next.setPlaybackSpeed(_speed);
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
@@ -363,7 +411,12 @@ class VideoSession extends ChangeNotifier {
 
   void togglePlay() {
     final c = controller;
-    if (c == null || !c.value.isInitialized) return;
+    if (c == null) return;
+    if (hasError) {
+      unawaited(recover());
+      return;
+    }
+    if (!c.value.isInitialized) return;
     if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
@@ -388,6 +441,13 @@ class VideoSession extends ChangeNotifier {
     claimPlayback();
     notifyListeners();
     unawaited(c.play());
+  }
+
+  void setSpeed(double speed) {
+    _speed = speed;
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    unawaited(c.setPlaybackSpeed(speed));
   }
 
   void seekBy(Duration delta) {
@@ -607,9 +667,13 @@ class _VideoBlockState extends State<VideoBlock>
     unawaited(_boot());
   }
 
-  Future<void> _boot() async {
+  Future<void> _boot({bool recover = false}) async {
     try {
-      await _session.boot();
+      if (recover) {
+        await _session.recover();
+      } else {
+        await _session.boot();
+      }
       if (!mounted) return;
       _focus.requestFocus();
       _controlsVisible = true;
@@ -630,6 +694,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   void _onTick() {
     if (!mounted) return;
+    _rememberProgress();
     final playing = _session.displayPlaying;
     if (playing) {
       _session.autoPaused = false;
@@ -645,6 +710,18 @@ class _VideoBlockState extends State<VideoBlock>
       _queueMediaCheck();
     }
     setState(() {});
+  }
+
+  void _rememberProgress() {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (c.value.position > Duration.zero) {
+      _session.lastPosition = c.value.position;
+    }
+    if (c.value.duration > Duration.zero) {
+      _session.lastDuration = c.value.duration;
+    }
+    if (c.value.aspectRatio > 0) _session.lastAspect = c.value.aspectRatio;
   }
 
   void _restartHideTimer() {
@@ -671,6 +748,15 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     _pokeControls();
+    _playOrRecover();
+  }
+
+  void _playOrRecover() {
+    if (_session.hasError) {
+      setState(() => _session.starting = true);
+      unawaited(_boot(recover: true));
+      return;
+    }
     _session.togglePlay();
   }
 
@@ -791,6 +877,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
     if (_session.starting || _session.preloading || _session.switching) return;
+    if (_session.hasError) return;
     final c = _controller;
     if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
     if (c != null &&
@@ -927,7 +1014,7 @@ class _VideoBlockState extends State<VideoBlock>
 
   Widget _card(double? width) {
     final c = _controller;
-    final initialized = c != null && c.value.isInitialized;
+    final initialized = c != null;
     final Widget body = initialized
         ? SelectionContainer.disabled(child: _player(c, width))
         : _poster(width);
@@ -1093,7 +1180,12 @@ class _VideoBlockState extends State<VideoBlock>
   Widget _player(VideoPlayerController c, double? stored) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final aspect = c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio;
+        final aspect = c.value.aspectRatio > 0
+            ? c.value.aspectRatio
+            : (_session.lastAspect ??
+                  (_posterNatural != null && _posterNatural!.height > 0
+                      ? _posterNatural!.width / _posterNatural!.height
+                      : 16 / 9));
         final width = stored ?? constraints.maxWidth;
         final height = width / aspect;
         final stream = _session.stream;
@@ -1108,15 +1200,13 @@ class _VideoBlockState extends State<VideoBlock>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    Positioned.fill(child: VideoPlayer(c)),
                     Positioned.fill(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
+                      child: VideoSpeedSurface(
+                        session: _session,
                         onTap: _onSurfaceTap,
-                        onSecondaryTapUp: (d) =>
-                            unawaited(_showMenu(d.globalPosition)),
-                        onLongPressStart: (d) =>
-                            unawaited(_showMenu(d.globalPosition)),
+                        onMenu: (pos) => unawaited(_showMenu(pos)),
+                        onInteract: _pokeControls,
+                        child: VideoPlayer(c),
                       ),
                     ),
                     if (c.value.isBuffering || _session.switching)
@@ -1200,7 +1290,13 @@ class _VideoBlockState extends State<VideoBlock>
                                   ),
                                   const SizedBox(width: RssSpacing.sm),
                                 ],
-                                Expanded(child: RssVideoProgress(c)),
+                                Expanded(
+                                  child: RssVideoProgress(
+                                    c,
+                                    fallbackPosition: _session.lastPosition,
+                                    fallbackDuration: _session.lastDuration,
+                                  ),
+                                ),
                                 const SizedBox(width: RssSpacing.xs),
                                 RssVideoVolume(
                                   session: _session,
@@ -1439,6 +1535,10 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onSurfaceTap() {
     _pokeControls();
+    if (_session.hasError) {
+      unawaited(_session.recover());
+      return;
+    }
     _session.togglePlay();
   }
 
@@ -1521,9 +1621,10 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
               Positioned.fill(
                 child: MouseRegion(
                   onHover: (_) => _pokeControls(),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                  child: VideoSpeedSurface(
+                    session: _session,
                     onTap: _onSurfaceTap,
+                    onInteract: _pokeControls,
                     child: c == null
                         ? Center(
                             child: _error != null
@@ -1610,7 +1711,9 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     ),
                   ),
                 ),
-              if (_controlsVisible && c != null && c.value.isInitialized)
+              if (_controlsVisible &&
+                  c != null &&
+                  (c.value.isInitialized || _session.hasError))
                 Positioned(
                   left: RssSpacing.sm,
                   right: RssSpacing.sm,
@@ -1636,14 +1739,21 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                         ),
                         const SizedBox(width: RssSpacing.sm),
                         Text(
-                          '${_fmt(c.value.position)} / ${_fmt(c.value.duration)}',
+                          '${_fmt(_session.progressPosition)} / '
+                          '${_fmt(_session.progressDuration)}',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 12,
                           ),
                         ),
                         const SizedBox(width: RssSpacing.sm),
-                        Expanded(child: RssVideoProgress(c)),
+                        Expanded(
+                          child: RssVideoProgress(
+                            c,
+                            fallbackPosition: _session.lastPosition,
+                            fallbackDuration: _session.lastDuration,
+                          ),
+                        ),
                         if (stream != null && stream.qualities.isNotEmpty) ...[
                           const SizedBox(width: RssSpacing.sm),
                           Builder(
@@ -1790,6 +1900,10 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
       return;
     }
     _pokeControls();
+    if (_session.hasError) {
+      unawaited(_session.recover());
+      return;
+    }
     _session.togglePlay();
   }
 
@@ -1853,9 +1967,10 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                   child: Stack(
                     children: [
                       Positioned.fill(
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
+                        child: VideoSpeedSurface(
+                          session: _session,
                           onTap: _onSurfaceTap,
+                          onInteract: _pokeControls,
                           child: c == null
                               ? const Center(
                                   child: SizedBox(
@@ -1945,7 +2060,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                         ),
                       if (_controlsVisible &&
                           c != null &&
-                          c.value.isInitialized)
+                          (c.value.isInitialized || _session.hasError))
                         Positioned(
                           left: insetLeft + RssSpacing.sm,
                           right: insetRight + RssSpacing.sm,
@@ -1971,15 +2086,21 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                                 ),
                                 const SizedBox(width: RssSpacing.sm),
                                 Text(
-                                  '${_fmtVideoTime(c.value.position)} / '
-                                  '${_fmtVideoTime(c.value.duration)}',
+                                  '${_fmtVideoTime(_session.progressPosition)} / '
+                                  '${_fmtVideoTime(_session.progressDuration)}',
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 12,
                                   ),
                                 ),
                                 const SizedBox(width: RssSpacing.sm),
-                                Expanded(child: RssVideoProgress(c)),
+                                Expanded(
+                                  child: RssVideoProgress(
+                                    c,
+                                    fallbackPosition: _session.lastPosition,
+                                    fallbackDuration: _session.lastDuration,
+                                  ),
+                                ),
                                 if (stream != null &&
                                     stream.qualities.isNotEmpty) ...[
                                   const SizedBox(width: RssSpacing.sm),
@@ -2041,6 +2162,129 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
     final id = int.parse(q);
     if (id == stream.quality) return;
     await _session.switchQuality(id);
+  }
+}
+
+class VideoSpeedSurface extends StatefulWidget {
+  final VideoSession session;
+  final Widget child;
+  final VoidCallback onTap;
+  final void Function(Offset globalPosition)? onMenu;
+  final VoidCallback? onInteract;
+  const VideoSpeedSurface({
+    super.key,
+    required this.session,
+    required this.child,
+    required this.onTap,
+    this.onMenu,
+    this.onInteract,
+  });
+
+  static const rewindStep = Duration(seconds: 2);
+  static const rewindTick = Duration(milliseconds: 200);
+  static const fastSpeed = 2.0;
+  static const edgeFraction = 1 / 3;
+
+  @override
+  State<VideoSpeedSurface> createState() => _VideoSpeedSurfaceState();
+}
+
+class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
+  Timer? _rewind;
+  bool _fast = false;
+
+  @override
+  void dispose() {
+    _rewind?.cancel();
+    _rewind = null;
+    if (_fast) widget.session.setSpeed(1.0);
+    super.dispose();
+  }
+
+  void _stop() {
+    _rewind?.cancel();
+    _rewind = null;
+    if (_fast) {
+      _fast = false;
+      widget.session.setSpeed(1.0);
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _start(LongPressStartDetails d) {
+    widget.onInteract?.call();
+    final box = context.findRenderObject();
+    final width = box is RenderBox && box.hasSize ? box.size.width : 0.0;
+    final dx = d.localPosition.dx;
+    final c = widget.session.controller;
+    if (width <= 0 || c == null || !c.value.isInitialized) {
+      widget.onMenu?.call(d.globalPosition);
+      return;
+    }
+    if (dx <= width * VideoSpeedSurface.edgeFraction) {
+      setState(() {});
+      widget.session.seekBy(-VideoSpeedSurface.rewindStep);
+      _rewind = Timer.periodic(VideoSpeedSurface.rewindTick, (_) {
+        widget.session.seekBy(-VideoSpeedSurface.rewindStep);
+      });
+      return;
+    }
+    if (dx >= width * (1 - VideoSpeedSurface.edgeFraction)) {
+      setState(() => _fast = true);
+      widget.session.setSpeed(VideoSpeedSurface.fastSpeed);
+      return;
+    }
+    widget.onMenu?.call(d.globalPosition);
+  }
+
+  String? get _badge {
+    if (_rewind != null) return '快退 ×10';
+    if (_fast) return '2 倍速播放';
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = _badge;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: widget.onTap,
+      onSecondaryTapUp: (d) => widget.onMenu?.call(d.globalPosition),
+      onLongPressStart: _start,
+      onLongPressEnd: (_) => _stop(),
+      onLongPressCancel: _stop,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Positioned.fill(child: widget.child),
+          if (badge != null)
+            Positioned(
+              top: RssSpacing.lg,
+              child: IgnorePointer(
+                child: Container(
+                  key: const Key('video-speed-badge'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: RssSpacing.md,
+                    vertical: RssSpacing.xs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    badge,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 }
 

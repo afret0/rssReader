@@ -154,6 +154,50 @@ void main() {
     expect(play[4], 1124);
   });
 
+  test('relay retries a forbidden range then fails over to the backup url',
+      () async {
+    final hits = <String>[];
+    final cache0 = VideoCache()
+      ..dirOverride = tmp.path
+      ..client = MockClient((req) async {
+        final range = req.headers['range'] ?? '';
+        hits.add('${req.url.host}$range');
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+        if (m == null) return http.Response.bytes(List.filled(2048, 7), 200);
+        final start = int.parse(m[1]!);
+        final end = int.parse(m[2]!);
+        final nth = hits.where((h) => h == '${req.url.host}$range').length;
+        if (req.url.host == 'a.example' || nth < 2) {
+          return http.Response('forbidden', 403);
+        }
+        return http.Response.bytes(
+          body.sublist(start, end + 1),
+          206,
+          headers: {'content-range': 'bytes $start-$end/$_total'},
+        );
+      });
+    final spec = VideoCacheSpec(
+      videoKey: 'douyin:retry',
+      quality: 0,
+      parts: const [
+        VideoCachePart(
+          role: videoCacheRoleMedia,
+          urls: ['https://a.example/v.mp4', 'https://b.example/v.mp4'],
+        ),
+      ],
+      durationMs: _durationMs,
+      sizeBytes: _total,
+      trigger: 'play',
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+    final got = await get(url!, 'bytes=0-1023');
+    expect(got.status, 206);
+    expect(got.bytes, body.sublist(0, 1024));
+    expect(hits.where((h) => h == 'a.examplebytes=0-1023').length, 3);
+    expect(hits.where((h) => h == 'b.examplebytes=0-1023').length, 2);
+  });
+
   test('partial cache shares the LRU pool and unwatched bytes count as waste', () async {
     final cache0 = cache()..capBytes = 4096;
     cache0.enqueue(_big('bilibili:BV3', trigger: 'preload'));

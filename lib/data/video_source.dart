@@ -178,6 +178,12 @@ String? douyinAwemeIdFromLink(String link) {
   return null;
 }
 
+bool isDouyinDashLine(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  return uri.path.contains('/aweme/v1/play/dash');
+}
+
 bool isWeiboVideoPageUrl(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null) return false;
@@ -268,10 +274,17 @@ class VideoResolver {
   };
 
   Future<VideoStream> _resolveDouyin(RssVideoRef ref) async {
-    final lines = <String>{
+    final all = <String>{
       if (ref.streamUrl.isNotEmpty) ref.streamUrl,
       ...ref.streamUrlL,
     }.toList();
+    final lines = [for (final u in all) if (!isDouyinDashLine(u)) u];
+    if (all.length != lines.length) {
+      debugPrint(
+        'skip, 抖音 dash 线路只有画面没有声音, 跳过: ${all.length - lines.length}, '
+        '剩余: ${lines.length}, id: ${ref.id}',
+      );
+    }
     if (lines.isEmpty) {
       throw VideoResolveException('douyin no stream url');
     }
@@ -299,7 +312,10 @@ class VideoResolver {
             videoKey: '${ref.provider.name}:${ref.id}',
             quality: 0,
             parts: [
-              VideoCachePart(role: videoCacheRoleMedia, urls: [verified]),
+              VideoCachePart(
+                role: videoCacheRoleMedia,
+                urls: <String>{verified, ...lines}.toList(),
+              ),
             ],
             headers: headers,
             sizeBytes: r.size,
