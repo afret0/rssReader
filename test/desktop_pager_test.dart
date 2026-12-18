@@ -726,4 +726,63 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
   });
+
+  testWidgets('mouse back button pops, other buttons and android do not', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final store = await _store();
+    await pushSettings(tester, store);
+    final center = tester.getCenter(find.byType(SettingsPage));
+
+    for (final buttons in [
+      kPrimaryMouseButton,
+      kSecondaryMouseButton,
+      kMiddleMouseButton,
+      kForwardMouseButton,
+    ]) {
+      final gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+        buttons: buttons,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+    }
+
+    var touch = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.touch,
+      buttons: kBackMouseButton,
+    );
+    await touch.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+
+    var gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await pushSettings(tester, store);
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byType(SettingsPage)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }

@@ -17,6 +17,7 @@ import 'asset_resize.dart';
 import 'image_fallback.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
+import 'swipe_back_scope.dart';
 import 'theme.dart';
 import 'video_progress.dart';
 import 'video_volume.dart';
@@ -1627,6 +1628,10 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   @override
   Widget build(BuildContext context) {
+    return SwipeBackScope(onBack: _close, child: _buildPage(context));
+  }
+
+  Widget _buildPage(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
     final c = _controller;
     final stream = _session.stream;

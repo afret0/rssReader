@@ -1414,6 +1414,135 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('fullscreen trackpad swipe right pops, left and short do not', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      final center = tester.getCenter(find.byType(VideoViewerPage));
+      var gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.trackpad,
+      );
+      await gesture.panZoomUpdate(center, pan: const Offset(-120, 0));
+      await gesture.up();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.trackpad,
+      );
+      await gesture.panZoomUpdate(center, pan: const Offset(79, 0));
+      await gesture.up();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.trackpad,
+      );
+      await gesture.panZoomUpdate(center, pan: const Offset(80, 0));
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('fullscreen mouse back button pops, forward button does not', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      final center = tester.getCenter(find.byType(VideoViewerPage));
+      var gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+        buttons: kForwardMouseButton,
+      );
+      await gesture.up();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+
+      gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+        buttons: kBackMouseButton,
+      );
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('douyin card plays stored direct url inline', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();

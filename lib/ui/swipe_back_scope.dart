@@ -64,12 +64,19 @@ class _SwipeBackScopeState extends State<SwipeBackScope> {
     widget.onForward?.call();
   }
 
+  void _down(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.mouse) return;
+    if (event.buttons != kBackMouseButton) return;
+    widget.onBack();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_enabled) {
       return widget.child;
     }
     return Listener(
+      onPointerDown: _down,
       onPointerPanZoomStart: _start,
       onPointerPanZoomUpdate: _update,
       onPointerPanZoomEnd: _end,
