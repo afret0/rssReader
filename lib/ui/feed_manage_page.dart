@@ -402,6 +402,7 @@ class _FeedDialogState extends State<_FeedDialog> {
   late final TextEditingController _url;
   late final TextEditingController _title;
   late final TextEditingController _group;
+  late final TextEditingController _keywords;
   bool _busy = false;
   String? _error;
 
@@ -414,6 +415,9 @@ class _FeedDialogState extends State<_FeedDialog> {
     _url = TextEditingController(text: feed?.url ?? '');
     _title = TextEditingController(text: feed?.title ?? '');
     _group = TextEditingController(text: feed?.groupName ?? '');
+    _keywords = TextEditingController(
+      text: feed == null ? '' : store.feedKeywords(feed!.serverId).join('\n'),
+    );
   }
 
   @override
@@ -421,6 +425,7 @@ class _FeedDialogState extends State<_FeedDialog> {
     _url.dispose();
     _title.dispose();
     _group.dispose();
+    _keywords.dispose();
     super.dispose();
   }
 
@@ -434,6 +439,8 @@ class _FeedDialogState extends State<_FeedDialog> {
       if (feed == null) {
         await store.addFeed(_url.text, groupName: _group.text);
       } else {
+        _keywords.clearComposing();
+        await store.setFeedKeywords(feed!.serverId, _keywords.text);
         await store.editFeed(
           feed!.id,
           url: _url.text,
@@ -502,6 +509,17 @@ class _FeedDialogState extends State<_FeedDialog> {
                 _submit();
               },
             ),
+            if (feed != null) ...[
+              const SizedBox(height: RssSpacing.md),
+              TextField(
+                controller: _keywords,
+                minLines: 2,
+                maxLines: 5,
+                keyboardType: TextInputType.multiline,
+                decoration: deco('标题关键字黑名单（一行一个，仅本机）')
+                    .copyWith(alignLabelWithHint: true),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: RssSpacing.md),
               Text(

@@ -423,4 +423,43 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
   });
+
+  testWidgets('settings content filter card saves the global title blacklist',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final field = find.widgetWithText(TextField, '标题关键字黑名单（一行一个）');
+    await tester.scrollUntilVisible(field, 200, scrollable: scrollable);
+    await tester.enterText(field, ' 广告 \n\n推广\nad\nAD');
+    final save = find.byKey(const ValueKey('filter-keywords-save'));
+    await tester.scrollUntilVisible(save, 200, scrollable: scrollable);
+    await tester.tap(save);
+    await tester.pump();
+
+    expect(store.filterKeywords, ['广告', '推广', 'ad']);
+    expect(
+      jsonDecode((await db.readSetting(AppStore.filterKeywordsKey))!),
+      ['广告', '推广', 'ad'],
+    );
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
 }

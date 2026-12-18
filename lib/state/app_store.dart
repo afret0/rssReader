@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../data/app_db.dart';
+import '../data/article_filter.dart';
 import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
 import '../data/image_cache.dart';
@@ -103,6 +104,8 @@ class AppStore extends ChangeNotifier {
   static const unreadStayLimitKey = 'unread.stayLimit';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
+  static const filterKeywordsKey = ArticleFilter.keywordsKey;
+  static const filterFeedKeywordsKey = ArticleFilter.feedKeywordsKey;
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -175,6 +178,8 @@ class AppStore extends ChangeNotifier {
   ImageLoadMode imageLoadMode = ImageLoadMode.race;
   int imageHedgeSeconds = imageHedgeDefaultSeconds;
   bool lossProtect = true;
+  List<String> filterKeywords = [];
+  Map<String, List<String>> feedFilterKeywords = {};
   int starRetentionDays = starRetentionDefaultDays;
   int unreadStayLimit = unreadStayDefaultLimit;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
@@ -381,6 +386,9 @@ class AppStore extends ChangeNotifier {
             .clamp(imageHedgeMinSeconds, imageHedgeMaxSeconds);
     imageHedgeSecondsNotifier.value = imageHedgeSeconds;
     lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
+    filterKeywords = decodeKeywords(await db.readSetting(filterKeywordsKey));
+    feedFilterKeywords =
+        decodeFeedKeywords(await db.readSetting(filterFeedKeywordsKey));
     starRetentionDays =
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
@@ -1854,6 +1862,36 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(lossProtectKey, '$enabled');
     _safeNotify();
     debugPrint('done, 远端丢失保护更新, lossProtect: $enabled');
+  }
+
+  List<String> feedKeywords(int serverId) =>
+      feedFilterKeywords['$serverId'] ?? const [];
+
+  Future<void> setFilterKeywords(String raw) async {
+    final keywords = parseKeywordLines(raw);
+    if (listEquals(keywords, filterKeywords)) return;
+    filterKeywords = keywords;
+    await db.writeSetting(filterKeywordsKey, jsonEncode(keywords));
+    _safeNotify();
+    debugPrint('done, 全局标题黑名单更新, count: ${keywords.length}');
+  }
+
+  Future<void> setFeedKeywords(int serverId, String raw) async {
+    final keywords = parseKeywordLines(raw);
+    final key = '$serverId';
+    if (listEquals(keywords, feedKeywords(serverId))) return;
+    if (keywords.isEmpty) {
+      feedFilterKeywords.remove(key);
+    } else {
+      feedFilterKeywords[key] = keywords;
+    }
+    await db.writeSetting(
+      filterFeedKeywordsKey,
+      jsonEncode(feedFilterKeywords),
+    );
+    _safeNotify();
+    debugPrint(
+        'done, 订阅标题黑名单更新, serverId: $serverId, count: ${keywords.length}');
   }
 
   Future<void> setStarRetentionDays(int days) async {

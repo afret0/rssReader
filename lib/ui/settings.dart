@@ -71,6 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _hidePassword = true;
   bool _savingConfig = false;
   late final TextEditingController _historyDays;
+  late final TextEditingController _filterKeywords;
   late String _syncProvider;
   late final TextEditingController _s3Endpoint;
   late final TextEditingController _s3Region;
@@ -124,6 +125,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _historyDays = TextEditingController(
       text: '${store.historyRetentionDays}',
     );
+    _filterKeywords = TextEditingController(
+      text: store.filterKeywords.join('\n'),
+    );
     final sync = store.historySync;
     _syncProvider = sync.provider;
     _s3Endpoint = TextEditingController(text: sync.s3Endpoint);
@@ -150,6 +154,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxUserFocus.dispose();
     _minifluxPassFocus.dispose();
     _historyDays.dispose();
+    _filterKeywords.dispose();
     _s3Endpoint.dispose();
     _s3Region.dispose();
     _s3Bucket.dispose();
@@ -775,6 +780,36 @@ class _SettingsPageState extends State<SettingsPage> {
           contentPadding: EdgeInsets.zero,
         ),
       ]),
+      _card(context, '内容过滤', [
+        TextField(
+          controller: _filterKeywords,
+          minLines: 3,
+          maxLines: 8,
+          keyboardType: TextInputType.multiline,
+          decoration: const InputDecoration(
+            labelText: '标题关键字黑名单（一行一个）',
+            alignLabelWithHint: true,
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: RssSpacing.md),
+        Row(
+          children: [
+            TextButton(
+              key: const ValueKey('filter-keywords-save'),
+              onPressed: _saveFilterKeywords,
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+        const SizedBox(height: RssSpacing.sm),
+        Text(
+          '所有订阅通用：新拉取的文章标题含任一关键字就不入本地库（大小写不敏感子串）。'
+          '已入库的文章与服务器都不受影响，其它设备照旧；收藏中的文章不拦。'
+          '单个订阅的关键字在订阅管理页的编辑弹窗里配置。',
+          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        ),
+      ]),
       _card(context, '订阅管理', [
         _row(
           context,
@@ -1343,6 +1378,21 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     messenger.showSnackBar(
       SnackBar(content: Text('浏览记录保存 $days 天，过期记录将在下次刷新后清理')),
+    );
+  }
+
+  Future<void> _saveFilterKeywords() async {
+    final messenger = ScaffoldMessenger.of(context);
+    _filterKeywords.clearComposing();
+    await store.setFilterKeywords(_filterKeywords.text);
+    if (!mounted) return;
+    final count = store.filterKeywords.length;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          count == 0 ? '已清空全局标题黑名单' : '全局标题黑名单 $count 个关键字，下次刷新生效',
+        ),
+      ),
     );
   }
 
