@@ -1538,7 +1538,7 @@ class _ReaderPaneState extends State<ReaderPane> {
           images: _imageRefs(articleId),
           initialIndex: index,
           onOpen: (url) => _openLink(url),
-          prefetchNext: store.imagePreload,
+          prefetchNext: store.imagePreload || store.imageFullPrefetch,
         ),
       ),
     );

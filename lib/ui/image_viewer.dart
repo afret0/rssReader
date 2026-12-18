@@ -152,6 +152,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       url,
       headers: imageRequestHeaders(url),
       trigger: 'gallery',
+      allowMetered: true,
     );
   }
 

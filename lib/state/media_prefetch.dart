@@ -48,7 +48,12 @@ class MediaPrefetch {
   }
 
   void kickArticle(AppStore store, String id) {
-    if (kIsWeb || (!store.imagePreload && !store.videoPrefetch)) return;
+    if (kIsWeb ||
+        (!store.imagePreload &&
+            !store.videoPrefetch &&
+            !store.imageFullPrefetch)) {
+      return;
+    }
     _articlePending = id;
     if (_articleRunning) return;
     _articleRunning = true;
@@ -71,7 +76,11 @@ class MediaPrefetch {
       while (_articlePending != null) {
         final id = _articlePending!;
         _articlePending = null;
-        if (!store.imagePreload && !store.videoPrefetch) break;
+        if (!store.imagePreload &&
+            !store.videoPrefetch &&
+            !store.imageFullPrefetch) {
+          break;
+        }
         await _articleRound(store, id);
       }
     } catch (e) {
@@ -82,7 +91,8 @@ class MediaPrefetch {
   }
 
   Future<void> _articleRound(AppStore store, String id) async {
-    if (!videoCache.allowCellular && await videoCache.isMetered()) {
+    final metered = !videoCache.allowCellular && await videoCache.isMetered();
+    if (metered && !store.imageFullPrefetch) {
       debugPrint('skip, 蜂窝网络跳过当前文章预取, id: $id');
       return;
     }
@@ -97,10 +107,14 @@ class MediaPrefetch {
         holder,
         articleLink: a.link,
       );
-      final wantImages = store.imagePreload && imageDiskCache.ready;
+      final wantImages =
+          !metered && store.imagePreload && imageDiskCache.ready;
+      final wantFull = store.imageFullPrefetch && imageDiskCache.ready;
+      final fullUrlL = <String>[];
       for (final b in blocks) {
         if (b.kind == BlockKind.image && b.imageUrl.isNotEmpty) {
           if (wantImages) _enqueueImage(b.imageUrl, trigger: 'preload');
+          if (wantFull) fullUrlL.add(b.imageFullUrl);
         } else if (b.kind == BlockKind.video && b.video != null) {
           final ref = b.video!;
           if (wantImages && ref.posterUrl.isNotEmpty) {
@@ -108,6 +122,12 @@ class MediaPrefetch {
           }
           if (!store.videoPrefetch || !ref.playable) continue;
           if (seen.add('${ref.provider.name}:${ref.id}')) videos.add(ref);
+        }
+      }
+      if (fullUrlL.isNotEmpty) {
+        final count = metered ? 1 : fullUrlL.length;
+        for (final raw in fullUrlL.take(count)) {
+          _enqueueFull(raw, allowMetered: metered);
         }
       }
       final bySource = <String, List<RssVideoRef>>{};
@@ -199,6 +219,19 @@ class MediaPrefetch {
       url,
       headers: imageRequestHeaders(url),
       trigger: trigger,
+    );
+    return true;
+  }
+
+  bool _enqueueFull(String rawUrl, {bool allowMetered = false}) {
+    final url = resolveImageTierUrl(rawUrl, RssImageTier.full);
+    if (!url.startsWith('http')) return false;
+    if (imageDiskCache.filePathFor(url) != null) return false;
+    imageDiskCache.enqueue(
+      url,
+      headers: imageRequestHeaders(url),
+      trigger: 'full',
+      allowMetered: allowMetered,
     );
     return true;
   }

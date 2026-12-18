@@ -81,6 +81,7 @@ class AppStore extends ChangeNotifier {
   static const videoPreloadLimitKey = 'video.preloadLimit';
   static const imagePrefetchKey = 'image.prefetch';
   static const imagePreloadKey = 'image.preload';
+  static const imageFullPrefetchKey = 'image.fullPrefetch';
   static const videoPrefetchKey = 'video.prefetch';
   static const mediaCacheCellularKey = 'media.cacheCellular';
   static const videoWidthsKey = 'video.widths';
@@ -130,6 +131,7 @@ class AppStore extends ChangeNotifier {
   int videoPreloadLimit = videoPreloadDefaultLimit;
   bool imagePrefetch = false;
   bool imagePreload = true;
+  bool imageFullPrefetch = true;
   bool videoPrefetch = false;
   bool mediaCacheCellular = false;
   Map<String, double> videoWidths = {};
@@ -294,6 +296,8 @@ class AppStore extends ChangeNotifier {
             .clamp(videoPreloadMinLimit, videoPreloadMaxLimit);
     imagePrefetch = (await db.readSetting(imagePrefetchKey)) == 'true';
     imagePreload = (await db.readSetting(imagePreloadKey)) != 'false';
+    imageFullPrefetch =
+        (await db.readSetting(imageFullPrefetchKey)) != 'false';
     videoPrefetch = (await db.readSetting(videoPrefetchKey)) == 'true';
     mediaCacheCellular =
         (await db.readSetting(mediaCacheCellularKey)) == 'true';
@@ -1638,6 +1642,14 @@ class AppStore extends ChangeNotifier {
   Future<void> setImagePreload(bool enabled) async {
     imagePreload = enabled;
     await db.writeSetting(imagePreloadKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setImageFullPrefetch(bool enabled) async {
+    imageFullPrefetch = enabled;
+    await db.writeSetting(imageFullPrefetchKey, '$enabled');
+    final id = selectedArticleId;
+    if (enabled && id != null) mediaPrefetch.kickArticle(this, id);
     _safeNotify();
   }
 

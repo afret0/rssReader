@@ -27,6 +27,7 @@ class ImageDiskCache {
     String url, {
     Map<String, String>? headers,
     String trigger = 'view',
+    bool allowMetered = false,
   }) {}
   Future<void> idle() async {}
   void touch(String url) {}

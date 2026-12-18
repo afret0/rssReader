@@ -562,11 +562,24 @@ class _SettingsPageState extends State<SettingsPage> {
               style: TextStyle(fontSize: 13, color: t.ink),
             ),
             subtitle: Text(
-              '打开文章就把该篇正文图下好（正文用缩小档，点开画廊才取原图，并顺带预取下一张原图）',
+              '打开文章就把该篇正文图下好（正文用缩小档，更省流量）',
               style: TextStyle(fontSize: 12, color: t.inkMuted),
             ),
             value: store.imagePreload,
             onChanged: store.setImagePreload,
+            contentPadding: EdgeInsets.zero,
+          ),
+          SwitchListTile(
+            title: Text(
+              '原图预下载',
+              style: TextStyle(fontSize: 13, color: t.ink),
+            ),
+            subtitle: Text(
+              'Wi-Fi 下打开文章把该篇原图全部下好，点开画廊秒开；手机流量只预下第一张，点开哪张再预下下一张',
+              style: TextStyle(fontSize: 12, color: t.inkMuted),
+            ),
+            value: store.imageFullPrefetch,
+            onChanged: store.setImageFullPrefetch,
             contentPadding: EdgeInsets.zero,
           ),
           _row(

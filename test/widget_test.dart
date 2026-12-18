@@ -220,6 +220,7 @@ void main() {
     expect(store.videoPreloadLimit, 2);
     expect(store.imagePrefetch, isFalse);
     expect(store.imagePreload, isTrue);
+    expect(store.imageFullPrefetch, isTrue);
     expect(store.videoPrefetch, isFalse);
     expect(store.mediaCacheCellular, isFalse);
     expect(videoCache.allowCellular, isFalse);
@@ -276,6 +277,16 @@ void main() {
     await tester.tap(imgPreload);
     await tester.pump();
     expect(store.imagePreload, isTrue);
+    final imgFull = find.widgetWithText(SwitchListTile, '原图预下载');
+    await tester.scrollUntilVisible(imgFull, 200, scrollable: scrollable);
+    await tester.tap(imgFull);
+    await tester.pump();
+    expect(store.imageFullPrefetch, isFalse);
+    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'false');
+    await tester.tap(imgFull);
+    await tester.pump();
+    expect(store.imageFullPrefetch, isTrue);
+    expect(await db.readSetting(AppStore.imageFullPrefetchKey), 'true');
     final vidPrefetch = find.widgetWithText(SwitchListTile, '预下载').last;
     await tester.scrollUntilVisible(vidPrefetch, 200, scrollable: scrollable);
     await tester.tap(vidPrefetch);

@@ -82,6 +82,12 @@ void main() {
       if (url.startsWith('https://img.example/')) {
         return http.Response.bytes([9, 9, 9], 200);
       }
+      if (req.url.host.endsWith('.sinaimg.cn')) {
+        return http.Response.bytes(
+          req.url.pathSegments.first == 'mw690' ? [9, 9, 9] : [7, 7, 7, 7],
+          200,
+        );
+      }
       if (url.contains('/x/web-interface/view')) {
         return http.Response.bytes(
           utf8.encode(jsonEncode({
@@ -336,9 +342,10 @@ void main() {
     expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
   });
 
-  test('both article switches off skip the round entirely', () async {
+  test('all article switches off skip the round entirely', () async {
     await store.setImagePreload(false);
     store.videoPrefetch = false;
+    store.imageFullPrefetch = false;
     await seedArticle('mf-1', _douyinLink('111'), _videoHtml('v1', 'https://img.example/p1.jpg'));
     await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
@@ -352,9 +359,72 @@ void main() {
     expect(fresh.imagePrefetch, isFalse);
     expect(fresh.videoPrefetch, isFalse);
     expect(fresh.imagePreload, isTrue);
+    expect(fresh.imageFullPrefetch, isTrue);
     expect(fresh.videoPreload, isTrue);
     fresh.dispose();
     await fresh.db.close();
+  });
+
+  test('wifi article round preloads full originals after display tier', () async {
+    const a = 'https://wx1.sinaimg.cn/large/fa.jpg';
+    const b = 'https://wx2.sinaimg.cn/large/fb.jpg';
+    await seedArticle(
+      'mf-1',
+      'https://weibo.com/1/fa',
+      '<img src="$a"/><img src="$b"/>',
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await images.idle();
+    expect(
+      images.filePathFor('https://wx1.sinaimg.cn/mw690/fa.jpg'),
+      isNotNull,
+    );
+    expect(
+      images.filePathFor('https://wx2.sinaimg.cn/mw690/fb.jpg'),
+      isNotNull,
+    );
+    expect(images.filePathFor(a), isNotNull);
+    expect(images.filePathFor(b), isNotNull);
+    expect(requests.take(2).every((r) => r.contains('mw690')), isTrue);
+    final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
+    expect(rows['image|wx1.sinaimg.cn|preload'], [3, 1, 0, 0, 0, 0]);
+    expect(rows['image|wx1.sinaimg.cn|full'], [4, 1, 0, 0, 0, 0]);
+    expect(rows['image|wx2.sinaimg.cn|full'], [4, 1, 0, 0, 0, 0]);
+  });
+
+  test('metered downloads only the first original, skips display preload', () async {
+    videos.meteredOverride = true;
+    const a = 'https://wx1.sinaimg.cn/large/ma.jpg';
+    const b = 'https://wx2.sinaimg.cn/large/mb.jpg';
+    await seedArticle(
+      'mf-1',
+      'https://weibo.com/1/ma',
+      '<img src="$a"/><img src="$b"/>',
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await images.idle();
+    expect(images.filePathFor(a), isNotNull);
+    expect(images.filePathFor(b), isNull);
+    expect(requests.where((r) => r.contains('mw690')), isEmpty);
+    final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
+    expect(rows['image|wx1.sinaimg.cn|full'], [4, 1, 0, 0, 0, 4]);
+  });
+
+  test('full prefetch off keeps display-only preload', () async {
+    await store.setImageFullPrefetch(false);
+    const a = 'https://wx1.sinaimg.cn/large/oa.jpg';
+    await seedArticle(
+      'mf-1',
+      'https://weibo.com/1/oa',
+      '<img src="$a"/>',
+    );
+    await prefetch.runArticle(store, 'mf-1');
+    await images.idle();
+    expect(
+      images.filePathFor('https://wx1.sinaimg.cn/mw690/oa.jpg'),
+      isNotNull,
+    );
+    expect(requests.where((r) => r.contains('/large/')), isEmpty);
   });
 
   test('resolve pacing is per source, sources do not queue behind each other', () async {

@@ -90,6 +90,7 @@ class ImageDiskCache {
     String url, {
     Map<String, String>? headers,
     String trigger = 'view',
+    bool allowMetered = false,
   }) {
     if (!_ready || !url.startsWith('http')) return;
     final hash = hashOf(url);
@@ -100,7 +101,13 @@ class ImageDiskCache {
     }
     _queued.add(hash);
     _queue.add(
-      _ImageJob(url: url, hash: hash, headers: headers, trigger: trigger),
+      _ImageJob(
+        url: url,
+        hash: hash,
+        headers: headers,
+        trigger: trigger,
+        allowMetered: allowMetered,
+      ),
     );
     _drain();
   }
@@ -130,7 +137,7 @@ class ImageDiskCache {
     try {
       if (startGap > Duration.zero) await Future.delayed(startGap);
       final metered = await _metered();
-      if (!allowCellular && metered) {
+      if (!allowCellular && !job.allowMetered && metered) {
         debugPrint('skip, 蜂窝网络不缓存图片, url: ${job.url}');
         return;
       }
@@ -312,11 +319,13 @@ class _ImageJob {
   final String hash;
   final Map<String, String>? headers;
   final String trigger;
+  final bool allowMetered;
   const _ImageJob({
     required this.url,
     required this.hash,
     this.headers,
     this.trigger = 'view',
+    this.allowMetered = false,
   });
 }
 
