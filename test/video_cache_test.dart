@@ -314,10 +314,11 @@ void main() {
   });
 
   test('legacy douyin cache is swept and fresh downloads mark v2', () async {
+    final dir = Directory('${tmp.path}/video_cache')..createSync();
     void seed(String key, int quality, int v, {bool partial = false}) {
       final hash = VideoCache.hashOf(key, quality);
-      File('${tmp.path}/vc_$hash.mp4').writeAsBytesSync(List.filled(64, 9));
-      File('${tmp.path}/vc_$hash.json').writeAsStringSync(
+      File('${dir.path}/vc_$hash.mp4').writeAsBytesSync(List.filled(64, 9));
+      File('${dir.path}/vc_$hash.json').writeAsStringSync(
         jsonEncode({
           'v': v,
           'key': key,
@@ -345,20 +346,20 @@ void main() {
     );
     expect(await cache.lookup('douyin:legacy', quality: 0), isNull);
     final legacy = VideoCache.hashOf('douyin:legacy', 0);
-    expect(File('${tmp.path}/vc_$legacy.mp4').existsSync(), isFalse);
-    expect(File('${tmp.path}/vc_$legacy.json').existsSync(), isFalse);
+    expect(File('${dir.path}/vc_$legacy.mp4').existsSync(), isFalse);
+    expect(File('${dir.path}/vc_$legacy.json').existsSync(), isFalse);
     final partial = VideoCache.hashOf('douyin:partial', 0);
-    expect(File('${tmp.path}/vc_$partial.mp4').existsSync(), isFalse);
-    expect(File('${tmp.path}/vc_$partial.json').existsSync(), isFalse);
+    expect(File('${dir.path}/vc_$partial.mp4').existsSync(), isFalse);
+    expect(File('${dir.path}/vc_$partial.json').existsSync(), isFalse);
     expect(await cache.lookup('douyin:fresh', quality: 0), isNotNull);
     expect(await cache.lookup('weibo:old', quality: 720), isNotNull);
     cache.enqueue(_media('douyin:legacy', quality: 0));
     await cache.idle();
     expect(await cache.lookup('douyin:legacy', quality: 0), isNotNull);
     final raw =
-        jsonDecode(File('${tmp.path}/vc_$legacy.json').readAsStringSync())
+        jsonDecode(File('${dir.path}/vc_$legacy.json').readAsStringSync())
             as Map;
     expect(raw['v'], 2);
-    expect(File('${tmp.path}/vc_$legacy.mp4').lengthSync(), 128);
+    expect(File('${dir.path}/vc_$legacy.mp4').lengthSync(), 128);
   });
 }
