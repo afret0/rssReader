@@ -845,8 +845,8 @@ class _VideoBlockState extends State<VideoBlock>
     _autoplayCheckQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoplayCheckQueued = false;
-      _maybePreload();
       _maybeAutoplay();
+      _maybePreload();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -862,6 +862,7 @@ class _VideoBlockState extends State<VideoBlock>
         _session.switching) {
       return;
     }
+    if (_session.headReady) return;
     if (_preloadFailed || store.isVideoGone(_videoKey)) return;
     if (VideoSession.anyPlaying) {
       _preloadWaiting.add(this);

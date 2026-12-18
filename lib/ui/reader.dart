@@ -822,7 +822,7 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 }
 
 class ReaderPane extends StatefulWidget {
-  static const double endSwipeFraction = 1 / 3;
+  static const double endSwipeFraction = 1 / 4;
 
   final AppStore store;
   final bool showBack;
@@ -888,6 +888,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   bool _readFired = false;
   double _centerSpacer = 0;
   final ValueNotifier<int> _galleryIndex = ValueNotifier<int>(-1);
+  final Map<int, Size> _imageNatural = {};
   List<Widget>? _bodyCache;
   ({String articleId, String query, double cap, RssTokens tokens})?
   _bodyCacheKey;
@@ -1034,6 +1035,7 @@ class _ReaderPaneState extends State<ReaderPane> {
       _parsedContentHtml = null;
       _bodyCache = null;
       _bodyCacheKey = null;
+      _imageNatural.clear();
       return;
     }
     if (selected.article.id == _parsedArticleId &&
@@ -1044,6 +1046,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     _parsedContentHtml = selected.article.contentHtml;
     _bodyCache = null;
     _bodyCacheKey = null;
+    _imageNatural.clear();
     _centerSpacer = 0;
     _blocks = parseHtmlBlocks(
       selected.article.contentHtml,
@@ -1539,16 +1542,25 @@ class _ReaderPaneState extends State<ReaderPane> {
   Widget _maybeScrollbar(Widget child) =>
       widget.pagerMode ? child : Scrollbar(controller: _scroll, child: child);
 
-  List<RssImageRef> _imageRefs(String articleId) => [
-    for (final b in _blocks)
-      if (b.kind == BlockKind.image)
+  List<RssImageRef> _imageRefs(String articleId) {
+    final refs = <RssImageRef>[];
+    var idx = 0;
+    for (final b in _blocks) {
+      if (b.kind != BlockKind.image) continue;
+      final n = _imageNatural[idx];
+      refs.add(
         RssImageRef(
           url: b.imageUrl,
           fullUrl: b.imageFullUrl,
           thumbUrl: b.imageThumbUrl,
           tag: '$articleId:${b.ordinal}',
+          aspect: n == null || n.height <= 0 ? null : n.width / n.height,
         ),
-  ];
+      );
+      idx++;
+    }
+    return refs;
+  }
 
   Future<void> _openViewer(String articleId, int index) async {
     final landed = await Navigator.of(context).push<int>(
@@ -1620,6 +1632,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   onLoaded: _onImageLoaded,
                   onOpen: (url) => _openLink(url),
                   onView: () => _openViewer(articleId, 0),
+                  onNatural: (s) => _imageNatural[0] = s,
                 ),
               ),
             ),
@@ -1639,6 +1652,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   onLoaded: _onImageLoaded,
                   onOpen: (url) => _openLink(url),
                   onView: (g) => _openViewer(articleId, g),
+                  onNatural: (i, s) => _imageNatural[i] = s,
                 ),
               ),
             ),
@@ -1741,6 +1755,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
                 onView: () => _openViewer(articleId, startGlobal),
+                onNatural: (s) => _imageNatural[startGlobal] = s,
               ),
             ),
           ),
@@ -1759,6 +1774,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
                 onView: (g) => _openViewer(articleId, g),
+                onNatural: (i, s) => _imageNatural[startGlobal + i] = s,
               ),
             ),
           ),
@@ -2093,6 +2109,7 @@ class _ImageBlock extends StatefulWidget {
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
   final VoidCallback onView;
+  final void Function(Size natural)? onNatural;
   const _ImageBlock({
     required this.url,
     required this.fullUrl,
@@ -2101,6 +2118,7 @@ class _ImageBlock extends StatefulWidget {
     required this.onLoaded,
     required this.onOpen,
     required this.onView,
+    this.onNatural,
   });
 
   @override
@@ -2157,6 +2175,7 @@ class _ImageBlockState extends State<_ImageBlock> {
             fit: BoxFit.contain,
             onNatural: (s) {
               if (!mounted) return;
+              widget.onNatural?.call(s);
               if (_natural == null ||
                   _natural!.width != s.width ||
                   _natural!.height != s.height) {
@@ -2230,6 +2249,7 @@ class _ImageCarousel extends StatefulWidget {
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
   final void Function(int globalIndex) onView;
+  final void Function(int localIndex, Size natural)? onNatural;
   const _ImageCarousel({
     super.key,
     required this.images,
@@ -2239,6 +2259,7 @@ class _ImageCarousel extends StatefulWidget {
     required this.onLoaded,
     required this.onOpen,
     required this.onView,
+    this.onNatural,
   });
 
   @override
@@ -2574,6 +2595,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                           fit: BoxFit.contain,
                                           onNatural: (s) {
                                             if (!mounted) return;
+                                            widget.onNatural?.call(i, s);
                                             final old = _natural[i];
                                             if (old == null ||
                                                 old.width != s.width ||

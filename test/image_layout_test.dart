@@ -343,6 +343,26 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('inline natural aspect flows into the gallery ref', (tester) async {
+    final png = await _png(tester, 800, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/hero-flow.png"/>');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final page = tester.widget<ImageViewerPage>(find.byType(ImageViewerPage));
+    expect(page.images.single.aspect, closeTo(2, 0.01));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
   testWidgets('tall image shrinks to fit fully within 0.8 viewport', (
     tester,
   ) async {
@@ -1044,6 +1064,34 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('gallery reserves window-fit box from aspect before original lands', (
+    tester,
+  ) async {
+    const full = 'https://x.example/hero-aspect-full.png';
+    final big = await _png(tester, 1200, 600);
+    final gated = _GatedClient(big);
+    debugNetworkImageHttpClientProvider = () => gated;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [RssImageRef(url: full, tag: 'hero', aspect: 2)],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.getSize(find.byType(RssFallbackImage)), const Size(800, 400));
+    await tester.runAsync(() async {
+      gated.gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pump();
+    expect(tester.getSize(find.byType(RssFallbackImage)), const Size(800, 400));
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery original is disk-cached and reopens without network', (
     tester,
   ) async {
@@ -1479,6 +1527,53 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('gallery single image swipe both directions closes', (tester) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/single-probe.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ImageViewerPage(
+                      images: [
+                        RssImageRef(
+                          url: 'https://x.example/single-probe.png',
+                          tag: 'sp',
+                        ),
+                      ],
+                      initialIndex: 0,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing, reason: 'right swipe');
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing, reason: 'left swipe');
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery return syncs the reader carousel to the last image', (
     tester,
   ) async {
@@ -1792,7 +1887,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop video ending gets a third-viewport blank', (
+  testWidgets('desktop video ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1820,7 +1915,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop video carousel ending gets a third-viewport blank', (
+  testWidgets('desktop video carousel ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1878,7 +1973,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop image ending gets a third-viewport blank', (
+  testWidgets('desktop image ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);
@@ -1907,7 +2002,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('vertical image ending gets a third-viewport swipe blank', (
+  testWidgets('vertical image ending gets a quarter-viewport swipe blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);

@@ -62,6 +62,9 @@ class _FakeVideoCache extends VideoCache {
   void enqueue(VideoCacheSpec spec) => enqueued.add(spec);
 
   @override
+  Future<String?> streamUrl(VideoCacheSpec spec) async => null;
+
+  @override
   Future<void> idle() async {}
 
   @override
@@ -204,6 +207,21 @@ const _weiboOk = {
         'mp4_hd_mp4': 'https://f.video.weibocdn.com/freshhd.mp4',
       },
       'media_info': {'stream_url': 'https://f.video.weibocdn.com/ld.mp4'},
+    },
+  },
+};
+
+const _weiboBigOk = {
+  'ok': 1,
+  'data': {
+    'page_info': {
+      'type': 'video',
+      'duration': 200,
+      'urls': {
+        'mp4_720p_mp4': 'https://f.video.weibocdn.com/big720.mp4',
+        'mp4_hd_mp4': 'https://f.video.weibocdn.com/bighd.mp4',
+      },
+      'media_info': {'stream_url': 'https://f.video.weibocdn.com/bigld.mp4'},
     },
   },
 };
@@ -780,7 +798,7 @@ void main() {
       expect(stream.url, 'https://www.douyin.com/aweme/v1/play/?file_id=9');
     });
 
-    test('douyin all lines dead throws without retry', () async {
+    test('douyin all lines dead retries each line once then throws', () async {
       final hits = <String, int>{};
       final resolver = VideoResolver(MockClient((req) async {
         hits.update(req.url.toString(), (v) => v + 1, ifAbsent: () => 1);
@@ -810,8 +828,35 @@ void main() {
           ),
         ),
       );
-      expect(hits.values.every((n) => n == 1), isTrue);
+      expect(hits.values.every((n) => n == 2), isTrue);
       expect(hits, hasLength(4));
+    });
+
+    test('douyin retry pass recovers a line that 403ed on the first pass',
+        () async {
+      final hits = <String, int>{};
+      final resolver = VideoResolver(MockClient((req) async {
+        final u = req.url.toString();
+        hits.update(u, (v) => v + 1, ifAbsent: () => 1);
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location':
+                'https://badcdn.example/${req.url.queryParameters['file_id']}.mp4',
+          });
+        }
+        if (hits[u] == 1) return http.Response('', 403);
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.url, 'https://badcdn.example/a.mp4');
+      expect(hits['https://badcdn.example/a.mp4'], 2);
     });
 
     test('douyin all play 404 marks source gone', () async {
@@ -4036,6 +4081,91 @@ void main() {
       expect(stream.manifestPath, isNull);
     });
 
+    test('bilibili pgc guest resolves preview via ep_id', () async {
+      final seen = <Uri>[];
+      final resolver = VideoResolver(MockClient((req) async {
+        seen.add(req.url);
+        if (req.url.path.contains('/view')) {
+          return _json({
+            'code': 0,
+            'data': {
+              'cid': 44490688033,
+              'bvid': 'BV1Fdm2zMECq',
+              'redirect_url':
+                  'https://www.bilibili.com/bangumi/play/ep8960998?theme=movie',
+            },
+          });
+        }
+        return _json({
+          'code': 0,
+          'result': {
+            'is_preview': 1,
+            'quality': 32,
+            'timelength': 33000,
+            'accept_quality': [80, 64, 32, 16],
+            'accept_description': ['高清 1080P', '高清 720P', '清晰 480P', '流畅 360P'],
+            'durl': [
+              {'url': 'https://upos.example/preview.mp4', 'size': 18785389},
+            ],
+          },
+        });
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.bilibili,
+          id: 'BV1Fdm2zMECq',
+          pageUrl: 'https://www.bilibili.com/video/BV1Fdm2zMECq',
+        ),
+      );
+      expect(stream.url, 'https://upos.example/preview.mp4');
+      expect(stream.quality, 32);
+      final play = seen.firstWhere((u) => u.path.contains('playurl'));
+      expect(play.host, 'api.bilibili.com');
+      expect(play.path, '/pgc/player/web/playurl');
+      expect(play.queryParameters['ep_id'], '8960998');
+      expect(play.queryParameters['fnval'], '1');
+      expect(stream.cache!.sizeBytes, 18785389);
+    });
+
+    test('bilibili pgc login resolves dash via ep_id', () async {
+      final seen = <Uri>[];
+      final resolver = VideoResolver(MockClient((req) async {
+        seen.add(req.url);
+        if (req.url.path.contains('/view')) {
+          return _json({
+            'code': 0,
+            'data': {
+              'cid': 999,
+              'bvid': 'BV1Fdm2zMECq',
+              'redirect_url': 'https://www.bilibili.com/bangumi/play/ep8960998',
+            },
+          });
+        }
+        return _json({
+          'code': 0,
+          'result': _biliDashPayload()['data'],
+        });
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.bilibili,
+          id: 'BV1Fdm2zMECq',
+          pageUrl: 'https://www.bilibili.com/video/BV1Fdm2zMECq',
+        ),
+        biliCookie: 'ck',
+      );
+      expect(stream.url, startsWith('file://'));
+      expect(stream.quality, 112);
+      final play = seen.firstWhere((u) => u.path.contains('playurl'));
+      expect(play.path, '/pgc/player/web/playurl');
+      expect(play.queryParameters['ep_id'], '8960998');
+      expect(play.queryParameters['fnval'], '16');
+      addTearDown(() {
+        final f = File(stream.manifestPath!);
+        if (f.existsSync()) f.deleteSync();
+      });
+    });
+
     testWidgets('preload initializes a visible video without playing it', (
       tester,
     ) async {
@@ -4398,6 +4528,38 @@ void main() {
       expect(fakePlatform.playedIds, contains(1));
       expect(find.byIcon(Icons.pause), findsOneWidget);
       expect(find.byIcon(Icons.play_arrow), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay still boots a big video whose preload is head-only', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboBigOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      store.videoAutoplay = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

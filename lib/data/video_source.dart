@@ -257,6 +257,7 @@ class VideoResolver {
   static const requestTimeout = Duration(seconds: 15);
   static const douyinProbeTimeout = Duration(seconds: 5);
   static const douyinProbeMaxHops = 5;
+  static const douyinProbePasses = 2;
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -290,39 +291,44 @@ class VideoResolver {
     }
     const headers = <String, String>{'User-Agent': _desktopUa};
     final sw = Stopwatch()..start();
-    final probes = [
-      for (final url in lines) _probeDouyinLine(url, headers),
-    ];
     final failures = <String>[];
     var goneCount = 0;
-    for (var i = 0; i < lines.length; i++) {
-      final r = await probes[i];
-      if (r.err == 'play 404') goneCount++;
-      final verified = r.url;
-      if (verified != null) {
-        debugPrint(
-          'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
-          'cdn: ${Uri.parse(verified).host}, '
-          'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
-        );
-        return VideoStream(
-          url: verified,
-          headers: headers,
-          cache: VideoCacheSpec(
-            videoKey: '${ref.provider.name}:${ref.id}',
-            quality: 0,
-            parts: [
-              VideoCachePart(
-                role: videoCacheRoleMedia,
-                urls: <String>{verified, ...lines}.toList(),
-              ),
-            ],
+    for (var pass = 0; pass < douyinProbePasses; pass++) {
+      goneCount = 0;
+      failures.clear();
+      final probes = [
+        for (final url in lines) _probeDouyinLine(url, headers),
+      ];
+      for (var i = 0; i < lines.length; i++) {
+        final r = await probes[i];
+        if (r.err == 'play 404') goneCount++;
+        final verified = r.url;
+        if (verified != null) {
+          debugPrint(
+            'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
+            'pass: $pass, cdn: ${Uri.parse(verified).host}, '
+            'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
+          );
+          return VideoStream(
+            url: verified,
             headers: headers,
-            sizeBytes: r.size,
-          ),
-        );
+            cache: VideoCacheSpec(
+              videoKey: '${ref.provider.name}:${ref.id}',
+              quality: 0,
+              parts: [
+                VideoCachePart(
+                  role: videoCacheRoleMedia,
+                  urls: <String>{verified, ...lines}.toList(),
+                ),
+              ],
+              headers: headers,
+              sizeBytes: r.size,
+            ),
+          );
+        }
+        failures.add('line$i ${r.err}');
       }
-      failures.add('line$i ${r.err}');
+      if (goneCount == lines.length) break;
     }
     final gone = goneCount == lines.length;
     debugPrint(
@@ -518,15 +524,23 @@ class VideoResolver {
     final bvid = (viewData?['bvid'] as String?) ?? (isBvid ? id : '');
     final aid = viewData?['aid']?.toString() ?? (isBvid ? '' : id);
     if (cid == null) throw VideoResolveException('bilibili no cid');
+    final videoKey = '${VideoProvider.bilibili.name}:$id';
+    final epId = _pgcEpId(viewData);
+    if (epId != null) {
+      return _resolveBilibiliPgc(epId, cid, quality, headers, videoKey);
+    }
     final playQuery = bvid.isNotEmpty ? 'bvid=$bvid' : 'aid=$aid';
     if ((biliCookie ?? '').isNotEmpty) {
       final dash = await _resolveBilibiliDash(
-        playQuery,
+        Uri.parse(
+          'https://api.bilibili.com/x/player/playurl'
+          '?$playQuery&cid=$cid&qn=${quality ?? 120}&fnval=16&fourk=1',
+        ),
         cid,
         quality,
         headers,
         bvid.isNotEmpty ? bvid : 'av$aid',
-        '${VideoProvider.bilibili.name}:$id',
+        videoKey,
       );
       if (dash != null) return dash;
     }
@@ -541,7 +555,51 @@ class VideoResolver {
     if (play['code'] != 0) {
       throw VideoResolveException('bilibili playurl ${play['message']}');
     }
-    final playData = play['data'] as Map?;
+    return _biliProgressive(play['data'] as Map?, headers, videoKey, quality);
+  }
+
+  int? _pgcEpId(Map? viewData) {
+    final redirect = viewData?['redirect_url'];
+    if (redirect is! String) return null;
+    final m = RegExp(r'/ep(\d+)').firstMatch(redirect);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  Future<VideoStream> _resolveBilibiliPgc(
+    int epId,
+    int cid,
+    int? quality,
+    Map<String, String> headers,
+    String videoKey,
+  ) async {
+    final base =
+        'https://api.bilibili.com/pgc/player/web/playurl?ep_id=$epId'
+        '&qn=${quality ?? 120}';
+    if ((headers['Cookie'] ?? '').isNotEmpty) {
+      final dash = await _resolveBilibiliDash(
+        Uri.parse('$base&fnval=16&fourk=1'),
+        cid,
+        quality,
+        headers,
+        'ep$epId',
+        videoKey,
+        payloadKey: 'result',
+      );
+      if (dash != null) return dash;
+    }
+    final play = await _getJson(Uri.parse('$base&fnval=1'), headers);
+    if (play['code'] != 0) {
+      throw VideoResolveException('bilibili pgc playurl ${play['message']}');
+    }
+    return _biliProgressive(play['result'] as Map?, headers, videoKey, quality);
+  }
+
+  VideoStream _biliProgressive(
+    Map? playData,
+    Map<String, String> headers,
+    String videoKey,
+    int? quality,
+  ) {
     final durl = playData?['durl'] as List?;
     final url = (durl?.firstOrNull as Map?)?['url'] as String? ?? '';
     if (url.isEmpty) throw VideoResolveException('bilibili no stream url');
@@ -568,7 +626,7 @@ class VideoResolver {
       qualities: displayQualities,
       quality: picked,
       cache: VideoCacheSpec(
-        videoKey: '${VideoProvider.bilibili.name}:$id',
+        videoKey: videoKey,
         quality: picked,
         parts: [
           VideoCachePart(role: videoCacheRoleMedia, urls: [url]),
@@ -585,22 +643,17 @@ class VideoResolver {
   }
 
   Future<VideoStream?> _resolveBilibiliDash(
-    String playQuery,
+    Uri url,
     int cid,
     int? quality,
     Map<String, String> headers,
     String nameKey,
-    String videoKey,
-  ) async {
-    final play = await _getJson(
-      Uri.parse(
-        'https://api.bilibili.com/x/player/playurl'
-        '?$playQuery&cid=$cid&qn=${quality ?? 120}&fnval=16&fourk=1',
-      ),
-      headers,
-    );
+    String videoKey, {
+    String payloadKey = 'data',
+  }) async {
+    final play = await _getJson(url, headers);
     if (play['code'] != 0) return null;
-    final playData = play['data'] as Map?;
+    final playData = play[payloadKey] as Map?;
     final dash = playData?['dash'] as Map?;
     if (dash == null) return null;
     final byId = <int, Map>{};

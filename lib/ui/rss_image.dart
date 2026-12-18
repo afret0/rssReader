@@ -29,11 +29,13 @@ class RssImageRef {
   final String fullUrl;
   final String thumbUrl;
   final String tag;
+  final double? aspect;
   RssImageRef({
     required this.url,
     String? fullUrl,
     String? thumbUrl,
     required this.tag,
+    this.aspect,
   }) : fullUrl = fullUrl ?? url,
        thumbUrl = thumbUrl ?? url;
 }
@@ -55,6 +57,7 @@ class RssFallbackImage extends StatefulWidget {
   /// 原图解码前先顶这张（通常是已缓存的显示档），原图到了再换。
   final String? previewUrl;
   final bool fitToWindow;
+  final double? windowAspect;
   const RssFallbackImage({
     super.key,
     required this.url,
@@ -71,6 +74,7 @@ class RssFallbackImage extends StatefulWidget {
     this.tier = RssImageTier.full,
     this.previewUrl,
     this.fitToWindow = false,
+    this.windowAspect,
   });
 
   @override
@@ -293,6 +297,14 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
   @override
   Widget build(BuildContext context) {
     final diskPath = _diskPath;
+    Widget fitWindow(Widget child, int? frame) {
+      if (!widget.fitToWindow) return child;
+      if (frame != null) return rssFitImageToWindow(child);
+      final a = widget.windowAspect;
+      if (a != null && a > 0) return AspectRatio(aspectRatio: a, child: child);
+      return child;
+    }
+
     Widget frameBuilder(
       BuildContext context,
       Widget child,
@@ -326,17 +338,19 @@ class _RssFallbackImageState extends State<RssFallbackImage> {
           widget.previewUrl != null &&
           resolveImageTierUrl(widget.previewUrl!, RssImageTier.display) !=
               _activeUrl) {
-        return RssFallbackImage(
-          url: widget.previewUrl!,
-          tier: RssImageTier.display,
-          fit: BoxFit.contain,
-          fitToWindow: widget.fitToWindow,
+        return fitWindow(
+          RssFallbackImage(
+            url: widget.previewUrl!,
+            tier: RssImageTier.display,
+            fit: BoxFit.contain,
+            fitToWindow: widget.fitToWindow,
+          ),
+          frame,
         );
       }
       final built =
           widget.frameBuilder?.call(context, child, frame, syncLoaded) ?? child;
-      if (frame == null || !widget.fitToWindow) return built;
-      return rssFitImageToWindow(built);
+      return fitWindow(built, frame);
     }
 
     Widget errorBuilder(BuildContext context, Object error, StackTrace? stack) {

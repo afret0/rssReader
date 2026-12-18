@@ -222,6 +222,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         // 否则主指横移 18px 就抢走竞技场，捏合缩小变成翻页。
                         physics: pageZoomed || _contacts >= 2
                             ? const NeverScrollableScrollPhysics()
+                            : widget.images.length == 1
+                            ? const AlwaysScrollableScrollPhysics()
                             : null,
                         itemCount: widget.images.length,
                         onPageChanged: _onPage,
@@ -270,6 +272,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                                     fit: BoxFit.contain,
                                     fitToWindow: true,
                                     previewUrl: ref.url,
+                                    windowAspect: ref.aspect,
                                     loadingBuilder: (context, child, progress) {
                                       if (progress == null) return child;
                                       return Stack(

@@ -718,7 +718,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('text ending swipes end marker up a third of viewport', (
+  testWidgets('text ending swipes end marker up a quarter of viewport', (
     tester,
   ) async {
     final store = await _store();
@@ -787,7 +787,7 @@ void main() {
     await shortStore.db.close();
   });
 
-  testWidgets('video ending swipes up a third of viewport, fresh swipe flips', (
+  testWidgets('video ending swipes up a quarter of viewport, fresh swipe flips', (
     tester,
   ) async {
     final store = await _store();
