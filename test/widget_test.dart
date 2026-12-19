@@ -153,7 +153,7 @@ void main() {
             of: find.byType(SettingsPage),
             matching: find.byType(Scrollable),
           )
-          .first,
+          .last,
     );
     await tester.tap(tile);
     await tester.pump();
@@ -181,7 +181,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final urlField = find.widgetWithText(TextField, 'Miniflux 地址（如 http://121.40.66.234:18080）');
     await tester.scrollUntilVisible(urlField, 200, scrollable: scrollable);
     await tester.enterText(urlField, 'http://draft');
@@ -243,7 +243,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     expect(find.text('图片'), findsOneWidget);
     expect(find.text('视频'), findsOneWidget);
     expect(find.text('手机流量也下载'), findsNothing);
@@ -357,7 +357,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final biliTitle = find.text('B站登录');
     await tester.scrollUntilVisible(biliTitle, 200, scrollable: scrollable);
     await tester.pump();
@@ -405,7 +405,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final check = find.widgetWithText(TextButton, '检测');
     await tester.scrollUntilVisible(check, 200, scrollable: scrollable);
     await tester.pump();
@@ -443,7 +443,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final field = find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔）');
     await tester.scrollUntilVisible(field, 200, scrollable: scrollable);
     await tester.enterText(field, ' 广告 ，推广, ad，AD,');

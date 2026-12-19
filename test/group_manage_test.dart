@@ -386,7 +386,7 @@ void main() {
             of: find.byType(SettingsPage),
             matching: find.byType(Scrollable),
           )
-          .first,
+          .last,
     );
     await tester.tap(entry);
     await tester.pumpAndSettle();

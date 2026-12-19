@@ -29,7 +29,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final label = find.text('已读保留');
     await tester.scrollUntilVisible(label, 200, scrollable: scrollable);
     final row = find.ancestor(of: label, matching: find.byType(Row)).first;

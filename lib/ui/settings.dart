@@ -60,6 +60,9 @@ class _SettingsPageState extends State<SettingsPage> {
   int _imageCacheBytes = 0;
   bool _clearingImageCache = false;
   final _focus = FocusNode();
+  final _queryController = TextEditingController();
+  final _queryFocus = FocusNode();
+  String _query = '';
   late final TextEditingController _minifluxUrl;
   late final TextEditingController _minifluxUser;
   late final TextEditingController _minifluxPass;
@@ -123,9 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
     store.addListener(_syncLoginChecks);
     unawaited(_checkBili());
     unawaited(_checkWeibo());
-    _historyDays = TextEditingController(
-      text: '${store.historyRetentionDays}',
-    );
+    _historyDays = TextEditingController(text: '${store.historyRetentionDays}');
     _filterKeywords = TextEditingController(
       text: formatKeywords(store.filterKeywords),
     );
@@ -148,6 +149,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _biliCheckGen++;
     _weiboCheckGen++;
     _focus.dispose();
+    _queryController.dispose();
+    _queryFocus.dispose();
     _minifluxUrl.dispose();
     _minifluxUser.dispose();
     _minifluxPass.dispose();
@@ -169,6 +172,24 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _close() {
     Navigator.of(context).maybePop();
+  }
+
+  void _setQuery(String raw) {
+    setState(() => _query = raw.trim().toLowerCase());
+  }
+
+  void _clearQuery() {
+    _queryController.clear();
+    _setQuery('');
+  }
+
+  void _onEscape() {
+    if (_queryController.text.isNotEmpty) {
+      _clearQuery();
+      _focus.requestFocus();
+      return;
+    }
+    _close();
   }
 
   Future<void> _loadVideoCacheBytes() async {
@@ -299,15 +320,20 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return SwipeBackScope(onBack: _close, child: _buildPage(context));
+    return SwipeBackScope(onBack: _onEscape, child: _buildPage(context));
   }
 
   Widget _buildPage(BuildContext context) {
     final t = inkOf(context);
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    final all = _allCards(context);
+    final visible = all
+        .map((c) => _buildCard(context, c))
+        .whereType<Widget>()
+        .toList();
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): _close,
+        const SingleActivator(LogicalKeyboardKey.escape): _onEscape,
         SingleActivator(
           LogicalKeyboardKey.comma,
           meta: mac,
@@ -347,48 +373,110 @@ class _SettingsPageState extends State<SettingsPage> {
                           color: t.ink,
                         ),
                       ),
+                      const SizedBox(width: RssSpacing.md),
+                      Expanded(
+                        child: Text(
+                          _query.isEmpty
+                              ? '共 ${all.length} 项'
+                              : '命中 ${visible.length} / 共 ${all.length} 项',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: t.inkMuted),
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 1400
-                          ? 3
-                          : constraints.maxWidth >= 900
-                          ? 2
-                          : 1;
-                      final cards = _cards(context);
-                      final perColumn = (cards.length / columns).ceil();
-                      return SingleChildScrollView(
-                        padding: const EdgeInsets.all(RssSpacing.lg),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (var c = 0; c < columns; c++) ...[
-                              if (c > 0) const SizedBox(width: RssSpacing.lg),
-                              Expanded(
-                                child: Column(
-                                  children: [
-                                    for (
-                                      var i = c * perColumn;
-                                      i < (c + 1) * perColumn &&
-                                          i < cards.length;
-                                      i++
-                                    ) ...[
-                                      if (i > c * perColumn)
-                                        const SizedBox(height: RssSpacing.lg),
-                                      cards[i],
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: RssSpacing.lg,
                   ),
+                  child: TextField(
+                    controller: _queryController,
+                    focusNode: _queryFocus,
+                    onChanged: _setQuery,
+                    textInputAction: TextInputAction.search,
+                    onEditingComplete: () => _queryController.clearComposing(),
+                    style: TextStyle(fontSize: 13, color: t.ink),
+                    decoration: InputDecoration(
+                      hintText: '搜索设置…',
+                      prefixIcon: Icon(
+                        Icons.search,
+                        size: 16,
+                        color: t.inkFaint,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _queryController,
+                        builder: (context, value, _) {
+                          final hasText = value.text.isNotEmpty;
+                          return RssIconButton(
+                            icon: Icons.close,
+                            label: '清除搜索',
+                            size: 14,
+                            onPressed: hasText ? _clearQuery : null,
+                          );
+                        },
+                      ),
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: RssSpacing.sm),
+                Expanded(
+                  child: visible.isEmpty
+                      ? Center(
+                          child: Text(
+                            '没有匹配的设置项',
+                            style: TextStyle(fontSize: 13, color: t.inkMuted),
+                          ),
+                        )
+                      : LayoutBuilder(
+                          builder: (context, constraints) {
+                            final columns = constraints.maxWidth >= 1400
+                                ? 3
+                                : constraints.maxWidth >= 900
+                                ? 2
+                                : 1;
+                            final cards = visible;
+                            final perColumn = (cards.length / columns).ceil();
+                            return SingleChildScrollView(
+                              padding: const EdgeInsets.all(RssSpacing.lg),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (var c = 0; c < columns; c++) ...[
+                                    if (c > 0)
+                                      const SizedBox(width: RssSpacing.lg),
+                                    Expanded(
+                                      child: Column(
+                                        children: [
+                                          for (
+                                            var i = c * perColumn;
+                                            i < (c + 1) * perColumn &&
+                                                i < cards.length;
+                                            i++
+                                          ) ...[
+                                            if (i > c * perColumn)
+                                              const SizedBox(
+                                                height: RssSpacing.lg,
+                                              ),
+                                            cards[i],
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                 ),
               ],
             ),
@@ -398,19 +486,35 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  List<Widget> _cards(BuildContext context) {
+  List<_SettingsCard> _allCards(BuildContext context) {
     final t = inkOf(context);
     final bg = widget.bg;
+    const linkNote =
+        '跳转 app：优先用目标应用打开（仅 Android），未安装时回落浏览器；应用内浏览器仅 Android 生效，其余平台走系统浏览器。';
+    const imageModeNote =
+        '直连优先：先连源站图床，失败立即走服务器缓存；超过等待秒数未出图再并行拉缓存，谁先出图用谁。web 端此档按走缓存加载。';
+    const unreadStayNote =
+        '未读列表只保留最近读过的这么多篇已读文章，读新的一篇就把最旧的移出；0 = 不保留。正在读的那篇始终保留，只影响本机列表显示，不改服务器已读状态。';
+    const starNote = '收藏超过该天数自动取消收藏（写服务器，对所有设备生效），文章本身不删除；清理在每次拉取完成后执行。';
+    const autoplayNote = '抖音/微博/B站等视频可见过半时自动播放，滚出视口自动暂停、滚回续播；手动暂停的不续播';
+    const retentionNote = '本地缓存保留 90 天（按入库时间，收藏中的除外），服务器不受影响';
+    const lossProtectNote = '服务器订阅列表突然为空时绝不清空本地镜像与文章；关闭后按服务器原样同步';
+    const filterNote =
+        '所有订阅通用，逗号分隔（大小写不敏感子串）：新拉取的文章标题含任一关键字就不入库；'
+        '保存后立刻异步清理本地已入库的命中文章（含未读，收藏中的除外）。'
+        '名单随云同步在各设备生效，服务器文章不动；单个订阅的关键字在订阅管理页的编辑弹窗里配置。';
+    const feedManageNote =
+        '管理服务器上的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅，查看抓取失败的源。改动对所有设备生效。';
+    const groupManageNote = '新增、重命名、删除分组，把订阅拖入其它分组（对所有设备生效）；拖动分组顺序仅本机保存。';
+    const historyNote =
+        '打开文章即记录，同一篇只留最近一次浏览。默认 30 天，可设 1~3650 天；'
+        '过期记录每次刷新后清理，本地与云端一并删除。';
+    const minifluxNote = '家里 Miniflux 采集端：负责抓取全部订阅源，App 从它拉取文章与已读状态，多设备自动一致。';
     return [
-      _card(context, '外观', [
-        SwitchListTile(
-          title: Text('深色模式', style: TextStyle(fontSize: 13, color: t.ink)),
-          value: store.dark,
-          onChanged: store.setDark,
-          contentPadding: EdgeInsets.zero,
-        ),
+      _SettingsCard('外观', [
+        _switchItem(context, '深色模式', store.dark, store.setDark),
         if (bg != null)
-          _row(
+          _rowItem(
             context,
             '背景图案',
             ListenableBuilder(
@@ -452,8 +556,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            extra: const ['随机图案', '不使用', '换一个'],
           ),
-        _row(
+        _rowItem(
           context,
           '界面字体',
           Row(
@@ -480,8 +585,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 TextButton(onPressed: _importFont, child: const Text('导入字体')),
             ],
           ),
+          extra: const ['导入字体'],
         ),
-        _slider(
+        _sliderItem(
           context,
           '界面字号',
           _scale,
@@ -492,7 +598,7 @@ class _SettingsPageState extends State<SettingsPage> {
           (v) => setState(() => _scale = v),
           (v) => store.setFontScale(v),
         ),
-        _slider(
+        _sliderItem(
           context,
           '正文字号',
           _articleSize,
@@ -504,9 +610,9 @@ class _SettingsPageState extends State<SettingsPage> {
           (v) => store.setArticleFontSize(v),
         ),
       ]),
-      _card(context, '阅读', [
-        if (!kIsWeb) ...[
-          _row(
+      _SettingsCard('阅读', [
+        if (!kIsWeb)
+          _rowItem(
             context,
             '链接打开方式',
             DropdownButton<String>(
@@ -525,22 +631,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (mode != null) store.setLinkOpenMode(mode);
               },
             ),
+            note: linkNote,
           ),
-          Text(
-            '跳转 app：优先用目标应用打开（仅 Android），未安装时回落浏览器；应用内浏览器仅 Android 生效，其余平台走系统浏览器。',
-            style: TextStyle(fontSize: 12, color: t.inkMuted),
-          ),
-        ],
-        SwitchListTile(
-          title: Text(
-            '悬浮翻页按钮',
-            style: TextStyle(fontSize: 13, color: t.ink),
-          ),
-          value: store.pagerEnabled,
-          onChanged: store.setPagerEnabled,
-          contentPadding: EdgeInsets.zero,
+        _switchItem(
+          context,
+          '悬浮翻页按钮',
+          store.pagerEnabled,
+          store.setPagerEnabled,
         ),
-        _slider(
+        _sliderItem(
           context,
           '已读保留',
           _unreadStay,
@@ -550,12 +649,9 @@ class _SettingsPageState extends State<SettingsPage> {
           '${_unreadStay.round()} 篇',
           (v) => setState(() => _unreadStay = v),
           (v) => store.setUnreadStayLimit(v.round()),
+          note: unreadStayNote,
         ),
-        Text(
-          '未读列表只保留最近读过的这么多篇已读文章，读新的一篇就把最旧的移出；0 = 不保留。正在读的那篇始终保留，只影响本机列表显示，不改服务器已读状态。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
-        ),
-        _slider(
+        _sliderItem(
           context,
           '收藏保留',
           _starDays,
@@ -565,75 +661,81 @@ class _SettingsPageState extends State<SettingsPage> {
           '${_starDays.round()} 天',
           (v) => setState(() => _starDays = v),
           (v) => store.setStarRetentionDays(v.round()),
-        ),
-        Text(
-          '收藏超过该天数自动取消收藏（写服务器，对所有设备生效），文章本身不删除；清理在每次拉取完成后执行。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
+          note: starNote,
         ),
       ]),
-      _card(context, '图片', [
-        _row(
-          context,
-          '加载方式',
-          DropdownButton<String>(
-            value: store.imageLoadMode.name,
-            isExpanded: true,
-            underline: const SizedBox.shrink(),
-            style: TextStyle(fontSize: 13, color: t.ink),
-            dropdownColor: t.surface,
-            items: const [
-              DropdownMenuItem(value: 'direct', child: Text('直连图床')),
-              DropdownMenuItem(value: 'proxy', child: Text('走服务器缓存')),
-              DropdownMenuItem(value: 'race', child: Text('直连优先，缓存竞速')),
+      _SettingsCard('图片', [
+        _SettingsItem(
+          ['加载方式 图片加载 直连图床 走服务器缓存 竞速等待', imageModeNote],
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _row(
+                context,
+                '加载方式',
+                DropdownButton<String>(
+                  value: store.imageLoadMode.name,
+                  isExpanded: true,
+                  underline: const SizedBox.shrink(),
+                  style: TextStyle(fontSize: 13, color: t.ink),
+                  dropdownColor: t.surface,
+                  items: const [
+                    DropdownMenuItem(value: 'direct', child: Text('直连图床')),
+                    DropdownMenuItem(value: 'proxy', child: Text('走服务器缓存')),
+                    DropdownMenuItem(value: 'race', child: Text('直连优先，缓存竞速')),
+                  ],
+                  onChanged: (v) {
+                    final mode = ImageLoadMode.values.asNameMap()[v];
+                    if (mode != null) {
+                      setState(() {});
+                      store.setImageLoadMode(mode);
+                    }
+                  },
+                ),
+              ),
+              Text(
+                imageModeNote,
+                style: TextStyle(fontSize: 12, color: t.inkMuted),
+              ),
+              if (store.imageLoadMode == ImageLoadMode.race)
+                _slider(
+                  context,
+                  '竞速等待',
+                  _hedgeSecs,
+                  imageHedgeMinSeconds.toDouble(),
+                  imageHedgeMaxSeconds.toDouble(),
+                  imageHedgeMaxSeconds - imageHedgeMinSeconds,
+                  '${_hedgeSecs.round()} 秒',
+                  (v) => setState(() => _hedgeSecs = v),
+                  (v) => store.setImageHedgeSeconds(v.round()),
+                ),
             ],
-            onChanged: (v) {
-              final mode = ImageLoadMode.values.asNameMap()[v];
-              if (mode != null) {
-                setState(() {});
-                store.setImageLoadMode(mode);
-              }
-            },
           ),
+          afterGap: RssSpacing.md,
         ),
-        Text(
-          '直连优先：先连源站图床，失败立即走服务器缓存；超过等待秒数未出图再并行拉缓存，谁先出图用谁。web 端此档按走缓存加载。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
-        ),
-        if (store.imageLoadMode == ImageLoadMode.race)
-          _slider(
-            context,
-            '竞速等待',
-            _hedgeSecs,
-            imageHedgeMinSeconds.toDouble(),
-            imageHedgeMaxSeconds.toDouble(),
-            imageHedgeMaxSeconds - imageHedgeMinSeconds,
-            '${_hedgeSecs.round()} 秒',
-            (v) => setState(() => _hedgeSecs = v),
-            (v) => store.setImageHedgeSeconds(v.round()),
-          ),
         if (!kIsWeb) ...[
-          _netRow(
+          _netItem(
             context,
             '正文图预加载',
             '打开文章就把正文里的图下好，看图不再等',
             store.imagePreloadNet,
             store.setImagePreloadNet,
           ),
-          _netRow(
+          _netItem(
             context,
             '未读预下载',
             '每次刷新后，后台把全部未读文章的正文图下好',
             store.imagePrefetchNet,
             store.setImagePrefetchNet,
           ),
-          _netRow(
+          _netItem(
             context,
             '画廊原图',
             '点开大图看原图时提前下好；流量下只提前备下一张',
             store.imageFullPrefetchNet,
             store.setImageFullPrefetchNet,
           ),
-          _slider(
+          _sliderItem(
             context,
             '缓存上限',
             _imageCapGB,
@@ -647,7 +749,7 @@ class _SettingsPageState extends State<SettingsPage> {
               await _loadImageCacheBytes();
             },
           ),
-          _row(
+          _rowItem(
             context,
             '缓存占用',
             Row(
@@ -668,28 +770,22 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ]),
       if (!kIsWeb)
-        _card(context, '视频', [
-          SwitchListTile(
-            title: Text(
-              '自动播放',
-              style: TextStyle(fontSize: 13, color: t.ink),
-            ),
-            subtitle: Text(
-              '抖音/微博/B站等视频可见过半时自动播放，滚出视口自动暂停、滚回续播；手动暂停的不续播',
-              style: TextStyle(fontSize: 12, color: t.inkMuted),
-            ),
-            value: store.videoAutoplay,
-            onChanged: store.setVideoAutoplay,
-            contentPadding: EdgeInsets.zero,
+        _SettingsCard('视频', [
+          _switchItem(
+            context,
+            '自动播放',
+            store.videoAutoplay,
+            store.setVideoAutoplay,
+            note: autoplayNote,
           ),
-          _netRow(
+          _netItem(
             context,
             '可见预加载',
             '视频滚进屏幕就提前下；大视频只下前 60 秒，播放时看到哪下到哪并提前 60 秒',
             store.videoPreloadNet,
             store.setVideoPreloadNet,
           ),
-          _netRow(
+          _netItem(
             context,
             '整片预下载',
             '打开文章就把整片下好；超过 2 分钟或 50MB 的大视频只备开头',
@@ -697,7 +793,7 @@ class _SettingsPageState extends State<SettingsPage> {
             store.setVideoPrefetchNet,
           ),
           if (store.videoPreload || store.videoPrefetch)
-            _slider(
+            _sliderItem(
               context,
               '同时下载数',
               _preloadLimit,
@@ -708,7 +804,7 @@ class _SettingsPageState extends State<SettingsPage> {
               (v) => setState(() => _preloadLimit = v),
               (v) => store.setVideoPreloadLimit(v.round()),
             ),
-          _slider(
+          _sliderItem(
             context,
             '缓存上限',
             _videoCapGB,
@@ -722,7 +818,7 @@ class _SettingsPageState extends State<SettingsPage> {
               await _loadVideoCacheBytes();
             },
           ),
-          _row(
+          _rowItem(
             context,
             '缓存占用',
             Row(
@@ -741,8 +837,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ]),
-      _card(context, '数据', [
-        _row(
+      _SettingsCard('数据', [
+        _rowItem(
           context,
           'OPML',
           Row(
@@ -758,61 +854,59 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          extra: const ['导入', '导出'],
         ),
-        _row(
+        _rowItem(
           context,
           '保留策略',
           Text(
-            '本地缓存保留 90 天（按入库时间，收藏中的除外），服务器不受影响',
+            retentionNote,
             style: TextStyle(fontSize: 13, color: t.inkMuted),
           ),
+          extra: const [retentionNote],
         ),
-        SwitchListTile(
-          title: Text(
-            '远端丢失保护',
-            style: TextStyle(fontSize: 13, color: t.ink),
-          ),
-          subtitle: Text(
-            '服务器订阅列表突然为空时绝不清空本地镜像与文章；关闭后按服务器原样同步',
-            style: TextStyle(fontSize: 12, color: t.inkMuted),
-          ),
-          value: store.lossProtect,
-          onChanged: store.setLossProtect,
-          contentPadding: EdgeInsets.zero,
+        _switchItem(
+          context,
+          '远端丢失保护',
+          store.lossProtect,
+          store.setLossProtect,
+          note: lossProtectNote,
         ),
       ]),
-      _card(context, '内容过滤', [
-        TextField(
-          controller: _filterKeywords,
-          minLines: 2,
-          maxLines: 6,
-          keyboardType: TextInputType.multiline,
-          decoration: const InputDecoration(
-            labelText: '标题关键字黑名单（逗号分隔）',
-            alignLabelWithHint: true,
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        Row(
-          children: [
-            TextButton(
-              key: const ValueKey('filter-keywords-save'),
-              onPressed: _saveFilterKeywords,
-              child: const Text('保存'),
+      _SettingsCard('内容过滤', [
+        _SettingsItem(
+          const ['标题关键字黑名单（逗号分隔）'],
+          TextField(
+            controller: _filterKeywords,
+            minLines: 2,
+            maxLines: 6,
+            keyboardType: TextInputType.multiline,
+            decoration: const InputDecoration(
+              labelText: '标题关键字黑名单（逗号分隔）',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(),
             ),
-          ],
+          ),
+          afterGap: RssSpacing.md,
         ),
-        const SizedBox(height: RssSpacing.sm),
-        Text(
-          '所有订阅通用，逗号分隔（大小写不敏感子串）：新拉取的文章标题含任一关键字就不入库；'
-          '保存后立刻异步清理本地已入库的命中文章（含未读，收藏中的除外）。'
-          '名单随云同步在各设备生效，服务器文章不动；单个订阅的关键字在订阅管理页的编辑弹窗里配置。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        _SettingsItem(
+          const ['保存 标题关键字黑名单'],
+          Row(
+            children: [
+              TextButton(
+                key: const ValueKey('filter-keywords-save'),
+                onPressed: _saveFilterKeywords,
+                child: const Text('保存'),
+              ),
+            ],
+          ),
         ),
+        _SettingsItem([
+          filterNote,
+        ], Text(filterNote, style: TextStyle(fontSize: 12, color: t.inkMuted))),
       ]),
-      _card(context, '订阅管理', [
-        _row(
+      _SettingsCard('订阅管理', [
+        _rowItem(
           context,
           '服务器订阅',
           Row(
@@ -823,12 +917,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          note: feedManageNote,
+          extra: const ['打开管理页'],
         ),
-        Text(
-          '管理服务器上的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅，查看抓取失败的源。改动对所有设备生效。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
-        ),
-        _row(
+        _rowItem(
           context,
           '分组管理',
           Row(
@@ -839,14 +931,12 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-        ),
-        Text(
-          '新增、重命名、删除分组，把订阅拖入其它分组（对所有设备生效）；拖动分组顺序仅本机保存。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
+          note: groupManageNote,
+          extra: const ['管理分组'],
         ),
       ]),
-      _card(context, '浏览记录', [
-        _row(
+      _SettingsCard('浏览记录', [
+        _rowItem(
           context,
           '保存时间',
           Row(
@@ -869,86 +959,93 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
               const SizedBox(width: RssSpacing.sm),
-              TextButton(
-                onPressed: _saveHistoryDays,
-                child: const Text('保存'),
-              ),
+              TextButton(onPressed: _saveHistoryDays, child: const Text('保存')),
             ],
           ),
-        ),
-        Text(
-          '打开文章即记录，同一篇只留最近一次浏览。默认 30 天，可设 1~3650 天；'
-          '过期记录每次刷新后清理，本地与云端一并删除。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
+          note: historyNote,
         ),
       ]),
       _biliCard(context),
       _weiboCard(context),
       _syncCard(context),
-      _card(context, '服务器', [
-        TextField(
-          controller: _minifluxUrl,
-          focusNode: _minifluxUrlFocus,
-          decoration: const InputDecoration(
-            labelText: 'Miniflux 地址（如 http://121.40.66.234:18080）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _minifluxUser,
-          focusNode: _minifluxUserFocus,
-          decoration: const InputDecoration(labelText: '账号'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _minifluxPass,
-          focusNode: _minifluxPassFocus,
-          obscureText: _hidePassword,
-          decoration: InputDecoration(
-            labelText: '密码',
-            suffixIcon: RssIconButton(
-              icon: _hidePassword
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              label: _hidePassword ? '显示密码' : '隐藏密码',
-              onPressed: () => setState(() => _hidePassword = !_hidePassword),
+      _SettingsCard('服务器', [
+        _SettingsItem(
+          const ['Miniflux 地址'],
+          TextField(
+            controller: _minifluxUrl,
+            focusNode: _minifluxUrlFocus,
+            decoration: const InputDecoration(
+              labelText: 'Miniflux 地址（如 http://121.40.66.234:18080）',
             ),
           ),
+          afterGap: RssSpacing.md,
         ),
-        const SizedBox(height: RssSpacing.md),
-        Row(
-          children: [
-            FilledButton(
-              onPressed: _savingConfig ? null : _saveMinifluxConfig,
-              child: _savingConfig
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('保存并验证'),
+        _SettingsItem(
+          const ['账号'],
+          TextField(
+            controller: _minifluxUser,
+            focusNode: _minifluxUserFocus,
+            decoration: const InputDecoration(labelText: '账号'),
+          ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['密码'],
+          TextField(
+            controller: _minifluxPass,
+            focusNode: _minifluxPassFocus,
+            obscureText: _hidePassword,
+            decoration: InputDecoration(
+              labelText: '密码',
+              suffixIcon: RssIconButton(
+                icon: _hidePassword
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                label: _hidePassword ? '显示密码' : '隐藏密码',
+                onPressed: () => setState(() => _hidePassword = !_hidePassword),
+              ),
             ),
-          ],
+          ),
+          afterGap: RssSpacing.md,
         ),
-        const SizedBox(height: RssSpacing.sm),
-        Text(
-          '家里 Miniflux 采集端：负责抓取全部订阅源，App 从它拉取文章与已读状态，多设备自动一致。',
-          style: TextStyle(fontSize: 12, color: t.inkMuted),
+        _SettingsItem(
+          const ['保存并验证'],
+          Row(
+            children: [
+              FilledButton(
+                onPressed: _savingConfig ? null : _saveMinifluxConfig,
+                child: _savingConfig
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('保存并验证'),
+              ),
+            ],
+          ),
+        ),
+        _SettingsItem(
+          [minifluxNote],
+          Text(minifluxNote, style: TextStyle(fontSize: 12, color: t.inkMuted)),
         ),
       ]),
-      _card(context, '关于', [
-        FutureBuilder<String>(
-          future: loadAppVersion(),
-          builder: (context, snap) => _row(
-            context,
-            '版本',
-            Text(
-              snap.data ?? '…',
-              style: TextStyle(fontSize: 13, color: t.inkMuted),
+      _SettingsCard('关于', [
+        _SettingsItem(
+          const ['版本'],
+          FutureBuilder<String>(
+            future: loadAppVersion(),
+            builder: (context, snap) => _row(
+              context,
+              '版本',
+              Text(
+                snap.data ?? '…',
+                style: TextStyle(fontSize: 13, color: t.inkMuted),
+              ),
             ),
           ),
         ),
-        _row(
+        _rowItem(
           context,
           '更新',
           TextButton(
@@ -960,8 +1057,16 @@ class _SettingsPageState extends State<SettingsPage> {
     ];
   }
 
-  Widget _card(BuildContext context, String title, List<Widget> children) {
+  Widget? _buildCard(BuildContext context, _SettingsCard card) {
     final t = inkOf(context);
+    final whole =
+        _query.isNotEmpty && card.keywords.any((k) => k.contains(_query));
+    final items = _query.isEmpty || whole
+        ? card.items
+        : card.items
+              .where((i) => i.keywords.any((k) => k.contains(_query)))
+              .toList();
+    if (items.isEmpty) return null;
     return Material(
       color: t.surface,
       borderRadius: RssRadius.card,
@@ -972,7 +1077,7 @@ class _SettingsPageState extends State<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              title,
+              card.title,
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
@@ -980,11 +1085,112 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             const SizedBox(height: RssSpacing.md),
-            ...children,
+            for (var i = 0; i < items.length; i++) ...[
+              if (i > 0) SizedBox(height: items[i - 1].afterGap),
+              items[i].child,
+            ],
           ],
         ),
       ),
     );
+  }
+
+  _SettingsItem _switchItem(
+    BuildContext context,
+    String label,
+    bool value,
+    ValueChanged<bool> onChanged, {
+    String? note,
+  }) {
+    final t = inkOf(context);
+    return _SettingsItem(
+      [label, ?note],
+      SwitchListTile(
+        title: Text(label, style: TextStyle(fontSize: 13, color: t.ink)),
+        subtitle: note == null
+            ? null
+            : Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted)),
+        value: value,
+        onChanged: onChanged,
+        contentPadding: EdgeInsets.zero,
+      ),
+    );
+  }
+
+  _SettingsItem _rowItem(
+    BuildContext context,
+    String label,
+    Widget trailing, {
+    String? note,
+    List<String> extra = const [],
+    double afterGap = RssSpacing.sm,
+  }) {
+    final t = inkOf(context);
+    return _SettingsItem(
+      [label, ?note, ...extra],
+      note == null
+          ? _row(context, label, trailing)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _row(context, label, trailing),
+                Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted)),
+              ],
+            ),
+      afterGap: afterGap,
+    );
+  }
+
+  _SettingsItem _sliderItem(
+    BuildContext context,
+    String label,
+    double value,
+    double min,
+    double max,
+    int divisions,
+    String display,
+    ValueChanged<double> onChanged,
+    ValueChanged<double> onChangeEnd, {
+    String? note,
+  }) {
+    final t = inkOf(context);
+    final slider = _slider(
+      context,
+      label,
+      value,
+      min,
+      max,
+      divisions,
+      display,
+      onChanged,
+      onChangeEnd,
+    );
+    return _SettingsItem(
+      [label, ?note],
+      note == null
+          ? slider
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                slider,
+                Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted)),
+              ],
+            ),
+    );
+  }
+
+  _SettingsItem _netItem(
+    BuildContext context,
+    String label,
+    String note,
+    MediaNet value,
+    ValueChanged<MediaNet> onChanged,
+  ) {
+    return _SettingsItem([
+      label,
+      note,
+      for (final m in MediaNet.values) m.label,
+    ], _netRow(context, label, note, value, onChanged));
   }
 
   Widget _netRow(
@@ -1006,10 +1212,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 Text(label, style: TextStyle(fontSize: 13, color: t.ink)),
                 const SizedBox(height: 2),
-                Text(
-                  note,
-                  style: TextStyle(fontSize: 12, color: t.inkMuted),
-                ),
+                Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted)),
               ],
             ),
           ),
@@ -1097,7 +1300,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _biliCard(BuildContext context) {
+  _SettingsCard _biliCard(BuildContext context) {
     final t = inkOf(context);
     final sess = store.biliSessdata;
     final (label, labelColor) = _loginStatus(
@@ -1107,57 +1310,57 @@ class _SettingsPageState extends State<SettingsPage> {
       check: _biliCheck,
       emptyLabel: '未登录（最高720p）',
     );
-    return _card(context, 'B站登录', [
-      _row(
+    const note =
+        '登录仅用于解锁更高画质；登录态随浏览记录云同步共享到其它设备，'
+        '未启用同步则仅本机。';
+    return _SettingsCard('B站登录', [
+      _rowItem(
         context,
         '状态',
-        Text(
-          label,
-          style: TextStyle(fontSize: 13, color: labelColor),
+        Text(label, style: TextStyle(fontSize: 13, color: labelColor)),
+      ),
+      _SettingsItem(
+        const ['扫码登录', '检测', '退出登录'],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: RssSpacing.sm,
+            runSpacing: RssSpacing.sm,
+            children: [
+              if (sess.isEmpty || _biliCheck == LoginCheck.expired)
+                FilledButton(
+                  onPressed: () async {
+                    final ok = await showBiliLoginDialog(context, store);
+                    if (ok && mounted) setState(() {});
+                  },
+                  child: const Text('扫码登录'),
+                ),
+              if (sess.isNotEmpty)
+                TextButton(
+                  onPressed: _biliChecking
+                      ? null
+                      : () {
+                          unawaited(_checkBili());
+                          setState(() {});
+                        },
+                  child: const Text('检测'),
+                ),
+              if (sess.isNotEmpty)
+                TextButton(
+                  onPressed: () => store.setBiliSessdata(''),
+                  child: const Text('退出登录'),
+                ),
+            ],
+          ),
         ),
       ),
-      const SizedBox(height: RssSpacing.sm),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Wrap(
-          spacing: RssSpacing.sm,
-          runSpacing: RssSpacing.sm,
-          children: [
-            if (sess.isEmpty || _biliCheck == LoginCheck.expired)
-              FilledButton(
-                onPressed: () async {
-                  final ok = await showBiliLoginDialog(context, store);
-                  if (ok && mounted) setState(() {});
-                },
-                child: const Text('扫码登录'),
-              ),
-            if (sess.isNotEmpty)
-              TextButton(
-                onPressed: _biliChecking
-                    ? null
-                    : () {
-                        unawaited(_checkBili());
-                        setState(() {});
-                      },
-                child: const Text('检测'),
-              ),
-            if (sess.isNotEmpty)
-              TextButton(
-                onPressed: () => store.setBiliSessdata(''),
-                child: const Text('退出登录'),
-              ),
-          ],
-        ),
-      ),
-      Text(
-        '登录仅用于解锁更高画质；登录态随浏览记录云同步共享到其它设备，'
-        '未启用同步则仅本机。',
-        style: TextStyle(fontSize: 12, color: t.inkMuted),
-      ),
+      _SettingsItem([
+        note,
+      ], Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted))),
     ]);
   }
 
-  Widget _weiboCard(BuildContext context) {
+  _SettingsCard _weiboCard(BuildContext context) {
     final t = inkOf(context);
     final cookie = store.weiboCookie;
     final (label, labelColor) = _loginStatus(
@@ -1167,61 +1370,64 @@ class _SettingsPageState extends State<SettingsPage> {
       check: _weiboCheck,
       emptyLabel: '未登录（取流易被风控）',
     );
-    return _card(context, '微博登录', [
-      _row(
+    const note =
+        '登录用于微博视频取流更稳定；登录态随浏览记录云同步共享到其它设备，'
+        '未启用同步则仅本机。';
+    return _SettingsCard('微博登录', [
+      _rowItem(
         context,
         '状态',
-        Text(
-          label,
-          style: TextStyle(fontSize: 13, color: labelColor),
+        Text(label, style: TextStyle(fontSize: 13, color: labelColor)),
+      ),
+      _SettingsItem(
+        const ['扫码登录', '检测', '退出登录'],
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: RssSpacing.sm,
+            runSpacing: RssSpacing.sm,
+            children: [
+              if (cookie.isEmpty || _weiboCheck == LoginCheck.expired)
+                FilledButton(
+                  onPressed: () async {
+                    final ok = await showWeiboLoginDialog(context, store);
+                    if (ok && mounted) setState(() {});
+                  },
+                  child: const Text('扫码登录'),
+                ),
+              if (cookie.isNotEmpty)
+                TextButton(
+                  onPressed: _weiboChecking
+                      ? null
+                      : () {
+                          unawaited(_checkWeibo());
+                          setState(() {});
+                        },
+                  child: const Text('检测'),
+                ),
+              if (cookie.isNotEmpty)
+                TextButton(
+                  onPressed: () => store.setWeiboCookie(''),
+                  child: const Text('退出登录'),
+                ),
+            ],
+          ),
         ),
       ),
-      const SizedBox(height: RssSpacing.sm),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Wrap(
-          spacing: RssSpacing.sm,
-          runSpacing: RssSpacing.sm,
-          children: [
-            if (cookie.isEmpty || _weiboCheck == LoginCheck.expired)
-              FilledButton(
-                onPressed: () async {
-                  final ok = await showWeiboLoginDialog(context, store);
-                  if (ok && mounted) setState(() {});
-                },
-                child: const Text('扫码登录'),
-              ),
-            if (cookie.isNotEmpty)
-              TextButton(
-                onPressed: _weiboChecking
-                    ? null
-                    : () {
-                        unawaited(_checkWeibo());
-                        setState(() {});
-                      },
-                child: const Text('检测'),
-              ),
-            if (cookie.isNotEmpty)
-              TextButton(
-                onPressed: () => store.setWeiboCookie(''),
-                child: const Text('退出登录'),
-              ),
-          ],
-        ),
-      ),
-      Text(
-        '登录用于微博视频取流更稳定；登录态随浏览记录云同步共享到其它设备，'
-        '未启用同步则仅本机。',
-        style: TextStyle(fontSize: 12, color: t.inkMuted),
-      ),
+      _SettingsItem([
+        note,
+      ], Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted))),
     ]);
   }
 
-  Widget _syncCard(BuildContext context) {
+  _SettingsCard _syncCard(BuildContext context) {
     final t = inkOf(context);
     final sync = store.historySync;
-    return _card(context, '浏览记录云同步', [
-      _row(
+    const note =
+        '只同步浏览记录（不含文章正文），各设备填同一存储即可。'
+        '增量同步：只上传本机新浏览、只下载其它设备的新记录；启动与每次刷新后自动同步。';
+    return _SettingsCard('浏览记录云同步', [
+      _rowItem(
         context,
         '方式',
         DropdownButton<String>(
@@ -1239,129 +1445,157 @@ class _SettingsPageState extends State<SettingsPage> {
             if (v != null) setState(() => _syncProvider = v);
           },
         ),
+        extra: const ['不启用', 'S3 兼容对象存储', 'WebDAV'],
+        afterGap: RssSpacing.md,
       ),
       if (_syncProvider == 's3') ...[
-        TextField(
-          controller: _s3Endpoint,
-          decoration: const InputDecoration(
-            labelText: 'Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Region,
-          decoration: const InputDecoration(
-            labelText: 'Region（如 cn-hangzhou，可留空）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Bucket,
-          decoration: const InputDecoration(labelText: 'Bucket'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Access,
-          decoration: const InputDecoration(labelText: 'AccessKey ID'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _s3Secret,
-          obscureText: _hideSyncSecret,
-          decoration: InputDecoration(
-            labelText: 'AccessKey Secret',
-            suffixIcon: RssIconButton(
-              icon: _hideSyncSecret
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              label: _hideSyncSecret ? '显示密钥' : '隐藏密钥',
-              onPressed: () =>
-                  setState(() => _hideSyncSecret = !_hideSyncSecret),
+        _SettingsItem(
+          const ['Endpoint'],
+          TextField(
+            controller: _s3Endpoint,
+            decoration: const InputDecoration(
+              labelText: 'Endpoint（如 https://oss-cn-hangzhou.aliyuncs.com）',
             ),
           ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['Region'],
+          TextField(
+            controller: _s3Region,
+            decoration: const InputDecoration(
+              labelText: 'Region（如 cn-hangzhou，可留空）',
+            ),
+          ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['Bucket'],
+          TextField(
+            controller: _s3Bucket,
+            decoration: const InputDecoration(labelText: 'Bucket'),
+          ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['AccessKey ID'],
+          TextField(
+            controller: _s3Access,
+            decoration: const InputDecoration(labelText: 'AccessKey ID'),
+          ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['AccessKey Secret'],
+          TextField(
+            controller: _s3Secret,
+            obscureText: _hideSyncSecret,
+            decoration: InputDecoration(
+              labelText: 'AccessKey Secret',
+              suffixIcon: RssIconButton(
+                icon: _hideSyncSecret
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                label: _hideSyncSecret ? '显示密钥' : '隐藏密钥',
+                onPressed: () =>
+                    setState(() => _hideSyncSecret = !_hideSyncSecret),
+              ),
+            ),
+          ),
+          afterGap: RssSpacing.md,
         ),
       ],
       if (_syncProvider == 'webdav') ...[
-        TextField(
-          controller: _davUrl,
-          decoration: const InputDecoration(
-            labelText: '服务器目录（如 https://dav.jianguoyun.com/dav/rssReader）',
-          ),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _davUser,
-          decoration: const InputDecoration(labelText: '账号'),
-        ),
-        const SizedBox(height: RssSpacing.md),
-        TextField(
-          controller: _davPass,
-          obscureText: _hideSyncSecret,
-          decoration: InputDecoration(
-            labelText: '密码',
-            suffixIcon: RssIconButton(
-              icon: _hideSyncSecret
-                  ? Icons.visibility_outlined
-                  : Icons.visibility_off_outlined,
-              label: _hideSyncSecret ? '显示密码' : '隐藏密码',
-              onPressed: () =>
-                  setState(() => _hideSyncSecret = !_hideSyncSecret),
+        _SettingsItem(
+          const ['服务器目录'],
+          TextField(
+            controller: _davUrl,
+            decoration: const InputDecoration(
+              labelText: '服务器目录（如 https://dav.jianguoyun.com/dav/rssReader）',
             ),
           ),
+          afterGap: RssSpacing.md,
         ),
-      ],
-      const SizedBox(height: RssSpacing.md),
-      ListenableBuilder(
-        listenable: sync,
-        builder: (context, _) => Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                FilledButton(
-                  onPressed: _savingSync ? null : _saveSyncConfig,
-                  child: _savingSync
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('保存并验证'),
-                ),
-                const SizedBox(width: RssSpacing.md),
-                TextButton(
-                  onPressed: sync.enabled && !sync.syncing && !_savingSync
-                      ? _syncNow
-                      : null,
-                  child: const Text('立即同步'),
-                ),
-              ],
-            ),
-            const SizedBox(height: RssSpacing.sm),
-            Text(
-              sync.syncing
-                  ? '同步中…'
-                  : sync.lastError.isNotEmpty
-                  ? '上次失败：${sync.lastError}'
-                  : sync.lastOkAt > 0
-                  ? '上次同步 ${fullTime(sync.lastOkAt)}'
-                  : '尚未同步',
-              style: TextStyle(
-                fontSize: 12,
-                color: sync.lastError.isNotEmpty && !sync.syncing
-                    ? t.danger
-                    : t.inkMuted,
+        _SettingsItem(
+          const ['账号'],
+          TextField(
+            controller: _davUser,
+            decoration: const InputDecoration(labelText: '账号'),
+          ),
+          afterGap: RssSpacing.md,
+        ),
+        _SettingsItem(
+          const ['密码'],
+          TextField(
+            controller: _davPass,
+            obscureText: _hideSyncSecret,
+            decoration: InputDecoration(
+              labelText: '密码',
+              suffixIcon: RssIconButton(
+                icon: _hideSyncSecret
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                label: _hideSyncSecret ? '显示密码' : '隐藏密码',
+                onPressed: () =>
+                    setState(() => _hideSyncSecret = !_hideSyncSecret),
               ),
             ),
-          ],
+          ),
+          afterGap: RssSpacing.md,
         ),
+      ],
+      _SettingsItem(
+        const ['保存并验证', '立即同步'],
+        ListenableBuilder(
+          listenable: sync,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  FilledButton(
+                    onPressed: _savingSync ? null : _saveSyncConfig,
+                    child: _savingSync
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('保存并验证'),
+                  ),
+                  const SizedBox(width: RssSpacing.md),
+                  TextButton(
+                    onPressed: sync.enabled && !sync.syncing && !_savingSync
+                        ? _syncNow
+                        : null,
+                    child: const Text('立即同步'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: RssSpacing.sm),
+              Text(
+                sync.syncing
+                    ? '同步中…'
+                    : sync.lastError.isNotEmpty
+                    ? '上次失败：${sync.lastError}'
+                    : sync.lastOkAt > 0
+                    ? '上次同步 ${fullTime(sync.lastOkAt)}'
+                    : '尚未同步',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: sync.lastError.isNotEmpty && !sync.syncing
+                      ? t.danger
+                      : t.inkMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+        afterGap: RssSpacing.md,
       ),
-      const SizedBox(height: RssSpacing.sm),
-      Text(
-        '只同步浏览记录（不含文章正文），各设备填同一存储即可。'
-        '增量同步：只上传本机新浏览、只下载其它设备的新记录；启动与每次刷新后自动同步。',
-        style: TextStyle(fontSize: 12, color: t.inkMuted),
-      ),
+      _SettingsItem([
+        note,
+      ], Text(note, style: TextStyle(fontSize: 12, color: t.inkMuted))),
     ]);
   }
 
@@ -1415,9 +1649,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            _syncProvider.isEmpty ? '已关闭浏览记录云同步' : '已连接并保存同步配置',
-          ),
+          content: Text(_syncProvider.isEmpty ? '已关闭浏览记录云同步' : '已连接并保存同步配置'),
         ),
       );
     } catch (e) {
@@ -1437,9 +1669,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(
-            '同步完成：上传 ${result.uploaded} 条，接收 ${result.merged} 条',
-          ),
+          content: Text('同步完成：上传 ${result.uploaded} 条，接收 ${result.merged} 条'),
         ),
       );
     } else {
@@ -1456,16 +1686,14 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _openFeedManage() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => FeedManagePage(store: store)),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => FeedManagePage(store: store)));
     if (mounted) _focus.requestFocus();
   }
 
   Future<void> _openGroupManage() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => GroupManagePage(store: store)),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => GroupManagePage(store: store)));
     if (mounted) _focus.requestFocus();
   }
 
@@ -1540,4 +1768,22 @@ class _SettingsPageState extends State<SettingsPage> {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     }
   }
+}
+
+class _SettingsItem {
+  final List<String> keywords;
+  final Widget child;
+  final double afterGap;
+  _SettingsItem(
+    List<String> keywords,
+    this.child, {
+    this.afterGap = RssSpacing.sm,
+  }) : keywords = keywords.map((k) => k.toLowerCase()).toList();
+}
+
+class _SettingsCard {
+  final String title;
+  final List<String> keywords;
+  final List<_SettingsItem> items;
+  _SettingsCard(this.title, this.items) : keywords = [title.toLowerCase()];
 }

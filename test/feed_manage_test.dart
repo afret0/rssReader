@@ -185,7 +185,7 @@ void main() {
             of: find.byType(SettingsPage),
             matching: find.byType(Scrollable),
           )
-          .first,
+          .last,
     );
     await tester.tap(manageButton);
     await tester.pumpAndSettle();
