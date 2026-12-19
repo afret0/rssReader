@@ -1285,7 +1285,7 @@ class _VideoBlockState extends State<VideoBlock>
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
-                                if (width >= 320) ...[
+                                if (width >= 480) ...[
                                   Text(
                                     '${_fmtVideoTime(c.value.position)} / '
                                     '${_fmtVideoTime(c.value.duration)}',
@@ -1306,6 +1306,11 @@ class _VideoBlockState extends State<VideoBlock>
                                 const SizedBox(width: RssSpacing.xs),
                                 RssVideoVolume(
                                   session: _session,
+                                  sliderWidth: (width - 200).clamp(
+                                    32.0,
+                                    96.0,
+                                  ),
+                                  showLabel: width >= 480,
                                   onInteract: _pokeControls,
                                 ),
                                 if (stream != null &&
@@ -2303,6 +2308,8 @@ class RssVideoVolume extends StatefulWidget {
   final double buttonSize;
   final double iconSize;
   final bool filled;
+  final double sliderWidth;
+  final bool showLabel;
   final VoidCallback? onInteract;
   const RssVideoVolume({
     super.key,
@@ -2310,6 +2317,8 @@ class RssVideoVolume extends StatefulWidget {
     this.buttonSize = 32,
     this.iconSize = 20,
     this.filled = false,
+    this.sliderWidth = 96,
+    this.showLabel = true,
     this.onInteract,
   });
 
@@ -2318,16 +2327,8 @@ class RssVideoVolume extends StatefulWidget {
 }
 
 class _RssVideoVolumeState extends State<RssVideoVolume> {
-  static const _panelWidth = 196.0;
-  static const _panelHeight = 36.0;
-  static const _panelGap = 8.0;
   static const _labelWidth = 40.0;
-  final _link = LayerLink();
-  final _overlay = OverlayPortalController();
-  Timer? _showTimer;
-  Timer? _hideTimer;
-  bool _hoverButton = false;
-  bool _hoverPanel = false;
+  double? _dragValue;
 
   @override
   void initState() {
@@ -2337,50 +2338,12 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
 
   @override
   void dispose() {
-    _showTimer?.cancel();
-    _hideTimer?.cancel();
     videoVolumeNotifier.removeListener(_onVolume);
     super.dispose();
   }
 
   void _onVolume() {
     if (mounted) setState(() {});
-  }
-
-  void _hoverChanged({bool? button, bool? panel}) {
-    if (button != null) _hoverButton = button;
-    if (panel != null) _hoverPanel = panel;
-    if (_hoverButton || _hoverPanel) {
-      _hideTimer?.cancel();
-      _hideTimer = null;
-      widget.onInteract?.call();
-      if (!_overlay.isShowing && _showTimer == null) {
-        _showTimer = Timer(const Duration(milliseconds: 250), () {
-          _showTimer = null;
-          if (mounted && (_hoverButton || _hoverPanel)) _overlay.show();
-        });
-      }
-    } else {
-      _showTimer?.cancel();
-      _showTimer = null;
-      if (_overlay.isShowing && _hideTimer == null) {
-        _hideTimer = Timer(const Duration(milliseconds: 250), () {
-          _hideTimer = null;
-          if (mounted && !_hoverButton && !_hoverPanel && _overlay.isShowing) {
-            _overlay.hide();
-          }
-        });
-      }
-    }
-  }
-
-  void _onLongPress() {
-    _showTimer?.cancel();
-    _showTimer = null;
-    _hideTimer?.cancel();
-    _hideTimer = null;
-    widget.onInteract?.call();
-    if (!_overlay.isShowing) _overlay.show();
   }
 
   double get _max => videoGainSupported ? videoVolumeMax : 1.0;
@@ -2392,107 +2355,19 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     return Icons.volume_up;
   }
 
-  Widget _buildPanel(BuildContext overlayContext) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (e) {
-              final box = context.findRenderObject();
-              if (box is RenderBox && box.hasSize) {
-                final r = MatrixUtils.transformRect(
-                  box.getTransformTo(null),
-                  Offset.zero & box.size,
-                );
-                if (r.contains(e.position)) return;
-              }
-              if (_overlay.isShowing) _overlay.hide();
-            },
-          ),
-        ),
-        CompositedTransformFollower(
-          link: _link,
-          targetAnchor: Alignment.topCenter,
-          offset: const Offset(-_panelWidth / 2, -_panelHeight - _panelGap),
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: MouseRegion(
-              onEnter: (_) => _hoverChanged(panel: true),
-              onExit: (_) => _hoverChanged(panel: false),
-              child: Material(
-                color: Colors.black.withValues(alpha: 0.78),
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  width: _panelWidth,
-                  height: _panelHeight,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SliderTheme(
-                          data: SliderThemeData(
-                            trackHeight: 3,
-                            activeTrackColor: Colors.white,
-                            inactiveTrackColor: Colors.white24,
-                            thumbColor: Colors.white,
-                            overlayColor: Colors.white12,
-                            thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6,
-                            ),
-                            overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 12,
-                            ),
-                          ),
-                          child: Slider(
-                            value: videoVolumeNotifier.value.clamp(0.0, _max),
-                            max: _max,
-                            onChanged: (v) {
-                              widget.onInteract?.call();
-                              widget.session.setVolume(v);
-                            },
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: _labelWidth,
-                        child: Text(
-                          '${(videoVolumeNotifier.value * 100).round()}%',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: RssSpacing.sm),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    return CompositedTransformTarget(
-      link: _link,
-      child: OverlayPortal(
-        controller: _overlay,
-        overlayChildBuilder: _buildPanel,
-        child: Semantics(
+    final value = (_dragValue ?? videoVolumeNotifier.value).clamp(0.0, _max);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
           label: '音量',
           button: true,
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
-            onEnter: (_) => _hoverChanged(button: true),
-            onExit: (_) => _hoverChanged(button: false),
             child: GestureDetector(
               onTap: widget.session.toggleMute,
-              onLongPress: _onLongPress,
               child: widget.filled
                   ? Container(
                       width: widget.buttonSize,
@@ -2519,7 +2394,60 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
             ),
           ),
         ),
-      ),
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => widget.onInteract?.call(),
+          onHover: (_) => widget.onInteract?.call(),
+          child: SizedBox(
+            width: widget.sliderWidth,
+            child: Material(
+              type: MaterialType.transparency,
+              child: SliderTheme(
+                data: SliderThemeData(
+                  trackHeight: 3,
+                  activeTrackColor: Colors.white,
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: Colors.white,
+                  overlayColor: Colors.white12,
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 6,
+                  ),
+                  overlayShape: const RoundSliderOverlayShape(
+                    overlayRadius: 12,
+                  ),
+                ),
+                child: Slider(
+                  value: value,
+                  max: _max,
+                  onChangeStart: (v) {
+                    widget.onInteract?.call();
+                    setState(() => _dragValue = v);
+                  },
+                  onChanged: (v) {
+                    widget.onInteract?.call();
+                    setState(() => _dragValue = v);
+                    widget.session.setVolume(v);
+                  },
+                  onChangeEnd: (v) {
+                    widget.onInteract?.call();
+                    widget.session.setVolume(v);
+                    setState(() => _dragValue = null);
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (widget.showLabel)
+          SizedBox(
+            width: _labelWidth,
+            child: Text(
+              '${(value * 100).round()}%',
+              textAlign: TextAlign.right,
+              style: const TextStyle(color: Colors.white, fontSize: 11),
+            ),
+          ),
+      ],
     );
   }
 }

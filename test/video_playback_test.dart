@@ -2935,7 +2935,10 @@ void main() {
       expect(exit.bottom, lessThanOrEqualTo(851 - 20));
       expect(volume.bottom, lessThanOrEqualTo(851 - 20));
       expect(close.top, closeTo(play.top, 0.01));
-      expect(exit.bottom, closeTo(volume.bottom, 0.01));
+      final volumeGroup = tester.getRect(
+        find.descendant(of: overlay, matching: find.byType(RssVideoVolume)),
+      );
+      expect(exit.bottom, closeTo(volumeGroup.bottom, 0.01));
       expect(exit.left, closeTo(close.left, 0.01));
       expect(volume.left, closeTo(play.left, 0.01));
       store.dispose();
@@ -3602,7 +3605,9 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('long-press opens slider, drag persists level', (tester) async {
+    testWidgets('inline slider drags directly and persists level', (
+      tester,
+    ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
@@ -3623,10 +3628,6 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
-      expect(find.byType(Slider), findsNothing);
-
-      await tester.longPress(find.byIcon(Icons.volume_up));
-      await tester.pump();
       expect(find.byType(Slider), findsOneWidget);
 
       final rect = tester.getRect(find.byType(Slider));
@@ -3638,10 +3639,6 @@ void main() {
       expect(fakePlatform.volumes.last.$1, 1);
       expect(fakePlatform.volumes.last.$2, moreOrLessEquals(v));
       expect(await store.db.readSetting(AppStore.videoVolumeKey), '$v');
-
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
-      expect(find.byType(Slider), findsNothing);
 
       await tester.tap(find.byIcon(Icons.volume_down));
       await tester.pump();
@@ -3657,7 +3654,9 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('desktop hover reveals slider and hand cursor', (tester) async {
+    testWidgets('always-visible volume slider shows hand cursor', (
+      tester,
+    ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
@@ -3678,6 +3677,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
+      expect(find.byType(Slider), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -3685,8 +3685,6 @@ void main() {
       await tester.pump();
       await mouse.moveTo(tester.getCenter(find.byIcon(Icons.volume_up)));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(Slider), findsOneWidget);
       expect(
         RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
         SystemMouseCursors.click,
@@ -3694,13 +3692,14 @@ void main() {
 
       await mouse.moveTo(tester.getCenter(find.byType(Slider)));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(Slider), findsOneWidget);
+      expect(
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
 
       await mouse.moveTo(const Offset(1, 1));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(Slider), findsOneWidget);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3788,8 +3787,6 @@ void main() {
       await tester.tap(find.byIcon(Icons.play_arrow));
       await tester.pump();
       await tester.pump();
-      await tester.pump();
-      await tester.longPress(find.byIcon(Icons.volume_up));
       await tester.pump();
       expect(find.text('100%'), findsOneWidget);
 
@@ -4808,6 +4805,53 @@ void main() {
       expect(fakePlatform.seeks, contains((1, Duration.zero)));
       expect(fakePlatform.playedIds.last, 1);
       expect(find.byIcon(Icons.pause), findsOneWidget);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('long volume drag keeps controls visible past auto-hide', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(Slider)),
+      );
+      await gesture.moveBy(const Offset(-24, 0));
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 900));
+        await gesture.moveBy(const Offset(-8, 0));
+        await tester.pump();
+      }
+      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      await gesture.up();
+      await tester.pump();
+      expect(store.videoVolume, lessThan(1.0));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
