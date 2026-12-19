@@ -45,7 +45,6 @@ class VideoSession extends ChangeNotifier {
   bool starting = false;
   bool preloading = false;
   Future<void>? _preloadRun;
-  bool headReady = false;
   bool switching = false;
   bool userPaused = false;
   bool autoPaused = false;
@@ -177,7 +176,6 @@ class VideoSession extends ChangeNotifier {
       autoplay: false,
       claim: false,
       stage: '预加载',
-      headOnly: true,
     );
     _preloadRun = run;
     try {
@@ -210,12 +208,7 @@ class VideoSession extends ChangeNotifier {
       int resolveMs,
     })?
   >
-  _resolveAndInit(
-    int? quality,
-    int gen,
-    Stopwatch sw, {
-    bool headOnly = false,
-  }) async {
+  _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
     final cacheKey = '${ref.provider.name}:${ref.id}';
     for (var attempt = 1; ; attempt++) {
       var stream = await _resolveStream(quality, cacheKey);
@@ -233,20 +226,6 @@ class VideoSession extends ChangeNotifier {
         if (hit != null) {
           deleteBiliManifest(stream.manifestPath);
           stream = _cachedStream(hit);
-        } else if (headOnly && spec.big && spec.progressive) {
-          videoCache.enqueue(
-            spec.withTrigger(
-              'preload',
-              allowMetered: store.videoPreloadCellular,
-            ),
-          );
-          await videoCache.idle();
-          deleteBiliManifest(stream.manifestPath);
-          if (gen != _gen) return null;
-          headReady = true;
-          starting = false;
-          notifyListeners();
-          return null;
         } else {
           final relay = await videoCache.streamUrl(spec);
           if (gen != _gen) {
@@ -331,7 +310,6 @@ class VideoSession extends ChangeNotifier {
     required bool autoplay,
     bool claim = true,
     String stage = '起播',
-    bool headOnly = false,
   }) async {
     final gen = ++_gen;
     VideoPlayerController? next;
@@ -339,7 +317,7 @@ class VideoSession extends ChangeNotifier {
     final sw = Stopwatch()..start();
     var resolveMs = -1;
     try {
-      final ready = await _resolveAndInit(quality, gen, sw, headOnly: headOnly);
+      final ready = await _resolveAndInit(quality, gen, sw);
       if (ready == null) return;
       next = ready.controller;
       stream = ready.stream;
@@ -863,7 +841,6 @@ class _VideoBlockState extends State<VideoBlock>
         _session.switching) {
       return;
     }
-    if (_session.headReady) return;
     if (_preloadFailed || store.isVideoGone(_videoKey)) return;
     if (VideoSession.anyPlaying) {
       _preloadWaiting.add(this);
@@ -887,7 +864,7 @@ class _VideoBlockState extends State<VideoBlock>
         }
         _wakePreloadWaiting();
         if (!mounted) return;
-        if (_controller == null && !_session.headReady) _preloadFailed = true;
+        if (_controller == null) _preloadFailed = true;
         _queueMediaCheck();
       }),
     );

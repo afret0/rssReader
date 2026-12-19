@@ -52,6 +52,7 @@ class _FakeVideoCache extends VideoCache {
   final enqueued = <VideoCacheSpec>[];
   final hits = <String, VideoCacheHit>{};
   VideoCacheHit? anyHit;
+  String? Function(VideoCacheSpec spec)? streamUrlOverride;
   int clears = 0;
 
   @override
@@ -62,7 +63,8 @@ class _FakeVideoCache extends VideoCache {
   void enqueue(VideoCacheSpec spec) => enqueued.add(spec);
 
   @override
-  Future<String?> streamUrl(VideoCacheSpec spec) async => null;
+  Future<String?> streamUrl(VideoCacheSpec spec) async =>
+      streamUrlOverride?.call(spec);
 
   @override
   Future<void> idle() async {}
@@ -4665,12 +4667,86 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('autoplay still boots a big video whose preload is head-only', (
+    testWidgets('big video preload warms a paused controller without playing', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
       VideoPlayerPlatform.instance = fakePlatform;
+      final cache = videoCacheOverride as _FakeVideoCache;
+      cache.streamUrlOverride = (spec) => 'http://127.0.0.1:9/vc/big';
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboBigOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, ['http://127.0.0.1:9/vc/big']);
+      expect(find.byType(VideoPlayer), findsOneWidget);
+      expect(fakePlatform.playedIds, isEmpty);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('tapping a preloaded big video plays without a second resolve', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final cache = videoCacheOverride as _FakeVideoCache;
+      cache.streamUrlOverride = (spec) => 'http://127.0.0.1:9/vc/big';
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboBigOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(fakePlatform.createdSources, hasLength(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay plays a preloaded big video with a single controller', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final cache = videoCacheOverride as _FakeVideoCache;
+      cache.streamUrlOverride = (spec) => 'http://127.0.0.1:9/vc/big';
       final store = await seedStore(
         MockClient((req) async => _json(_weiboBigOk)),
         _weiboHtml,
@@ -4688,6 +4764,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
       expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
