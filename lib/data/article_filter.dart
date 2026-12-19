@@ -4,11 +4,12 @@ import 'package:flutter/foundation.dart';
 
 import 'app_db.dart';
 
-List<String> parseKeywordLines(String raw) {
+List<String> parseKeywords(String raw) {
+  final normalized = raw.replaceAll('，', ',').replaceAll(RegExp(r'\r\n|\r|\n'), ',');
   final out = <String>[];
   final seen = <String>{};
-  for (final line in raw.split(RegExp(r'\r\n|\r|\n'))) {
-    final kw = line.trim();
+  for (final part in normalized.split(',')) {
+    final kw = part.trim();
     if (kw.isEmpty) continue;
     if (!seen.add(kw.toLowerCase())) continue;
     out.add(kw);
@@ -16,12 +17,14 @@ List<String> parseKeywordLines(String raw) {
   return out;
 }
 
+String formatKeywords(List<String> keywords) => keywords.join(', ');
+
 List<String> decodeKeywords(String? raw) {
   if (raw == null || raw.isEmpty) return [];
   try {
     final parsed = jsonDecode(raw);
     if (parsed is! List) return [];
-    return parseKeywordLines(parsed.whereType<String>().join('\n'));
+    return parseKeywords(parsed.whereType<String>().join(','));
   } catch (e) {
     debugPrint('skip, 全局标题黑名单不是合法 JSON 数组, 按空处理, err: $e');
     return [];
@@ -36,8 +39,7 @@ Map<String, List<String>> decodeFeedKeywords(String? raw) {
     final out = <String, List<String>>{};
     parsed.forEach((key, value) {
       if (key is! String || value is! List) return;
-      final list = parseKeywordLines(value.whereType<String>().join('\n'));
-      if (list.isNotEmpty) out[key] = list;
+      out[key] = parseKeywords(value.whereType<String>().join(','));
     });
     return out;
   } catch (e) {
@@ -84,7 +86,7 @@ class ArticleFilter {
     decodeFeedKeywords(await db.readSetting(feedKeywordsKey))
         .forEach((key, value) {
       final serverId = int.tryParse(key);
-      if (serverId != null) byFeed[serverId] = value;
+      if (serverId != null && value.isNotEmpty) byFeed[serverId] = value;
     });
     return ArticleFilter(
       global: decodeKeywords(await db.readSetting(keywordsKey)),

@@ -2,13 +2,16 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:flutter/material.dart' hide Column;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/article_filter.dart';
 import 'package:rss_reader/data/miniflux_client.dart';
 import 'package:rss_reader/data/miniflux_puller.dart';
+import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/vertical_reader.dart';
 
 import 'fake_miniflux_server.dart';
 
@@ -35,12 +38,14 @@ void main() {
     await db.close();
   });
 
-  test('keyword lines are trimmed, blanks dropped, duplicates merged', () {
+  test('keywords split on commas, full-width normalized, blanks dropped', () {
     expect(
-      parseKeywordLines(' 广告 \n\n推广\r\nAD\nad\n'),
+      parseKeywords(' 广告 , 推广，AD,ad, ,'),
       ['广告', '推广', 'AD'],
     );
-    expect(parseKeywordLines('   \n \n'), isEmpty);
+    expect(parseKeywords('广告\n推广'), ['广告', '推广']);
+    expect(parseKeywords(' , ， '), isEmpty);
+    expect(formatKeywords(['广告', '推广']), '广告, 推广');
   });
 
   test('filter hits global and per-feed keywords, case-insensitive', () {
@@ -155,10 +160,11 @@ void main() {
     expect(row!.starred, isTrue);
   });
 
-  test('store setters persist rules that the puller filter reads', () async {
+  test('store setters persist rules and stamps that sync reads', () async {
     final store = AppStore(db, httpClient: MockClient(server.handle));
-    await store.setFilterKeywords(' 推广 \n\n广告\nAD\nad');
-    await store.setFeedKeywords(7, '恰饭\n\n恰饭');
+    final before = DateTime.now().millisecondsSinceEpoch;
+    await store.setFilterKeywords(' 推广 , 广告，AD,ad');
+    await store.setFeedKeywords(7, '恰饭, 恰饭');
 
     expect(store.filterKeywords, ['推广', '广告', 'AD']);
     expect(store.feedKeywords(7), ['恰饭']);
@@ -166,16 +172,148 @@ void main() {
       jsonDecode((await db.readSetting(AppStore.filterKeywordsKey))!),
       ['推广', '广告', 'AD'],
     );
+    expect(store.filterKeywordsAt, greaterThanOrEqualTo(before));
+    expect(store.feedFilterKeywordsAt['7'], greaterThanOrEqualTo(before));
     final filter = await ArticleFilter.load(db);
     expect(filter.hit('恰饭视频', 7), '恰饭');
     expect(filter.hit('恰饭视频', 8), isNull);
 
-    await store.setFeedKeywords(7, '  ');
+    await store.setFeedKeywords(7, ' , ');
     expect(store.feedKeywords(7), isEmpty);
     expect(
       jsonDecode((await db.readSetting(AppStore.filterFeedKeywordsKey))!),
-      isEmpty,
+      {'7': []},
     );
+    expect((await ArticleFilter.load(db)).byFeed, isEmpty);
     store.dispose();
+  });
+
+  test('sweep deletes matching articles, starred ones are exempt', () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final ad = server.addEntry(feedId: fid, title: '广告投放说明');
+    final read = server.addEntry(
+      feedId: fid,
+      title: '推广软文',
+      status: 'read',
+    );
+    final starred = server.addEntry(
+      feedId: fid,
+      title: '广告但我收藏了',
+      starred: true,
+    );
+    final kept = server.addEntry(feedId: fid, title: '正常文章');
+    await puller.pull(client);
+    await db.writeSetting(AppStore.filterKeywordsKey, jsonEncode(['广告', '推广']));
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+    store.selectedArticleId = 'mf-$ad';
+
+    final removed = await store.sweepFilteredArticles();
+
+    expect(removed, 2);
+    expect(await db.articleById('mf-$ad'), isNull);
+    expect(await db.articleById('mf-$read'), isNull);
+    expect(await db.articleById('mf-$starred'), isNotNull);
+    expect(await db.articleById('mf-$kept'), isNotNull);
+    expect(store.selectedArticleId, isNull);
+    expect(store.sweptArticleIds, {'mf-$ad', 'mf-$read'});
+    store.dispose();
+  });
+
+  test('sweep honors per-feed rules and skips other feeds', () async {
+    final a = server.addFeed(url: 'https://e.com/a');
+    final b = server.addFeed(url: 'https://e.com/b');
+    final blocked = server.addEntry(feedId: a, title: '恰饭视频');
+    final kept = server.addEntry(feedId: b, title: '恰饭视频');
+    await puller.pull(client);
+    await db.writeSetting(
+      AppStore.filterFeedKeywordsKey,
+      jsonEncode({'$a': ['恰饭']}),
+    );
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+
+    expect(await store.sweepFilteredArticles(), 1);
+    expect(await db.articleById('mf-$blocked'), isNull);
+    expect(await db.articleById('mf-$kept'), isNotNull);
+    store.dispose();
+  });
+
+  test('editing the list sweeps the mirror asynchronously', () async {
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final ad = server.addEntry(feedId: fid, title: '广告投放说明');
+    server.addEntry(feedId: fid, title: '正常文章');
+    await puller.pull(client);
+    final store = AppStore(db, httpClient: MockClient(server.handle));
+
+    await store.setFilterKeywords('广告');
+
+    for (var i = 0; i < 200 && await db.articleById('mf-$ad') != null; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    expect(await db.articleById('mf-$ad'), isNull);
+    expect((await db.articlesPage()).single.article.title, '正常文章');
+    store.dispose();
+  });
+
+  testWidgets('sweeping drops the filtered page from the open vertical reader', (
+    tester,
+  ) async {
+    final pagerDb = AppDb(NativeDatabase.memory());
+    final fid = server.addFeed(url: 'https://e.com/f');
+    final ad = server.addEntry(
+      feedId: fid,
+      title: '广告投放说明',
+      publishedAtMs: 3000,
+    );
+    final kept = server.addEntry(
+      feedId: fid,
+      title: '正常文章',
+      publishedAtMs: 2000,
+    );
+    await MinifluxPuller(pagerDb).pull(client);
+    final store = AppStore(pagerDb, httpClient: MockClient(server.handle));
+    await store.init();
+    store.minifluxBaseUrl = 'http://fake';
+    store.minifluxUsername = 'u';
+    store.minifluxPassword = 'p';
+    await store.reloadArticles();
+
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(pagerDb), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(find.textContaining('正常文章', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-$kept');
+
+    await store.setFilterKeywords('广告');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final pages = find.byType(PageView);
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$ad')),
+        skipOffstage: false,
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: pages,
+        matching: find.byKey(ValueKey('mf-$kept')),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+    expect(store.selectedArticleId, 'mf-$kept');
+    expect(find.byType(VerticalReaderPage), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await pagerDb.close();
   });
 }

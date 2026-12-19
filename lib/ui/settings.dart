@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
+import '../data/article_filter.dart';
 import '../data/bg_theme.dart';
 import '../data/bili_login.dart';
 import '../data/image_cache.dart';
@@ -126,7 +127,7 @@ class _SettingsPageState extends State<SettingsPage> {
       text: '${store.historyRetentionDays}',
     );
     _filterKeywords = TextEditingController(
-      text: store.filterKeywords.join('\n'),
+      text: formatKeywords(store.filterKeywords),
     );
     final sync = store.historySync;
     _syncProvider = sync.provider;
@@ -783,11 +784,11 @@ class _SettingsPageState extends State<SettingsPage> {
       _card(context, '内容过滤', [
         TextField(
           controller: _filterKeywords,
-          minLines: 3,
-          maxLines: 8,
+          minLines: 2,
+          maxLines: 6,
           keyboardType: TextInputType.multiline,
           decoration: const InputDecoration(
-            labelText: '标题关键字黑名单（一行一个）',
+            labelText: '标题关键字黑名单（逗号分隔）',
             alignLabelWithHint: true,
             border: OutlineInputBorder(),
           ),
@@ -804,9 +805,9 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: RssSpacing.sm),
         Text(
-          '所有订阅通用：新拉取的文章标题含任一关键字就不入本地库（大小写不敏感子串）。'
-          '已入库的文章与服务器都不受影响，其它设备照旧；收藏中的文章不拦。'
-          '单个订阅的关键字在订阅管理页的编辑弹窗里配置。',
+          '所有订阅通用，逗号分隔（大小写不敏感子串）：新拉取的文章标题含任一关键字就不入库；'
+          '保存后立刻异步清理本地已入库的命中文章（含未读，收藏中的除外）。'
+          '名单随云同步在各设备生效，服务器文章不动；单个订阅的关键字在订阅管理页的编辑弹窗里配置。',
           style: TextStyle(fontSize: 12, color: t.inkMuted),
         ),
       ]),
@@ -1390,7 +1391,7 @@ class _SettingsPageState extends State<SettingsPage> {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          count == 0 ? '已清空全局标题黑名单' : '全局标题黑名单 $count 个关键字，下次刷新生效',
+          count == 0 ? '已清空全局标题黑名单' : '全局标题黑名单 $count 个关键字，正在清理本地命中文章',
         ),
       ),
     );

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../data/app_db.dart';
 import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
+import '../data/filter_sync.dart';
 import '../data/sync_client.dart';
 import '../data/sync_engine.dart';
 
@@ -14,6 +15,7 @@ class HistorySyncState extends ChangeNotifier {
   Future<void> Function(String config, int updatedAt)? onMinifluxConfig;
   AuthorVolumeApply? onAuthorVolumes;
   AuthorVolumeApply? onFeedVolumes;
+  FilterApply? onFilters;
 
   static const providerKey = 'sync.provider';
   static const s3EndpointKey = 'sync.s3.endpoint';
@@ -195,6 +197,7 @@ class HistorySyncState extends ChangeNotifier {
         onApplied: onAuthorVolumes,
         onFeedApplied: onFeedVolumes,
       ).sync(client, device: device);
+      await FilterSync(db, onApplied: onFilters).sync(client, device: device);
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';
       await db.writeSetting(lastOkAtKey, '$lastOkAt');

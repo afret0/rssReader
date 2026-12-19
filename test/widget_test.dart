@@ -444,9 +444,9 @@ void main() {
           matching: find.byType(Scrollable),
         )
         .first;
-    final field = find.widgetWithText(TextField, '标题关键字黑名单（一行一个）');
+    final field = find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔）');
     await tester.scrollUntilVisible(field, 200, scrollable: scrollable);
-    await tester.enterText(field, ' 广告 \n\n推广\nad\nAD');
+    await tester.enterText(field, ' 广告 ，推广, ad，AD,');
     final save = find.byKey(const ValueKey('filter-keywords-save'));
     await tester.scrollUntilVisible(save, 200, scrollable: scrollable);
     await tester.tap(save);

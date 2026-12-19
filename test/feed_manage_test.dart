@@ -529,7 +529,7 @@ void main() {
     await db.close();
   });
 
-  testWidgets('feed edit dialog saves a local blacklist blocking new articles',
+  testWidgets('feed edit dialog saves a comma blacklist blocking new articles',
       (tester) async {
     final (db, server, store) = fresh();
     await ready(store);
@@ -546,8 +546,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(
-      find.widgetWithText(TextField, '标题关键字黑名单（一行一个，仅本机）'),
-      '广告\n推广',
+      find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔，随云同步）'),
+      '广告,推广',
     );
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();

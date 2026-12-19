@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
+import '../data/article_filter.dart';
 import '../state/app_store.dart';
 import 'rss_widgets.dart';
 import 'swipe_back_scope.dart';
@@ -416,7 +417,9 @@ class _FeedDialogState extends State<_FeedDialog> {
     _title = TextEditingController(text: feed?.title ?? '');
     _group = TextEditingController(text: feed?.groupName ?? '');
     _keywords = TextEditingController(
-      text: feed == null ? '' : store.feedKeywords(feed!.serverId).join('\n'),
+      text: feed == null
+          ? ''
+          : formatKeywords(store.feedKeywords(feed!.serverId)),
     );
   }
 
@@ -516,7 +519,7 @@ class _FeedDialogState extends State<_FeedDialog> {
                 minLines: 2,
                 maxLines: 5,
                 keyboardType: TextInputType.multiline,
-                decoration: deco('标题关键字黑名单（一行一个，仅本机）')
+                decoration: deco('标题关键字黑名单（逗号分隔，随云同步）')
                     .copyWith(alignLabelWithHint: true),
               ),
             ],

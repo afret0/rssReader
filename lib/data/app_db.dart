@@ -175,6 +175,15 @@ class AppDb extends _$AppDb {
     await (delete(feeds)..where((t) => t.id.equals(id))).go();
   }
 
+  Future<int> deleteArticles(List<String> ids) async {
+    var removed = 0;
+    for (var i = 0; i < ids.length; i += articlePageLength) {
+      final chunk = ids.skip(i).take(articlePageLength).toList();
+      removed += await (delete(articles)..where((t) => t.id.isIn(chunk))).go();
+    }
+    return removed;
+  }
+
   Future<void> renameGroup(String from, String to) =>
       (update(feeds)..where((t) => t.groupName.equals(from)))
           .write(FeedsCompanion(groupName: Value(to)));

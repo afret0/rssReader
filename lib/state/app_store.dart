@@ -12,6 +12,7 @@ import '../data/app_db.dart';
 import '../data/article_filter.dart';
 import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
+import '../data/filter_sync.dart';
 import '../data/image_cache.dart';
 import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
@@ -106,8 +107,10 @@ class AppStore extends ChangeNotifier {
   static const unreadStayLimitKey = 'unread.stayLimit';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
-  static const filterKeywordsKey = ArticleFilter.keywordsKey;
-  static const filterFeedKeywordsKey = ArticleFilter.feedKeywordsKey;
+  static const filterKeywordsKey = FilterSync.keywordsKey;
+  static const filterKeywordsAtKey = FilterSync.keywordsAtKey;
+  static const filterFeedKeywordsKey = FilterSync.feedKeywordsKey;
+  static const filterFeedKeywordsAtKey = FilterSync.feedKeywordsAtKey;
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -184,6 +187,9 @@ class AppStore extends ChangeNotifier {
   bool lossProtect = true;
   List<String> filterKeywords = [];
   Map<String, List<String>> feedFilterKeywords = {};
+  int filterKeywordsAt = 0;
+  Map<String, int> feedFilterKeywordsAt = {};
+  final Set<String> sweptArticleIds = {};
   int starRetentionDays = starRetentionDefaultDays;
   int unreadStayLimit = unreadStayDefaultLimit;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
@@ -226,6 +232,8 @@ class AppStore extends ChangeNotifier {
   StreamSubscription? _unreadSub;
   StreamSubscription? _starredSub;
   bool _disposed = false;
+  bool _sweeping = false;
+  bool _sweepPending = false;
   Future<void> _serverLane = Future.value();
 
   AppStore(this.db, {MinifluxPuller? puller, http.Client? httpClient})
@@ -237,6 +245,7 @@ class AppStore extends ChangeNotifier {
     historySync.onMinifluxConfig = applySyncedMinifluxConfig;
     historySync.onAuthorVolumes = applySyncedAuthorVolumes;
     historySync.onFeedVolumes = applySyncedFeedVolumes;
+    historySync.onFilters = applySyncedFilters;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -402,6 +411,11 @@ class AppStore extends ChangeNotifier {
     filterKeywords = decodeKeywords(await db.readSetting(filterKeywordsKey));
     feedFilterKeywords =
         decodeFeedKeywords(await db.readSetting(filterFeedKeywordsKey));
+    filterKeywordsAt =
+        int.tryParse(await db.readSetting(filterKeywordsAtKey) ?? '') ?? 0;
+    feedFilterKeywordsAt = FilterSync.decodeStamps(
+      await db.readSetting(filterFeedKeywordsAtKey),
+    );
     starRetentionDays =
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
@@ -1906,30 +1920,113 @@ class AppStore extends ChangeNotifier {
       feedFilterKeywords['$serverId'] ?? const [];
 
   Future<void> setFilterKeywords(String raw) async {
-    final keywords = parseKeywordLines(raw);
+    final keywords = parseKeywords(raw);
     if (listEquals(keywords, filterKeywords)) return;
+    final at = DateTime.now().millisecondsSinceEpoch;
     filterKeywords = keywords;
+    filterKeywordsAt = at;
     await db.writeSetting(filterKeywordsKey, jsonEncode(keywords));
+    await db.writeSetting(filterKeywordsAtKey, '$at');
     _safeNotify();
-    debugPrint('done, 全局标题黑名单更新, count: ${keywords.length}');
+    debugPrint('done, 全局标题黑名单更新, count: ${keywords.length}, at: $at');
+    unawaited(sweepFilteredArticles());
   }
 
   Future<void> setFeedKeywords(int serverId, String raw) async {
-    final keywords = parseKeywordLines(raw);
+    final keywords = parseKeywords(raw);
     final key = '$serverId';
     if (listEquals(keywords, feedKeywords(serverId))) return;
-    if (keywords.isEmpty) {
-      feedFilterKeywords.remove(key);
-    } else {
-      feedFilterKeywords[key] = keywords;
-    }
+    final at = DateTime.now().millisecondsSinceEpoch;
+    feedFilterKeywords[key] = keywords;
+    feedFilterKeywordsAt[key] = at;
     await db.writeSetting(
       filterFeedKeywordsKey,
       jsonEncode(feedFilterKeywords),
     );
+    await db.writeSetting(
+      filterFeedKeywordsAtKey,
+      jsonEncode(feedFilterKeywordsAt),
+    );
     _safeNotify();
     debugPrint(
-        'done, 订阅标题黑名单更新, serverId: $serverId, count: ${keywords.length}');
+        'done, 订阅标题黑名单更新, serverId: $serverId, count: ${keywords.length}, at: $at');
+    unawaited(sweepFilteredArticles());
+  }
+
+  Future<void> applySyncedFilters(
+    List<String> global,
+    Map<String, List<String>> byFeed,
+  ) async {
+    filterKeywords = global;
+    feedFilterKeywords = byFeed;
+    filterKeywordsAt =
+        int.tryParse(await db.readSetting(filterKeywordsAtKey) ?? '') ?? 0;
+    feedFilterKeywordsAt = FilterSync.decodeStamps(
+      await db.readSetting(filterFeedKeywordsAtKey),
+    );
+    _safeNotify();
+    unawaited(sweepFilteredArticles());
+  }
+
+  Future<int> sweepFilteredArticles() async {
+    if (_sweeping) {
+      _sweepPending = true;
+      debugPrint('skip, 黑名单本地清理已在进行中, 排队本轮结束后再跑');
+      return 0;
+    }
+    _sweeping = true;
+    var removed = 0;
+    try {
+      final filter = await ArticleFilter.load(db);
+      if (filter.isEmpty) {
+        debugPrint('skip, 黑名单为空不做本地清理');
+      } else {
+        final doomed = <String>[];
+        int? cursor;
+        var pages = 0;
+        while (true) {
+          final page = await db.articlesPage(before: cursor);
+          if (page.isEmpty) break;
+          for (final row in page) {
+            if (row.article.starred) continue;
+            if (filter.hit(row.article.title, row.feed.serverId) != null) {
+              doomed.add(row.article.id);
+            }
+          }
+          if (page.length < articlePageLength) break;
+          cursor = page.last.article.publishedAt;
+          pages++;
+          if (pages >= MinifluxPuller.maxScopePages) {
+            debugPrint(
+                'skip, 黑名单本地清理翻页超上限, 剩余下次名单变更再清, pages: $pages');
+            break;
+          }
+        }
+        if (doomed.isNotEmpty) {
+          removed = await db.deleteArticles(doomed);
+          sweptArticleIds.addAll(doomed);
+          _unreadReadStay.removeAll(doomed);
+          if (selectedArticleId != null &&
+              doomed.contains(selectedArticleId)) {
+            selected = null;
+            selectedArticleId = null;
+          }
+          await reloadArticles();
+          _safeNotify();
+        }
+        debugPrint(
+            'done, 黑名单本地清理完成, removed: $removed, 判定: 标题命中关键字, 收藏豁免');
+      }
+    } catch (e) {
+      debugPrint('fail, 黑名单本地清理失败, err: $e');
+    } finally {
+      _sweeping = false;
+    }
+    if (_sweepPending) {
+      _sweepPending = false;
+      return sweepFilteredArticles();
+    }
+    return removed;
   }
 
   Future<void> setStarRetentionDays(int days) async {

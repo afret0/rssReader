@@ -135,7 +135,8 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     final dropped = <ScrollController>[];
     var changed = false;
     for (final item in _items) {
-      if (!liveFeeds.contains(item.feed.id)) {
+      if (!liveFeeds.contains(item.feed.id) ||
+          store.sweptArticleIds.contains(item.article.id)) {
         _seenIds.remove(item.article.id);
         final controller = _pageScrolls.remove(item.article.id);
         if (controller != null) dropped.add(controller);
