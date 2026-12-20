@@ -834,7 +834,11 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted || _lent || !store.videoPreload || !_playableHere) return;
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
-    if (!store.videoPreloadCellular && videoCache.lastMetered) return;
+    if (!store.videoPreloadCellular &&
+        videoCache.lastMetered &&
+        !store.videoAutoplay) {
+      return;
+    }
     if (_controller != null ||
         _session.starting ||
         _session.preloading ||

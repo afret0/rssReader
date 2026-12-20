@@ -17,6 +17,7 @@ import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/image_fallback.dart';
 import 'package:rss_reader/ui/image_viewer.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_image.dart';
@@ -65,8 +66,10 @@ Future<void> _seed(
 Future<void> _warm(WidgetTester tester, String url) async {
   await tester.pumpWidget(const SizedBox());
   await tester.runAsync(
-    () =>
-        precacheImage(NetworkImage(url), tester.element(find.byType(SizedBox))),
+    () => precacheImage(
+      NetworkImage(url, headers: imageRequestHeaders(url)),
+      tester.element(find.byType(SizedBox)),
+    ),
   );
 }
 
@@ -2850,7 +2853,10 @@ void main() {
     await _warm(tester, 'https://x.example/hover-a.png');
     await tester.runAsync(
       () => precacheImage(
-        NetworkImage('https://x.example/hover-b.png'),
+        NetworkImage(
+          'https://x.example/hover-b.png',
+          headers: imageRequestHeaders('https://x.example/hover-b.png'),
+        ),
         tester.element(find.byType(SizedBox)),
       ),
     );

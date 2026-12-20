@@ -282,9 +282,14 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 三个博客聚合源（十年之约/博客说/BlogsClub）的 feed 只给编辑推荐语或节选，条目链接 302 跳原博客。2026-12-08 三源全开 `crawler:true`（210/239 先例），此后新文服务器自动抓原页全文；存量 357 条用 `fulltext_backfill.py` 逐条 fetch-content 回填（**先只读试抓、新内容 > max(旧,300) 才 update_content 落库**，防 readability 空结果覆盖摘要），299 更新。
 
 - **a8c/WordPress.com CDN 的 JS 挑战是 IP 闸不是 UA 闸**（实测：服务器 Clash 出口全 UA 403 + `Checking your browser` hashcash 挑战页，mac 住宅 IP 200；`/feed/` 同样 403 不豁免）。**但 `/wp-json/wp/v2/posts?slug=<末段>` REST API 豁免挑战返回 200 全文**——`fulltext_fallback.py` 对这类站走 REST 取 `content.rendered` 落库（截图「新西蘭續篇」即此路修好）。非 WP 站直接 GET 原页本地 extract（article 标签→最大 div→body 兜底）。
-- **兜底选条必须窄**：只认「编辑推荐」特征 + 首轮回填失败清单 + 极短纯文本；曾按 URL 特征（/go?、/jump?）宽选误伤已修好的全文（本地 extract 质量低于 readability，3043→3801 降级），发现即停并用 readability 重刷误伤条。**教训：兜底脚本不得触碰已成功条目**。
+- **兜底选条必须窄**：只认「编辑推荐」特征 + 首轮回填失败清单 + 极短纯文本；曾按 URL 特征（/go?、/jump?）宽选误伤已修好的全文（本地 extract 质量低于 readability，3043→3801 降级），发现即停并用 readability 重刷误伤条。**教训：兜底脚本不得触碰已成功条目**。2026-12-20 起「极短纯文本」判定改 `len(去标签纯文本) < 300`（旧 `len(c)<400 and "<" not in c` 会漏掉 `<p></p>` 这种带标签的空壳）。
+- **跨域 302 使 scraper_rules 失效（2026-12-20 实锤，2.3.6 源码）**：scraper 仅当 `Domain(入口URL) == Domain(302后URL)`（sameSite）才用 per-feed `scraper_rules`，否则回退 readability。聚合源条目入口=foreverblog/blogsclub 域、302 后=成员博客域 → **跨域，scraper_rules 永远不生效**；readability 对部分主题（Typecho handsome，`div.entry-content#md_handsome_origin`）选块选空 → 落库 `<p></p>`（阅读页「没内容」）。修法不走 rules：`fulltext_fallback.py` 的 `extract` 增加内容容器优先（`#md_handsome_origin` / `entry-content` / `post-content|article-content|markdown-body|post-body` / `#post-content`，按 div 深度配对取整块，纯文本 ≥300 才认），命中失败再回退 article→最大 div→body。另一可选单条修法是 SQL 把 `entries.url` 改写成 302 终址（变 sameSite）再 fetch-content 即吃 rules，但周期脚本仍靠本地 extract 覆盖多主题。
 - cron `*/30` 跑 `fulltext_fallback.sh`（flock + docker python + psql 应用 `.sql`，done 守卫防空跑落库）；`.state` 记死链/不可修条目 id 防每轮重试；SQL 用 `$tag$...$tag$` dollar-quoting 防正文单引号炸。落库同时抬 changed_at，设备增量自动带回。
 - 公式重文（KaTeX）全文可达 244KB（4900 号条目），是公式标记非模板噪音，属正常。
+
+### 成员博客防盗链图：直连/下载统一带同源 Referer（2026-12-20，App 1.0.173）
+
+症状 = 阅读页「图片加载失败」（十年之约成员 img.mrhe.net 等）。根因 = **图床防盗链按 Referer 闸**：裸请求（无 Referer）一律 567 错误页；带同站 Referer（`https://www.mrhe.net/` 或同源 `https://img.mrhe.net/`）即 200/206；带外站 Referer（example.com）仍 567；UA 无关（浏览器 UA 无 Referer 也 567）。**Miniflux 代理不转发客户端 Referer、上游也不加** → 代理链对这类图必 567（nginx 缓存也暖不了，img_warm 无 Referer 同样 567）。修法在 App：`imageRequestHeaders` 对**直连（非 /proxy/）URL 统一加同源 Referer** `scheme://host/`（sinaimg 仍特判 weibo Referer）；race/direct 首跳直连即 200，proxy 模式失败兜底直连也带 Referer。所有下载/入队路径（画廊另存/复制、磁盘缓存 enqueue、预取）本就经 `imageRequestHeaders`，一处改全链路生效。实测 sina 带/不带同源 Referer 均 206 无回归。
 
 ### 聚合源相对路径图片：extract 落库前补全+代理（2026-12-16，240/242 号源）
 

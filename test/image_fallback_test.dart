@@ -279,11 +279,22 @@ void main() {
     expect(imageUrlFallbackL('not a url'), isEmpty);
   });
 
-  test('sinaimg fallback carries weibo referer, mirrors carry none', () {
+  test('sinaimg carries weibo referer, direct hosts carry same-origin referer', () {
     expect(imageRequestHeaders('https://wx1.sinaimg.cn/orj360/a.jpg'), {
       'Referer': 'https://weibo.com/',
     });
-    expect(imageRequestHeaders('https://img.toto.im/mw600/a.jpg'), isNull);
+    expect(imageRequestHeaders('https://img.toto.im/mw600/a.jpg'), {
+      'Referer': 'https://img.toto.im/',
+    });
+    expect(imageRequestHeaders('https://img.mrhe.net/uploads/2026/12/a.webp'), {
+      'Referer': 'https://img.mrhe.net/',
+    });
+    expect(
+      imageRequestHeaders(
+        'http://121.40.66.234:18080/proxy/sig/aHR0cHM6Ly9pbWcubXJoZS5uZXQvYS53ZWJw',
+      ),
+      isNull,
+    );
     expect(imageRequestHeaders('not a url'), isNull);
   });
 

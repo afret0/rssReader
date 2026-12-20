@@ -82,11 +82,16 @@ List<String> _mirrorVariantL(String url) {
 }
 
 Map<String, String>? imageRequestHeaders(String url) {
-  final host = Uri.tryParse(url)?.host ?? '';
+  final uri = Uri.tryParse(url);
+  final host = uri?.host ?? '';
   if (host.endsWith('.sinaimg.cn')) {
     return const {'Referer': 'https://weibo.com/'};
   }
-  return null;
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+    return null;
+  }
+  if (minifluxProxyOriginUrl(url) != null) return null;
+  return {'Referer': '${uri.scheme}://$host/'};
 }
 
 enum RssImageTier { display, thumb, full }

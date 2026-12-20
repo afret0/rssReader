@@ -4443,6 +4443,47 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('autoplay warms the decoder on cellular even wifi-only preload', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final para = '<p>${'字' * 120}</p>';
+      final longHtml = '${para * 30}$_weiboHtml';
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        longHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      store.videoAutoplay = true;
+      (videoCacheOverride as _FakeVideoCache).lastMetered = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final top = tester.getRect(find.byType(RssFallbackImage).first).top;
+      await tester.drag(
+        find.byType(Scrollable).last,
+        Offset(0, -(top - 560)),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('preload plays the cached file when the whole video is local', (
       tester,
     ) async {
