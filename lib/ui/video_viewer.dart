@@ -60,6 +60,35 @@ class VideoSession extends ChangeNotifier {
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
   static final Set<VideoSession> _sessions = {};
+  static bool _lifecycleInstalled = false;
+  static final Set<VoidCallback> _foregroundWake = {};
+
+  static void _installLifecycle() {
+    if (_lifecycleInstalled) return;
+    _lifecycleInstalled = true;
+    WidgetsBinding.instance.addObserver(_VideoBackgroundObserver());
+  }
+
+  static void registerForegroundWake(VoidCallback cb) =>
+      _foregroundWake.add(cb);
+  static void unregisterForegroundWake(VoidCallback cb) =>
+      _foregroundWake.remove(cb);
+
+  static void _pauseAllForBackground() {
+    for (final s in _sessions.toList()) {
+      final c = s.controller;
+      if (c == null || !s.displayPlaying) continue;
+      s.autoPaused = true;
+      unawaited(pauseVideoNow(c));
+      s.notifyListeners();
+    }
+  }
+
+  static void _wakeAllForForeground() {
+    for (final cb in _foregroundWake.toList()) {
+      cb();
+    }
+  }
 
   static bool get anyPlaying {
     for (final s in _sessions) {
@@ -173,6 +202,7 @@ class VideoSession extends ChangeNotifier {
     this.volumeFeedId = 0,
   }) {
     _sessions.add(this);
+    _installLifecycle();
   }
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
@@ -574,6 +604,22 @@ class VideoSession extends ChangeNotifier {
   }
 }
 
+class _VideoBackgroundObserver extends WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        VideoSession._pauseAllForBackground();
+      case AppLifecycleState.resumed:
+        VideoSession._wakeAllForForeground();
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+}
+
 class VideoBlock extends StatefulWidget {
   final AppStore store;
   final RssVideoRef ref;
@@ -609,6 +655,7 @@ class _VideoBlockState extends State<VideoBlock>
   );
   Size? _posterNatural;
   String? _biliCover;
+  bool _firstFrameSeen = false;
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
@@ -641,8 +688,22 @@ class _VideoBlockState extends State<VideoBlock>
     _goneShown = store.isVideoGone(_videoKey);
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
+    VideoSession.registerForegroundWake(_resumeAfterBackground);
     _queueMediaCheck();
     unawaited(_loadBiliCover());
+  }
+
+  void _resumeAfterBackground() {
+    if (!mounted || _lent || !_playableHere || !widget.active) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (_session.userPaused || _session.ended || c.value.isCompleted) return;
+    final rect = _globalRect();
+    if (rect == null) return;
+    final inter = rect.intersect(_visibleRect());
+    if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
+    _session.autoplayResume();
   }
 
   Future<void> _loadBiliCover() async {
@@ -700,6 +761,7 @@ class _VideoBlockState extends State<VideoBlock>
     _landscapeEntry = null;
     _hideTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_resumeAfterBackground);
     _session.removeListener(_onSession);
     store.removeListener(_onStoreNotice);
     for (final p in _scrollPositions) {
@@ -738,6 +800,7 @@ class _VideoBlockState extends State<VideoBlock>
       _listened?.removeListener(_onTick);
       _listened = c;
       c?.addListener(_onTick);
+      _firstFrameSeen = false;
     }
     setState(() {});
   }
@@ -805,6 +868,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (c == null || !c.value.isInitialized) return;
     if (c.value.position > Duration.zero) {
       _session.lastPosition = c.value.position;
+      _firstFrameSeen = true;
     }
     if (c.value.duration > Duration.zero) {
       _session.lastDuration = c.value.duration;
@@ -1312,6 +1376,24 @@ class _VideoBlockState extends State<VideoBlock>
                         child: VideoPlayer(c),
                       ),
                     ),
+                    if (!_firstFrameSeen &&
+                        _effectivePoster.isNotEmpty &&
+                        !c.value.hasError)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: RssFallbackImage(
+                            url: _effectivePoster,
+                            tier: RssImageTier.display,
+                            cacheWidth:
+                                (width *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .ceil(),
+                            width: width,
+                            height: height,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
                     if (c.value.isBuffering || _session.switching)
                       const IgnorePointer(
                         child: SizedBox(
@@ -1563,11 +1645,18 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   void initState() {
     super.initState();
     _session.addListener(_onSession);
+    VideoSession.registerForegroundWake(_wakeForeground);
     if (widget.session != null) {
       if (_session.displayPlaying) _restartHideTimer();
     } else {
       unawaited(_bootOwned());
     }
+  }
+
+  void _wakeForeground() {
+    if (!mounted) return;
+    if (_session.userPaused || _session.ended) return;
+    _session.autoplayResume();
   }
 
   Future<void> _bootOwned() async {
@@ -1655,6 +1744,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_wakeForeground);
     _session.removeListener(_onSession);
     _listened?.removeListener(_onTick);
     _owned?.release();
@@ -1953,15 +2043,23 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
   void initState() {
     super.initState();
     _session.addListener(_onSession);
+    VideoSession.registerForegroundWake(_wakeForeground);
     _listened = _controller;
     _listened?.addListener(_onTick);
     if (_session.displayPlaying) _restartHideTimer();
+  }
+
+  void _wakeForeground() {
+    if (!mounted) return;
+    if (_session.userPaused || _session.ended) return;
+    _session.autoplayResume();
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_wakeForeground);
     _session.removeListener(_onSession);
     _listened?.removeListener(_onTick);
     super.dispose();

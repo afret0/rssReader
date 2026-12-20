@@ -5144,6 +5144,128 @@ void main() {
       await tester.pump();
       debugDefaultTargetPlatformOverride = null;
     });
+
+    testWidgets('lock/background pauses playback, foreground auto-resumes', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      void lock() {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      }
+
+      void unlock() {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+
+      fakePlatform.pausedIds.clear();
+      fakePlatform.playedIds.clear();
+      lock();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(find.byIcon(Icons.pause), findsNothing);
+
+      unlock();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.pausedIds.clear();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      fakePlatform.playedIds.clear();
+      lock();
+      await tester.pump();
+      unlock();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('preloaded paused video keeps poster until first frame', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      final poster = find.byWidgetPredicate(
+        (w) => w is RssFallbackImage && w.url == 'https://example.com/poster.jpg',
+      );
+      expect(poster, findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await fakePlatform.seekTo(1, const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(poster, findsNothing);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
   });
 
   group('bili relay', () {
