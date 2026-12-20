@@ -8,6 +8,24 @@ Future<void> platformPauseVideo(VideoPlayerController controller) async {
   await controller.pause();
 }
 
+Future<void> platformPlayVideo(VideoPlayerController controller) async {
+  await controller.play();
+}
+
+Future<void> platformSeekVideo(
+  VideoPlayerController controller,
+  Duration at,
+) async {
+  await controller.seekTo(at);
+}
+
+Future<void> platformSetVideoSpeed(
+  VideoPlayerController controller,
+  double rate,
+) async {
+  await controller.setPlaybackSpeed(rate);
+}
+
 Future<void> platformApplyVideoGain(
   VideoPlayerController controller,
   double gain,

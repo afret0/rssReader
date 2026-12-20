@@ -26,6 +26,42 @@ Future<void> platformPauseVideo(VideoPlayerController controller) async {
   await controller.pause();
 }
 
+Future<void> platformPlayVideo(VideoPlayerController controller) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      unawaited(platform.play(synchronized: false));
+    }
+  }
+  await controller.play();
+}
+
+Future<void> platformSeekVideo(
+  VideoPlayerController controller,
+  Duration at,
+) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      unawaited(platform.seek(at, synchronized: false));
+    }
+  }
+  await controller.seekTo(at);
+}
+
+Future<void> platformSetVideoSpeed(
+  VideoPlayerController controller,
+  double rate,
+) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      unawaited(platform.setRate(rate, synchronized: false));
+    }
+  }
+  await controller.setPlaybackSpeed(rate);
+}
+
 final _volumeMaxReady = Expando<bool>();
 
 Player? _mediaKitPlayer(VideoPlayerController controller) {
@@ -55,7 +91,7 @@ Future<void> platformApplyVideoGain(
         await platform.setProperty('volume-max', '${maxGain * 100}');
         _volumeMaxReady[player] = true;
       }
-      await player.setVolume(gain * 100);
+      await platform.setProperty('volume', '${gain * 100}');
       return;
     }
     debugPrint(

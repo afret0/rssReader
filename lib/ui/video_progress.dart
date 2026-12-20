@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../video_gain.dart';
+
 class RssVideoProgress extends StatefulWidget {
   final VideoPlayerController controller;
   final EdgeInsets padding;
@@ -116,7 +118,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   void _seekTo(double fraction) {
     final v = _c.value;
     if (!v.isInitialized) return;
-    unawaited(_c.seekTo(v.duration * fraction));
+    unawaited(seekVideoNow(_c, v.duration * fraction));
   }
 
   void _dragStart(DragStartDetails d) {

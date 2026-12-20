@@ -191,7 +191,7 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
     await tester.drag(
       find.byType(PageView),
-      const Offset(0, -100),
+      const Offset(0, -80),
       touchSlopY: 0,
       warnIfMissed: false,
     );
@@ -550,11 +550,11 @@ void main() {
     inner().jumpTo(inner().position.maxScrollExtent);
     await tester.pump();
 
-    await tester.fling(find.byType(PageView), const Offset(0, -100), 1000);
+    await tester.fling(find.byType(PageView), const Offset(0, -80), 1000);
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-1');
 
-    await tester.fling(find.byType(PageView), const Offset(0, -100), 1300);
+    await tester.fling(find.byType(PageView), const Offset(0, -80), 1300);
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-2');
 
@@ -1770,8 +1770,8 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(PageView)),
     );
+    await gesture.moveBy(const Offset(-50, 0));
     await gesture.moveBy(const Offset(-60, 0));
-    await gesture.moveBy(const Offset(-90, 0));
     await tester.pump();
     expect(
       tester.widget<PageView>(find.byType(PageView)).scrollDirection,
@@ -1779,7 +1779,7 @@ void main() {
     );
     expect(
       tester.widget<PageView>(find.byType(PageView)).controller!.position.pixels,
-      moreOrLessEquals(150, epsilon: 0.5),
+      moreOrLessEquals(110, epsilon: 0.5),
     );
     await gesture.up();
     await tester.pump();

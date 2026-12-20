@@ -127,6 +127,10 @@ class AppDb extends _$AppDb {
   MigrationStrategy get migration => MigrationStrategy(
         beforeOpen: (details) async {
           await customStatement('PRAGMA foreign_keys = ON');
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS articles_dedup_title '
+            'ON articles(trim(title))',
+          );
         },
         onUpgrade: (m, from, to) async {
           if (from < 3) {
@@ -201,21 +205,68 @@ class AppDb extends _$AppDb {
         .map((entries) => Map.fromEntries(entries));
   }
 
-  Stream<int> watchStarredCount() {
+  Stream<int> watchStarredCount({bool dedup = false}) {
     final count = articles.id.count();
     final q = selectOnly(articles)
       ..addColumns([count])
       ..where(articles.starred.equals(true));
+    if (dedup) q.where(_keeperExpr);
     return q.map((row) => row.read(count)!).watchSingle();
   }
+
+  Future<List<String>> duplicateUnreadIds() {
+    return customSelect(
+      'SELECT a.id FROM articles a '
+      'WHERE a.is_read = 0 AND a.starred = 0 AND ${_dupLoserSql('a')}',
+      readsFrom: {articles},
+    ).map((r) => r.read<String>('id')).get();
+  }
+
+  Future<bool> isDupLoser(String id) async {
+    final rows = await customSelect(
+      'SELECT 1 FROM articles a WHERE a.id = ? AND ${_dupLoserSql('a')}',
+      variables: [Variable<String>(id)],
+      readsFrom: {articles},
+    ).get();
+    return rows.isNotEmpty;
+  }
+
+  Future<List<({String id, bool isRead, bool starred})>> sameTitleStates(
+      String id) {
+    return customSelect(
+      'SELECT a.id, a.is_read, a.starred FROM articles a WHERE a.id <> ? '
+      "AND trim(a.title) <> '' AND trim(a.title) = "
+      '(SELECT trim(title) FROM articles WHERE id = ?)',
+      variables: [Variable<String>(id), Variable<String>(id)],
+      readsFrom: {articles},
+    )
+        .map((r) => (
+              id: r.read<String>('id'),
+              isRead: r.read<int>('is_read') != 0,
+              starred: r.read<int>('starred') != 0,
+            ))
+        .get();
+  }
+
+  static String _dupLoserSql(String alias) =>
+      "trim($alias.title) <> '' AND EXISTS (SELECT 1 FROM articles dup "
+      'WHERE trim(dup.title) = trim($alias.title) AND dup.id <> $alias.id '
+      'AND (dup.starred > $alias.starred OR (dup.starred = $alias.starred '
+      'AND (dup.fetched_at < $alias.fetched_at '
+      'OR (dup.fetched_at = $alias.fetched_at AND dup.id < $alias.id)))))';
+
+  static Expression<bool> get _keeperExpr =>
+      CustomExpression<bool>('NOT (${_dupLoserSql('articles')})');
 
   SimpleSelectStatement<$ArticlesTable, Article> _pageQuery({
     bool unreadOnly = false,
     bool starredOnly = false,
     String? queryLower,
     int? before,
+    bool dedup = false,
   }) {
     final q = select(articles);
+    if (dedup) q.where((_) => _keeperExpr);
     if (unreadOnly) q.where((t) => t.isRead.equals(false));
     if (starredOnly) q.where((t) => t.starred.equals(true));
     if (queryLower != null && queryLower.isNotEmpty) {
@@ -245,11 +296,13 @@ class AppDb extends _$AppDb {
     bool starredOnly = false,
     String? queryLower,
     int? before,
+    bool dedup = false,
   }) async {
     if (feedId != null || groupName != null) {
       final joined = select(articles).join([
         innerJoin(feeds, feeds.id.equalsExp(articles.feedId)),
       ]);
+      if (dedup) joined.where(_keeperExpr);
       if (feedId != null) {
         joined.where(feeds.id.equals(feedId));
       } else {
@@ -277,6 +330,7 @@ class AppDb extends _$AppDb {
       starredOnly: starredOnly,
       queryLower: queryLower,
       before: before,
+      dedup: dedup,
     );
     final rows = await q.get();
     if (rows.isEmpty) return [];
@@ -291,8 +345,9 @@ class AppDb extends _$AppDb {
     return (select(articles)..where((t) => t.id.equals(id))).getSingleOrNull();
   }
 
-  Future<List<Article>> unreadMediaPage({int? before}) {
+  Future<List<Article>> unreadMediaPage({int? before, bool dedup = false}) {
     final q = select(articles)..where((t) => t.isRead.equals(false));
+    if (dedup) q.where((_) => _keeperExpr);
     if (before != null) {
       q.where((t) => t.publishedAt.isSmallerThanValue(before));
     }
@@ -305,6 +360,27 @@ class AppDb extends _$AppDb {
   Future<void> setRead(String id, bool value) async {
     await (update(articles)..where((t) => t.id.equals(id)))
         .write(ArticlesCompanion(isRead: Value(value)));
+  }
+
+  Future<void> setReadBulk(List<String> ids, bool value) async {
+    for (var i = 0; i < ids.length; i += articlePageLength) {
+      final chunk = ids.skip(i).take(articlePageLength).toList();
+      await (update(articles)..where((t) => t.id.isIn(chunk)))
+          .write(ArticlesCompanion(isRead: Value(value)));
+    }
+  }
+
+  Future<void> setStarredBulk(
+      List<String> ids, bool value, int starredAtMs) async {
+    for (var i = 0; i < ids.length; i += articlePageLength) {
+      final chunk = ids.skip(i).take(articlePageLength).toList();
+      await (update(articles)..where((t) => t.id.isIn(chunk))).write(
+        ArticlesCompanion(
+          starred: Value(value),
+          starredAt: Value(value ? starredAtMs : 0),
+        ),
+      );
+    }
   }
 
   Future<void> setStarred(String id, bool value, int starredAtMs) async {

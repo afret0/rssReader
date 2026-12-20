@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -48,6 +49,7 @@ class VideoSession extends ChangeNotifier {
   bool switching = false;
   bool userPaused = false;
   bool autoPaused = false;
+  bool ended = false;
   Duration lastPosition = Duration.zero;
   Duration lastDuration = Duration.zero;
   double? lastAspect;
@@ -72,7 +74,18 @@ class VideoSession extends ChangeNotifier {
     return _playingIntent &&
         !userPaused &&
         !autoPaused &&
+        !ended &&
         !c.value.isCompleted;
+  }
+
+  bool get showReplay => ended || (controller?.value.isCompleted ?? false);
+
+  void _observeEnded() {
+    final c = controller;
+    if (c != null && c.value.isInitialized && c.value.isCompleted && !ended) {
+      ended = true;
+      notifyListeners();
+    }
   }
 
   bool get hasError => controller?.value.hasError ?? false;
@@ -99,6 +112,58 @@ class VideoSession extends ChangeNotifier {
       return Duration.zero;
     }
     return lastPosition;
+  }
+
+  static const stallTimeout = Duration(seconds: 15);
+  Duration _stallPos = Duration.zero;
+  DateTime? _stallSince;
+  bool _stallRecovering = false;
+  Timer? _stallTimer;
+  bool _released = false;
+
+  void _ensureStallWatch() {
+    if (_released) return;
+    if (displayPlaying && !starting && !switching && !preloading) {
+      _stallTimer ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => checkStall(),
+      );
+    } else {
+      _stallTimer?.cancel();
+      _stallTimer = null;
+    }
+  }
+
+  void checkStall() {
+    _ensureStallWatch();
+    final c = controller;
+    if (c == null ||
+        !c.value.isInitialized ||
+        !displayPlaying ||
+        starting ||
+        switching ||
+        preloading) {
+      _stallSince = null;
+      _stallRecovering = false;
+      return;
+    }
+    final at = c.value.position;
+    final now = clock.now();
+    if (at != _stallPos) {
+      _stallPos = at;
+      _stallSince = now;
+      _stallRecovering = false;
+      return;
+    }
+    _stallSince ??= now;
+    final stalled = now.difference(_stallSince!);
+    if (_stallRecovering || stalled < stallTimeout) return;
+    _stallRecovering = true;
+    debugPrint(
+      'fail, 播放失速自动重取流, provider: ${ref.provider.name}, id: ${ref.id}, '
+      'position: ${at.inMilliseconds}ms, stall: ${stalled.inSeconds}s',
+    );
+    unawaited(recover());
   }
 
   VideoSession(
@@ -138,7 +203,7 @@ class VideoSession extends ChangeNotifier {
       autoPaused = false;
       claimPlayback();
       notifyListeners();
-      await live.play();
+      await playVideoNow(live);
       return;
     }
     final run = _preloadRun;
@@ -152,7 +217,7 @@ class VideoSession extends ChangeNotifier {
         autoPaused = false;
         claimPlayback();
         notifyListeners();
-        await c.play();
+        await playVideoNow(c);
         return;
       }
     }
@@ -164,6 +229,7 @@ class VideoSession extends ChangeNotifier {
     _playingIntent = true;
     userPaused = false;
     autoPaused = false;
+    ended = false;
     return _load(null, _resumeAt, autoplay: true);
   }
 
@@ -190,10 +256,10 @@ class VideoSession extends ChangeNotifier {
   Future<void> switchQuality(int q) async {
     final c = controller;
     final at = c?.value.position ?? Duration.zero;
-    final ended = c != null && c.value.isInitialized && at >= c.value.duration;
+    final atEnd = c != null && c.value.isInitialized && at >= c.value.duration;
     switching = true;
     notifyListeners();
-    await _load(q, at, autoplay: _playingIntent && !ended);
+    await _load(q, at, autoplay: _playingIntent && !atEnd && !ended);
     switching = false;
     notifyListeners();
   }
@@ -329,14 +395,15 @@ class VideoSession extends ChangeNotifier {
       }
       final gain = _startVolume;
       await applyVideoGain(next, gain);
-      if (_speed != 1.0) await next.setPlaybackSpeed(_speed);
+      if (_speed != 1.0) await setVideoSpeedNow(next, _speed);
       if (gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
         return;
       }
       if (startAt > Duration.zero) {
-        await next.seekTo(
+        await seekVideoNow(
+          next,
           startAt > next.value.duration ? next.value.duration : startAt,
         );
         if (gen != _gen) {
@@ -347,7 +414,10 @@ class VideoSession extends ChangeNotifier {
       }
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
+      old?.removeListener(_observeEnded);
       controller = next;
+      ended = false;
+      next.addListener(_observeEnded);
       _appliedGain = gain;
       _byController[next] = this;
       this.stream = stream;
@@ -368,7 +438,7 @@ class VideoSession extends ChangeNotifier {
         'done, 视频$stage, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
-      if (autoplay) await next.play();
+      if (autoplay) await playVideoNow(next);
     } catch (e) {
       await next?.dispose();
       deleteBiliManifest(stream?.manifestPath);
@@ -420,27 +490,32 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       autoPaused = false;
       claimPlayback();
-      if (c.value.isCompleted) unawaited(c.seekTo(Duration.zero));
-      unawaited(c.play());
+      if (showReplay) {
+        ended = false;
+        unawaited(seekVideoNow(c, Duration.zero));
+      }
+      unawaited(playVideoNow(c));
     }
   }
 
   void autoplayResume() {
     final c = controller;
-    if (c == null || !c.value.isInitialized) return;
+    if (c == null || !c.value.isInitialized || ended || c.value.isCompleted) {
+      return;
+    }
     _adoptVolume();
     _playingIntent = true;
     autoPaused = false;
     claimPlayback();
     notifyListeners();
-    unawaited(c.play());
+    unawaited(playVideoNow(c));
   }
 
   void setSpeed(double speed) {
     _speed = speed;
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    unawaited(c.setPlaybackSpeed(speed));
+    unawaited(setVideoSpeedNow(c, speed));
   }
 
   void seekBy(Duration delta) {
@@ -450,7 +525,8 @@ class VideoSession extends ChangeNotifier {
     final clamped = target < Duration.zero
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
-    unawaited(c.seekTo(clamped));
+    if (clamped < c.value.duration) ended = false;
+    unawaited(seekVideoNow(c, clamped));
   }
 
   void setVolume(double v) {
@@ -478,9 +554,13 @@ class VideoSession extends ChangeNotifier {
   }
 
   void release() {
+    _released = true;
     _sessions.remove(this);
+    _stallTimer?.cancel();
+    _stallTimer = null;
     final c = controller;
     if (c != null) {
+      c.removeListener(_observeEnded);
       _byController.remove(c);
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;
@@ -673,7 +753,7 @@ class _VideoBlockState extends State<VideoBlock>
     unawaited(_boot());
   }
 
-  Future<void> _boot({bool recover = false}) async {
+  Future<void> _boot({bool recover = false, bool silent = false}) async {
     try {
       if (recover) {
         await _session.recover();
@@ -690,6 +770,7 @@ class _VideoBlockState extends State<VideoBlock>
       final gone = e is VideoResolveException && e.sourceGone;
       if (gone) unawaited(store.markVideoGone(_videoKey));
       setState(() {});
+      if (silent) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
@@ -701,6 +782,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _onTick() {
     if (!mounted) return;
     _rememberProgress();
+    _session.checkStall();
     final playing = _session.displayPlaying;
     if (playing) {
       _session.autoPaused = false;
@@ -856,7 +938,10 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     final rect = _globalRect();
-    if (rect == null || !rect.overlaps(_visibleRect())) return;
+    if (rect == null || !rect.overlaps(_visibleRect())) {
+      _preloadFailed = false;
+      return;
+    }
     _preloadsBySource[source] = (_preloadsBySource[source] ?? 0) + 1;
     unawaited(
       _session.preload().whenComplete(() {
@@ -889,28 +974,36 @@ class _VideoBlockState extends State<VideoBlock>
     if (_session.starting || _session.preloading || _session.switching) return;
     if (_session.hasError) return;
     final c = _controller;
+    final rect = _globalRect();
+    if (rect == null) return;
+    if (rect.top >= MediaQuery.sizeOf(context).height) {
+      _bootFailed = false;
+      _preloadFailed = false;
+      return;
+    }
+    final visible = _visibleRect();
+    if (!rect.overlaps(visible)) {
+      if (c != null) _session.autoPaused = true;
+      _bootFailed = false;
+      _preloadFailed = false;
+      return;
+    }
     if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
     if (c != null &&
         (!c.value.isInitialized ||
             c.value.isPlaying ||
             c.value.isBuffering ||
+            c.value.isCompleted ||
+            _session.ended ||
             _session.userPaused ||
             c.value.position >= c.value.duration)) {
-      return;
-    }
-    final rect = _globalRect();
-    if (rect == null) return;
-    if (rect.top >= MediaQuery.sizeOf(context).height) return;
-    final visible = _visibleRect();
-    if (!rect.overlaps(visible)) {
-      if (c != null) _session.autoPaused = true;
       return;
     }
     final inter = rect.intersect(visible);
     if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
     if (c == null) {
       setState(() => _session.starting = true);
-      unawaited(_boot());
+      unawaited(_boot(silent: true));
     } else if (!_session.displayPlaying && !_session.userPaused) {
       _session.autoplayResume();
     }
@@ -1239,7 +1332,7 @@ class _VideoBlockState extends State<VideoBlock>
                           onTap: () => _session.togglePlay(),
                           child: _PlayGlyph(
                             size: 56,
-                            replay: c.value.isCompleted,
+                            replay: _session.showReplay,
                           ),
                         ),
                       ),
@@ -1278,12 +1371,12 @@ class _VideoBlockState extends State<VideoBlock>
                                 _ctrlButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? Icons.replay
                                       : Icons.play_arrow,
                                   label: _session.displayPlaying
                                       ? '暂停'
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? '重播'
                                       : '播放',
                                   onTap: () => _session.togglePlay(),
@@ -1484,7 +1577,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
       final at = widget.initialPosition;
       final c = _controller;
       if (at > Duration.zero && c != null) {
-        await c.seekTo(at > c.value.duration ? c.value.duration : at);
+        await seekVideoNow(c, at > c.value.duration ? c.value.duration : at);
       }
       _restartHideTimer();
     } catch (e) {
@@ -1520,6 +1613,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onTick() {
     if (!mounted) return;
+    _session.checkStall();
     final playing = _session.displayPlaying;
     if (playing) {
       if (_controlsVisible && _hideTimer == null) _restartHideTimer();
@@ -1691,7 +1785,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _session.togglePlay(),
-                      child: _PlayGlyph(size: 56, replay: c.value.isCompleted),
+                      child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
                   ),
                 ),
@@ -1746,12 +1840,12 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                         _barButton(
                           icon: _session.displayPlaying
                               ? Icons.pause
-                              : c.value.isCompleted
+                              : _session.showReplay
                               ? Icons.replay
                               : Icons.play_arrow,
                           label: _session.displayPlaying
                               ? '暂停'
-                              : c.value.isCompleted
+                              : _session.showReplay
                               ? '重播'
                               : '播放',
                           onTap: () => _session.togglePlay(),
@@ -1886,6 +1980,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
 
   void _onTick() {
     if (!mounted) return;
+    _session.checkStall();
     if (_session.displayPlaying) {
       if (_controlsVisible && _hideTimer == null) _restartHideTimer();
     } else {
@@ -2035,7 +2130,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                               onTap: () => _session.togglePlay(),
                               child: _PlayGlyph(
                                 size: 56,
-                                replay: c.value.isCompleted,
+                                replay: _session.showReplay,
                               ),
                             ),
                           ),
@@ -2093,12 +2188,12 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                                 _barButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? Icons.replay
                                       : Icons.play_arrow,
                                   label: _session.displayPlaying
                                       ? '暂停'
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? '重播'
                                       : '播放',
                                   onTap: () => _session.togglePlay(),

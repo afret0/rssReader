@@ -41,7 +41,7 @@ class DesktopReaderPager extends StatefulWidget {
 
 class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   static const int _snapFullPageMs = 300;
-  static const double _commitFraction = 0.25;
+  static const double _commitFraction = 1 / 6;
   static const double _startSlop = 18;
   static const double _dominance = 2;
 

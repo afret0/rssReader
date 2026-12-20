@@ -28,3 +28,39 @@ Future<void> pauseVideoNow(VideoPlayerController controller) {
   if (override != null) return override(controller);
   return platformPauseVideo(controller);
 }
+
+typedef VideoPlayRunner =
+    Future<void> Function(VideoPlayerController controller);
+
+VideoPlayRunner? videoPlayOverride;
+
+Future<void> playVideoNow(VideoPlayerController controller) {
+  final override = videoPlayOverride;
+  if (override != null) return override(controller);
+  return platformPlayVideo(controller);
+}
+
+typedef VideoSeekRunner =
+    Future<void> Function(VideoPlayerController controller, Duration at);
+
+VideoSeekRunner? videoSeekOverride;
+
+Future<void> seekVideoNow(VideoPlayerController controller, Duration at) {
+  final override = videoSeekOverride;
+  if (override != null) return override(controller, at);
+  return platformSeekVideo(controller, at);
+}
+
+typedef VideoSpeedRunner =
+    Future<void> Function(VideoPlayerController controller, double rate);
+
+VideoSpeedRunner? videoSpeedOverride;
+
+Future<void> setVideoSpeedNow(
+  VideoPlayerController controller,
+  double rate,
+) {
+  final override = videoSpeedOverride;
+  if (override != null) return override(controller, rate);
+  return platformSetVideoSpeed(controller, rate);
+}

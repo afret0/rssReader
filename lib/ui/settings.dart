@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../data/app_db.dart';
@@ -76,6 +77,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _savingConfig = false;
   late final TextEditingController _historyDays;
   late final TextEditingController _filterKeywords;
+  late final FocusNode _filterKeywordsFocus;
+  Timer? _filterSaveTimer;
+  String _filterSavedText = '';
   late String _syncProvider;
   late final TextEditingController _s3Endpoint;
   late final TextEditingController _s3Region;
@@ -130,6 +134,10 @@ class _SettingsPageState extends State<SettingsPage> {
     _filterKeywords = TextEditingController(
       text: formatKeywords(store.filterKeywords),
     );
+    _filterSavedText = _filterKeywords.text;
+    _filterKeywordsFocus = FocusNode();
+    _filterKeywords.addListener(_onFilterKeywordsChanged);
+    store.addListener(_syncFilterKeywords);
     final sync = store.historySync;
     _syncProvider = sync.provider;
     _s3Endpoint = TextEditingController(text: sync.s3Endpoint);
@@ -144,8 +152,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    _flushFilterKeywords();
     store.removeListener(_syncMinifluxFields);
     store.removeListener(_syncLoginChecks);
+    store.removeListener(_syncFilterKeywords);
     _biliCheckGen++;
     _weiboCheckGen++;
     _focus.dispose();
@@ -159,6 +169,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _minifluxPassFocus.dispose();
     _historyDays.dispose();
     _filterKeywords.dispose();
+    _filterKeywordsFocus.dispose();
     _s3Endpoint.dispose();
     _s3Region.dispose();
     _s3Bucket.dispose();
@@ -501,8 +512,12 @@ class _SettingsPageState extends State<SettingsPage> {
     const lossProtectNote = '服务器订阅列表突然为空时绝不清空本地镜像与文章；关闭后按服务器原样同步';
     const filterNote =
         '所有订阅通用，逗号分隔（大小写不敏感子串）：新拉取的文章标题含任一关键字就不入库；'
-        '保存后立刻异步清理本地已入库的命中文章（含未读，收藏中的除外）。'
+        '停止输入后自动保存，并立刻异步清理本地已入库的命中文章（含未读，收藏中的除外）。'
         '名单随云同步在各设备生效，服务器文章不动；单个订阅的关键字在订阅管理页的编辑弹窗里配置。';
+    const dedupNote =
+        '不同订阅的相同文章（标题去掉首尾空白后完全一致）只显示一篇：保留最早入库的那篇，收藏中的副本优先保留。'
+        '其余副本自动标为已读（写服务器，对所有设备生效，收藏中的副本除外）；'
+        '已读/收藏操作会联动到同标题的全部副本。关闭后恢复显示全部副本。';
     const feedManageNote =
         '管理服务器上的订阅：修改 Feed URL、显示名称、分组，添加或删除订阅，查看抓取失败的源。改动对所有设备生效。';
     const groupManageNote = '新增、重命名、删除分组，把订阅拖入其它分组（对所有设备生效）；拖动分组顺序仅本机保存。';
@@ -878,6 +893,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const ['标题关键字黑名单（逗号分隔）'],
           TextField(
             controller: _filterKeywords,
+            focusNode: _filterKeywordsFocus,
             minLines: 2,
             maxLines: 6,
             keyboardType: TextInputType.multiline,
@@ -889,17 +905,12 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           afterGap: RssSpacing.md,
         ),
-        _SettingsItem(
-          const ['保存 标题关键字黑名单'],
-          Row(
-            children: [
-              TextButton(
-                key: const ValueKey('filter-keywords-save'),
-                onPressed: _saveFilterKeywords,
-                child: const Text('保存'),
-              ),
-            ],
-          ),
+        _switchItem(
+          context,
+          '相同文章去重',
+          store.dedupEnabled,
+          store.setDedupEnabled,
+          note: dedupNote,
         ),
         _SettingsItem([
           filterNote,
@@ -1616,19 +1627,48 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  void _onFilterKeywordsChanged() {
+    _filterSaveTimer?.cancel();
+    if (_filterKeywords.value.composing.isValid) return;
+    _filterSaveTimer = Timer(const Duration(milliseconds: 600), () {
+      unawaited(_saveFilterKeywords());
+    });
+  }
+
+  void _flushFilterKeywords() {
+    _filterSaveTimer?.cancel();
+    _filterSaveTimer = null;
+    _filterKeywords.removeListener(_onFilterKeywordsChanged);
+    final value = _filterKeywords.value;
+    if (value.composing.isValid) {
+      _filterKeywords.value = value.copyWith(composing: TextRange.empty);
+    }
+    unawaited(_saveFilterKeywords());
+  }
+
+  void _syncFilterKeywords() {
+    final formatted = formatKeywords(store.filterKeywords);
+    if (formatted == _filterSavedText) return;
+    if (_filterKeywordsFocus.hasFocus) return;
+    _filterSaveTimer?.cancel();
+    _filterSaveTimer = null;
+    _filterSavedText = formatted;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _filterKeywords.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    });
+  }
+
   Future<void> _saveFilterKeywords() async {
-    final messenger = ScaffoldMessenger.of(context);
-    _filterKeywords.clearComposing();
-    await store.setFilterKeywords(_filterKeywords.text);
-    if (!mounted) return;
-    final count = store.filterKeywords.length;
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          count == 0 ? '已清空全局标题黑名单' : '全局标题黑名单 $count 个关键字，正在清理本地命中文章',
-        ),
-      ),
-    );
+    final text = _filterKeywords.text;
+    if (text == _filterSavedText) return;
+    final parsed = parseKeywords(text);
+    _filterSavedText = formatKeywords(parsed);
+    if (listEquals(parsed, store.filterKeywords)) return;
+    await store.setFilterKeywords(text);
   }
 
   Future<void> _saveSyncConfig() async {

@@ -1236,6 +1236,38 @@ void main() {
       expect(blocks.single.video!.id, 'eMlx5fFNoYc');
       holder.dispose();
     });
+    test('bbc skip-nav region is stripped only for bbc links', () {
+      const html = '<p>真实正文第一段</p>'
+          '<p>Skip content and continue reading</p>'
+          '<ul><li><a href="https://www.bbc.com/news">相关导航</a></li></ul>'
+          '<p>End of content</p>'
+          '<p>真实正文第二段</p>';
+      final holder = LinkCursorHolder();
+      final bbc = parseHtmlBlocks(
+        html,
+        holder,
+        articleLink: 'https://www.bbc.com/news/articles/c123',
+      );
+      expect(
+        bbc
+            .map((b) => b.plainText.trim())
+            .where((t) => t.isNotEmpty)
+            .toList(),
+        ['真实正文第一段', '真实正文第二段'],
+      );
+      final other = parseHtmlBlocks(
+        html,
+        holder,
+        articleLink: 'https://example.com/post',
+      );
+      expect(
+        other.any(
+          (b) => b.plainText.contains('Skip content and continue reading'),
+        ),
+        isTrue,
+      );
+      holder.dispose();
+    });
   });
 
   group('widget', () {
@@ -4893,6 +4925,218 @@ void main() {
       await gesture.up();
       await tester.pump();
       expect(store.videoVolume, lessThan(1.0));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('completed video is not auto-resumed by autoplay', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.complete(1);
+      fakePlatform.positions[1] = const Duration(seconds: 41);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.playedIds.clear();
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -400));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.drag(scrollable, const Offset(0, 400));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(find.byIcon(Icons.replay), findsWidgets);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('frozen playback recovers once after the stall timeout', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.createdSources.clear();
+      fakePlatform.seeks.clear();
+      for (var i = 0; i < 16; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.seeks.last.$2, const Duration(seconds: 12));
+      expect(fakePlatform.playedIds, contains(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay failure is silent and retries after scroll back', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var fail = true;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final store = await seedStore(
+        MockClient(
+          (req) async => fail ? http.Response('', 500) : _json(_weiboOk),
+        ),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      expect(find.text('视频加载失败'), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump();
+      fail = false;
+      await tester.drag(scrollable, const Offset(0, 700));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        contains('https://f.video.weibocdn.com/fresh720.mp4'),
+      );
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('play and replay route through lock-bypass bridges', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final bridgedPlays = <VideoPlayerController>[];
+      final bridgedSeeks = <(VideoPlayerController, Duration)>[];
+      videoPlayOverride = (c) async {
+        bridgedPlays.add(c);
+        await c.play();
+      };
+      videoSeekOverride = (c, at) async {
+        bridgedSeeks.add((c, at));
+        await c.seekTo(at);
+      };
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(bridgedPlays, isNotEmpty);
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump();
+      bridgedPlays.clear();
+      bridgedSeeks.clear();
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      await tester.tapAt(
+        Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(bridgedSeeks.map((e) => e.$2), contains(Duration.zero));
+      expect(bridgedPlays, isNotEmpty);
+      expect(fakePlatform.playedIds.last, 1);
+      videoPlayOverride = null;
+      videoSeekOverride = null;
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

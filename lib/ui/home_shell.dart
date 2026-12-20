@@ -41,7 +41,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  static const int _flipProtectMs = 500;
+  static const int _flipProtectMs = 300;
   static const int _wheelBurstGapMs = 150;
   static const double _wheelFlipAccumPx = 480;
 

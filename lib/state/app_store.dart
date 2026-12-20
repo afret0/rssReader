@@ -107,6 +107,7 @@ class AppStore extends ChangeNotifier {
   static const unreadStayLimitKey = 'unread.stayLimit';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
+  static const dedupEnabledKey = 'dedup.enabled';
   static const filterKeywordsKey = FilterSync.keywordsKey;
   static const filterKeywordsAtKey = FilterSync.keywordsAtKey;
   static const filterFeedKeywordsKey = FilterSync.feedKeywordsKey;
@@ -185,6 +186,9 @@ class AppStore extends ChangeNotifier {
   ImageLoadMode imageLoadMode = ImageLoadMode.race;
   int imageHedgeSeconds = imageHedgeDefaultSeconds;
   bool lossProtect = true;
+  bool dedupEnabled = true;
+  bool _dupSweeping = false;
+  bool _dupSweepPending = false;
   List<String> filterKeywords = [];
   Map<String, List<String>> feedFilterKeywords = {};
   int filterKeywordsAt = 0;
@@ -408,6 +412,7 @@ class AppStore extends ChangeNotifier {
             .clamp(imageHedgeMinSeconds, imageHedgeMaxSeconds);
     imageHedgeSecondsNotifier.value = imageHedgeSeconds;
     lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
+    dedupEnabled = (await db.readSetting(dedupEnabledKey)) != 'false';
     filterKeywords = decodeKeywords(await db.readSetting(filterKeywordsKey));
     feedFilterKeywords =
         decodeFeedKeywords(await db.readSetting(filterFeedKeywordsKey));
@@ -439,13 +444,7 @@ class AppStore extends ChangeNotifier {
       unreadByFeed = map;
       _safeNotify();
     });
-    _starredSub = db.watchStarredCount().listen((n) {
-      starredCount = n;
-      _safeNotify();
-      if (scope.kind == ScopeKind.starred) {
-        unawaited(reloadArticles().then((_) => _safeNotify()));
-      }
-    });
+    _listenStarredCount();
     await reloadArticles();
     notifyListeners();
     unawaited(refreshAll(manual: false));
@@ -740,6 +739,10 @@ class AppStore extends ChangeNotifier {
           stale.add(id);
           continue;
         }
+        if (dedupEnabled && await db.isDupLoser(id)) {
+          stale.add(id);
+          continue;
+        }
         if (query.isNotEmpty && !row.plainLower.contains(query)) continue;
         kept.add(ArticleWithFeed(row, feed));
       }
@@ -791,6 +794,7 @@ class AppStore extends ChangeNotifier {
       starredOnly: scope.kind == ScopeKind.starred,
       queryLower: query.isEmpty ? null : query,
       before: before,
+      dedup: dedupEnabled,
     );
   }
 
@@ -945,6 +949,7 @@ class AppStore extends ChangeNotifier {
     if (markRead && !row.isRead) {
       await db.setRead(id, true);
       await _pushEntryStatus(int.parse(id.substring(3)), 'read');
+      await _propagateDedupRead(id, true);
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
@@ -984,6 +989,7 @@ class AppStore extends ChangeNotifier {
         debugPrint('skip, 收藏推送失败留离线队列, entryId: $entryId, err: $e');
       }
     }));
+    await _propagateDedupStar(id, target, nowMs);
     _patchItemStarred(id, target, target ? nowMs : 0);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -1024,6 +1030,7 @@ class AppStore extends ChangeNotifier {
     if (row == null || row.isRead) return;
     await db.setRead(id, true);
     await _pushEntryStatus(int.parse(id.substring(3)), 'read');
+    await _propagateDedupRead(id, true);
     _patchItemRead(id, true);
     _touchUnreadStay(id);
     if (selectedArticleId == id && selected != null) {
@@ -1042,6 +1049,7 @@ class AppStore extends ChangeNotifier {
     final target = !row.isRead;
     await db.setRead(id, target);
     await _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
+    await _propagateDedupRead(id, target);
     _patchItemRead(id, target);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -1241,6 +1249,7 @@ class AppStore extends ChangeNotifier {
       debugPrint('fail, 拉取服务器失败, err: $e');
     }
     await _syncHistory();
+    if (summary != null && dedupEnabled) await sweepDuplicateArticles();
     await reloadArticles();
     refreshing = false;
     _safeNotify();
@@ -1281,6 +1290,7 @@ class AppStore extends ChangeNotifier {
       lastRefreshError = '$e';
       debugPrint('fail, 拉取单源失败, serverId: ${feed.serverId}, err: $e');
     }
+    if (ok && dedupEnabled) await sweepDuplicateArticles();
     await reloadArticles();
     _safeNotify();
     if (ok) mediaPrefetch.kick(this);
@@ -1302,6 +1312,7 @@ class AppStore extends ChangeNotifier {
               : await client.createCategory(group));
       final serverId = await client.createFeed(normalized, categoryId);
       await puller.pull(client);
+      if (dedupEnabled) await sweepDuplicateArticles();
       await reloadArticles();
       _safeNotify();
       return (await db.feedById('mf-$serverId'))!;
@@ -1348,6 +1359,7 @@ class AppStore extends ChangeNotifier {
         feedUrl: newUrl,
       );
       await puller.pull(client);
+      if (dedupEnabled) await sweepDuplicateArticles();
       await reloadArticles();
       _safeNotify();
     });
@@ -2027,6 +2039,144 @@ class AppStore extends ChangeNotifier {
       return sweepFilteredArticles();
     }
     return removed;
+  }
+
+  void _listenStarredCount() {
+    _starredSub?.cancel();
+    _starredSub = db.watchStarredCount(dedup: dedupEnabled).listen((n) {
+      starredCount = n;
+      _safeNotify();
+      if (scope.kind == ScopeKind.starred) {
+        unawaited(reloadArticles().then((_) => _safeNotify()));
+      }
+    });
+  }
+
+  Future<void> setDedupEnabled(bool enabled) async {
+    if (dedupEnabled == enabled) return;
+    dedupEnabled = enabled;
+    await db.writeSetting(dedupEnabledKey, '$enabled');
+    _listenStarredCount();
+    if (enabled) await sweepDuplicateArticles();
+    await reloadArticles();
+    _safeNotify();
+    debugPrint('done, 相同文章去重更新, dedup: $enabled');
+  }
+
+  Future<int> sweepDuplicateArticles() async {
+    if (!dedupEnabled) return 0;
+    if (_dupSweeping) {
+      _dupSweepPending = true;
+      debugPrint('skip, 去重清理已在进行中, 排队本轮结束后再跑');
+      return 0;
+    }
+    _dupSweeping = true;
+    var marked = 0;
+    try {
+      final ids = await db.duplicateUnreadIds();
+      if (ids.isNotEmpty) {
+        await db.setReadBulk(ids, true);
+        marked = ids.length;
+        _unreadReadStay.removeAll(ids);
+        await _pushEntriesStatus(
+          [for (final id in ids) int.parse(id.substring(3))],
+          'read',
+        );
+        debugPrint(
+            'done, 去重清理标记已读, count: $marked, 判定: 同标题留最早入库、收藏副本优先且豁免');
+      }
+    } catch (e) {
+      debugPrint('fail, 去重清理失败, err: $e');
+    } finally {
+      _dupSweeping = false;
+    }
+    if (_dupSweepPending) {
+      _dupSweepPending = false;
+      return sweepDuplicateArticles();
+    }
+    return marked;
+  }
+
+  Future<void> _pushEntriesStatus(List<int> entryIds, String status) async {
+    if (entryIds.isEmpty) return;
+    final ops = [for (final id in entryIds) ReadOp.entry(id, status)];
+    await db.appendReadOps(ops);
+    unawaited(_serialized(() async {
+      var remaining = ops.length;
+      try {
+        final client = minifluxClient();
+        for (var i = 0; i < ops.length; i += MinifluxPuller.statusBatchLimit) {
+          final chunk =
+              ops.skip(i).take(MinifluxPuller.statusBatchLimit).toList();
+          await client.setEntriesStatus(
+            [for (final op in chunk) op.id],
+            status,
+          );
+          await db.removeReadOps(chunk);
+          remaining -= chunk.length;
+        }
+      } catch (e) {
+        debugPrint(
+            'skip, 已读批量推送失败留离线队列, status: $status, count: $remaining, err: $e');
+      }
+    }));
+  }
+
+  Future<void> _propagateDedupRead(String id, bool target) async {
+    if (!dedupEnabled) return;
+    final states = await db.sameTitleStates(id);
+    final changed = [
+      for (final s in states)
+        if (s.isRead != target) s.id,
+    ];
+    if (changed.isEmpty) return;
+    await db.setReadBulk(changed, target);
+    for (final cid in changed) {
+      _patchItemRead(cid, target);
+    }
+    await _pushEntriesStatus(
+      [for (final cid in changed) int.parse(cid.substring(3))],
+      target ? 'read' : 'unread',
+    );
+    debugPrint('done, 去重联动已读, count: ${changed.length}, target: $target');
+  }
+
+  Future<void> _propagateDedupStar(String id, bool target, int nowMs) async {
+    if (!dedupEnabled) return;
+    final states = await db.sameTitleStates(id);
+    final changed = [
+      for (final s in states)
+        if (s.starred != target) s.id,
+    ];
+    if (changed.isEmpty) return;
+    await db.setStarredBulk(changed, target, nowMs);
+    for (final cid in changed) {
+      _patchItemStarred(cid, target, target ? nowMs : 0);
+    }
+    final ops = [
+      for (final cid in changed)
+        ReadOp.star(int.parse(cid.substring(3)), target ? 'star' : 'unstar'),
+    ];
+    await db.appendReadOps(ops);
+    unawaited(_serialized(() async {
+      var remaining = ops.length;
+      try {
+        final client = minifluxClient();
+        for (var i = 0; i < ops.length; i += MinifluxPuller.statusBatchLimit) {
+          final chunk =
+              ops.skip(i).take(MinifluxPuller.statusBatchLimit).toList();
+          await client.setEntriesStarred(
+            [for (final op in chunk) op.id],
+            target,
+          );
+          await db.removeReadOps(chunk);
+          remaining -= chunk.length;
+        }
+      } catch (e) {
+        debugPrint('skip, 收藏联动推送失败留离线队列, count: $remaining, err: $e');
+      }
+    }));
+    debugPrint('done, 去重联动收藏, count: ${changed.length}, target: $target');
   }
 
   Future<void> setStarRetentionDays(int days) async {

@@ -25,6 +25,7 @@ class _FakeLauncher extends UrlLauncherPlatform {
   final modes = <PreferredLaunchMode>[];
   final failModes = <PreferredLaunchMode>{};
   final throwModes = <PreferredLaunchMode>{};
+  final failUrls = <String>{};
 
   @override
   LinkDelegate? get linkDelegate => null;
@@ -38,7 +39,7 @@ class _FakeLauncher extends UrlLauncherPlatform {
     if (throwModes.contains(options.mode)) {
       throw PlatformException(code: 'NOT_AVAILABLE');
     }
-    if (failModes.contains(options.mode)) return false;
+    if (failModes.contains(options.mode) || failUrls.contains(url)) return false;
     launched.add(url);
     return true;
   }
@@ -258,6 +259,81 @@ void main() {
       PreferredLaunchMode.externalApplication,
     ]);
     expect(fake.launched, [url]);
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await store.db.close();
+  });
+
+  test('appSchemeUrl maps bilibili and douyin links to native schemes', () {
+    expect(
+      appSchemeUrl(Uri.parse('https://www.bilibili.com/video/BV1vJkez1Eec')),
+      'bilibili://video/BV1vJkez1Eec',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://bilibili.com/video/av117732569777384')),
+      'bilibili://video/av117732569777384',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://space.bilibili.com/12345')),
+      'bilibili://space/12345',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://www.douyin.com/video/7716611802474519013')),
+      'snssdk1128://aweme/detail/7716611802474519013',
+    );
+    expect(
+      appSchemeUrl(
+        Uri.parse('https://v.douyin.com/user/MS4wLjABAAAAabcdef'),
+      ),
+      'snssdk1128://user/profile/MS4wLjABAAAAabcdef',
+    );
+    expect(appSchemeUrl(Uri.parse('https://example.com/video/BV1vJkez1Eec')),
+        isNull);
+    expect(appSchemeUrl(Uri.parse('https://weibo.com/123/abc')), isNull);
+  });
+
+  test('android app mode opens bilibili scheme first, https fallbacks after',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final store = await _store();
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    const url = 'https://www.bilibili.com/video/BV1vJkez1Eec';
+    await store.setLinkOpenMode(LinkOpenMode.app);
+
+    await openRssLink(store, url);
+    expect(fake.launched, ['bilibili://video/BV1vJkez1Eec']);
+    expect(fake.modes, [PreferredLaunchMode.externalApplication]);
+
+    fake.launched.clear();
+    fake.modes.clear();
+    fake.failUrls.add('bilibili://video/BV1vJkez1Eec');
+    fake.failModes.add(PreferredLaunchMode.externalNonBrowserApplication);
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalApplication,
+      PreferredLaunchMode.externalNonBrowserApplication,
+      PreferredLaunchMode.externalApplication,
+    ]);
+    expect(fake.launched, [url]);
+
+    fake.failModes.clear();
+    fake.launched.clear();
+    fake.modes.clear();
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalApplication,
+      PreferredLaunchMode.externalNonBrowserApplication,
+    ]);
+    expect(fake.launched, [url]);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    fake.launched.clear();
+    fake.modes.clear();
+    await openRssLink(store, url);
+    expect(fake.launched, [url]);
+    expect(fake.modes, [PreferredLaunchMode.externalApplication]);
+
     debugDefaultTargetPlatformOverride = null;
     store.dispose();
     await store.db.close();

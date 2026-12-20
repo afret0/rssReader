@@ -200,7 +200,10 @@ class MediaPrefetch {
           debugPrint('skip, 蜂窝网络跳过媒体预取, articles: $articles');
           return;
         }
-        final page = await store.db.unreadMediaPage(before: cursor);
+        final page = await store.db.unreadMediaPage(
+          before: cursor,
+          dedup: store.dedupEnabled,
+        );
         if (page.isEmpty) break;
         for (final a in page) {
           articles++;

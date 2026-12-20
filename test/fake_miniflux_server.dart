@@ -58,7 +58,7 @@ class FakeMinifluxServer {
   int addEntry({
     int? id,
     required int feedId,
-    String title = '文',
+    String? title,
     String content = '<p>正文</p>',
     String author = '',
     String status = 'unread',
@@ -72,7 +72,7 @@ class FakeMinifluxServer {
     entries[eid] = {
       'id': eid,
       'feed_id': feedId,
-      'title': title,
+      'title': title ?? '文 $eid',
       'url': 'https://e.com/$eid',
       'author': author,
       'content': content,

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/app_db.dart';
+import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'theme.dart';
 
@@ -11,6 +12,42 @@ bool get _isAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 bool _isHttp(Uri uri) => uri.scheme == 'http' || uri.scheme == 'https';
+
+String? appSchemeUrl(Uri uri) {
+  final host = uri.host.toLowerCase();
+  if (host == 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    final video = bilibiliVideoIdFromUrl(uri.toString());
+    if (video != null) {
+      final id = video.bvid.isNotEmpty ? video.bvid : 'av${video.aid}';
+      return 'bilibili://video/$id';
+    }
+    final seg = uri.pathSegments;
+    if (host == 'space.bilibili.com' &&
+        seg.isNotEmpty &&
+        RegExp(r'^\d+$').hasMatch(seg[0])) {
+      return 'bilibili://space/${seg[0]}';
+    }
+    if (seg.length >= 2 &&
+        seg[0] == 'space' &&
+        RegExp(r'^\d+$').hasMatch(seg[1])) {
+      return 'bilibili://space/${seg[1]}';
+    }
+    return null;
+  }
+  if (host == 'douyin.com' ||
+      host.endsWith('.douyin.com') ||
+      host == 'iesdouyin.com' ||
+      host.endsWith('.iesdouyin.com')) {
+    final aweme = douyinAwemeIdFromLink(uri.toString());
+    if (aweme != null) return 'snssdk1128://aweme/detail/$aweme';
+    final seg = uri.pathSegments;
+    if (seg.length >= 2 && seg[0] == 'user' && seg[1].isNotEmpty) {
+      return 'snssdk1128://user/profile/${seg[1]}';
+    }
+    return null;
+  }
+  return null;
+}
 
 Future<void> openRssLink(AppStore store, String href) async {
   final uri = Uri.tryParse(href);
@@ -22,6 +59,19 @@ Future<void> openRssLink(AppStore store, String href) async {
   switch (store.linkOpenMode) {
     case LinkOpenMode.app:
       if (_isAndroid) {
+        final scheme = appSchemeUrl(uri);
+        if (scheme != null) {
+          var opened = false;
+          try {
+            opened = await launchUrl(
+              Uri.parse(scheme),
+              mode: LaunchMode.externalApplication,
+            );
+          } on PlatformException {
+            opened = false;
+          }
+          if (opened) return;
+        }
         var opened = false;
         try {
           opened = await launchUrl(

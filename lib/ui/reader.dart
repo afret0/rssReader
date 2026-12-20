@@ -798,7 +798,32 @@ List<RssBlock> parseHtmlBlocks(
     }
     i++;
   }
+  if (_isBbcLink(articleLink)) _stripBbcSkipNav(blocks);
   return blocks;
+}
+
+bool _isBbcLink(String link) {
+  final host = Uri.tryParse(link)?.host.toLowerCase() ?? '';
+  return host == 'bbc.com' ||
+      host.endsWith('.bbc.com') ||
+      host == 'bbc.co.uk' ||
+      host.endsWith('.bbc.co.uk');
+}
+
+void _stripBbcSkipNav(List<RssBlock> blocks) {
+  const startMark = 'Skip content and continue reading';
+  const endMark = 'End of content';
+  var start = -1;
+  for (var i = 0; i < blocks.length; i++) {
+    final text = blocks[i].plainText.trim();
+    if (start < 0) {
+      if (text == startMark) start = i;
+    } else if (text == endMark) {
+      blocks.removeRange(start, i + 1);
+      i = start - 1;
+      start = -1;
+    }
+  }
 }
 
 class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
