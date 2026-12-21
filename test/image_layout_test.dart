@@ -1749,6 +1749,48 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('leading caption still merges media into two carousels', (
+    tester,
+  ) async {
+    const video =
+        '<video poster="https://example.com/p.jpg">'
+        '<source src="https://f.video.weibocdn.com/v1.mp4"/></video>';
+    final store = await _store();
+    await _seed(
+      store,
+      '<p>你可能是爱上我了</p><br/><br/><img src="https://x.example/a.jpg"/>'
+      '$video<img src="https://x.example/b.jpg"/>',
+      link: 'https://weibo.com/1835110811/Ru4TwcDrj',
+    );
+    await _pumpReader(tester, store);
+    final images = find.byKey(const ValueKey('image-carousel:mf-11:merged'));
+    expect(images, findsOneWidget);
+    expect(find.byType(VideoBlock), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
+    final caption = find.text('你可能是爱上我了');
+    expect(caption, findsOneWidget);
+    expect(
+      tester.getTopLeft(caption).dy,
+      lessThan(tester.getTopLeft(images).dy),
+    );
+    await _teardown(tester, store);
+  });
+
+  testWidgets('caption between media keeps article unmerged', (tester) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<p>开头文案</p><img src="https://x.example/a.jpg"/><p>中间文案</p>'
+      '<img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    expect(
+      find.byKey(const ValueKey('image-carousel:mf-11:merged')),
+      findsNothing,
+    );
+    await _teardown(tester, store);
+  });
+
   testWidgets('carousel boundary arrow absorbs tap instead of opening viewer', (
     tester,
   ) async {

@@ -23,6 +23,9 @@ import 'theme.dart';
 import 'video_progress.dart';
 import 'video_volume.dart';
 
+const videoAutoplayRetryLimit = 2;
+const videoAutoplayRetryGap = Duration(seconds: 5);
+
 VideoPlayerController? _activeInlineController;
 
 final Map<String, Future<String>> _biliCoverFetches = {};
@@ -77,7 +80,7 @@ class VideoSession extends ChangeNotifier {
   static void _pauseAllForBackground() {
     for (final s in _sessions.toList()) {
       final c = s.controller;
-      if (c == null || !s.displayPlaying) continue;
+      if (c == null || !s.mayBeAudible) continue;
       s.autoPaused = true;
       unawaited(pauseVideoNow(c));
       s.notifyListeners();
@@ -118,6 +121,8 @@ class VideoSession extends ChangeNotifier {
   }
 
   bool get hasError => controller?.value.hasError ?? false;
+
+  bool get mayBeAudible => controller != null && (displayPlaying || hasError);
 
   Duration get progressDuration {
     final c = controller;
@@ -660,6 +665,8 @@ class _VideoBlockState extends State<VideoBlock>
   bool _lent = false;
   bool _bootFailed = false;
   bool _preloadFailed = false;
+  int _autoRetries = 0;
+  Timer? _autoRetryTimer;
   bool _goneShown = false;
   static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
@@ -730,11 +737,7 @@ class _VideoBlockState extends State<VideoBlock>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ref.posterUrl != widget.ref.posterUrl) _posterNatural = null;
     if (oldWidget.active && !widget.active) {
-      final c = _controller;
-      if (c != null && c.value.isPlaying) {
-        _session.autoPaused = true;
-        unawaited(pauseVideoNow(c));
-      }
+      _silenceIfAudible();
     } else if (!oldWidget.active && widget.active) {
       _queueMediaCheck();
     }
@@ -746,12 +749,15 @@ class _VideoBlockState extends State<VideoBlock>
     _bindScrollPositions();
     if (_lent) return;
     if (!TickerMode.valuesOf(context).enabled) {
-      final c = _controller;
-      if (c != null && c.value.isPlaying) {
-        _session.autoPaused = true;
-        unawaited(pauseVideoNow(c));
-      }
+      _silenceIfAudible();
     }
+  }
+
+  void _silenceIfAudible() {
+    final c = _controller;
+    if (c == null || !_session.mayBeAudible) return;
+    _session.autoPaused = true;
+    unawaited(pauseVideoNow(c));
   }
 
   @override
@@ -760,6 +766,7 @@ class _VideoBlockState extends State<VideoBlock>
     _landscapeEntry?.remove();
     _landscapeEntry = null;
     _hideTimer?.cancel();
+    _autoRetryTimer?.cancel();
     _focus.dispose();
     VideoSession.unregisterForegroundWake(_resumeAfterBackground);
     _session.removeListener(_onSession);
@@ -812,6 +819,7 @@ class _VideoBlockState extends State<VideoBlock>
     }
     if (_session.starting) return;
     _bootFailed = false;
+    _resetAutoRetry();
     setState(() => _session.starting = true);
     unawaited(_boot());
   }
@@ -824,6 +832,7 @@ class _VideoBlockState extends State<VideoBlock>
         await _session.boot();
       }
       if (!mounted) return;
+      _resetAutoRetry();
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();
@@ -833,7 +842,11 @@ class _VideoBlockState extends State<VideoBlock>
       final gone = e is VideoResolveException && e.sourceGone;
       if (gone) unawaited(store.markVideoGone(_videoKey));
       setState(() {});
-      if (silent) return;
+      if (silent) {
+        if (!gone) _scheduleAutoRetry();
+        return;
+      }
+      _resetAutoRetry();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
@@ -846,9 +859,9 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted) return;
     _rememberProgress();
     _session.checkStall();
-    final playing = _session.displayPlaying;
+    final playing = _session.mayBeAudible;
     if (playing) {
-      _session.autoPaused = false;
+      if (_session.displayPlaying) _session.autoPaused = false;
       final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
       if (!ticker.isActive) ticker.start();
       if (!_lent && _controlsVisible && _hideTimer == null) _restartHideTimer();
@@ -943,7 +956,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _checkVisible() {
     final c = _controller;
     if (_lent) return;
-    if (!mounted || c == null || !_session.displayPlaying) return;
+    if (!mounted || c == null || !_session.mayBeAudible) return;
     final rect = _globalRect();
     if (rect == null) return;
     if (!rect.overlaps(_visibleRect())) {
@@ -1031,28 +1044,59 @@ class _VideoBlockState extends State<VideoBlock>
     }
   }
 
+  void _resetAutoRetry() {
+    _autoRetryTimer?.cancel();
+    _autoRetryTimer = null;
+    _autoRetries = 0;
+  }
+
+  void _scheduleAutoRetry() {
+    if (_autoRetryTimer != null || _autoRetries >= videoAutoplayRetryLimit) {
+      return;
+    }
+    if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+    _autoRetryTimer = Timer(videoAutoplayRetryGap, () {
+      _autoRetryTimer = null;
+      if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+      if (_session.starting || _session.preloading || _session.switching) return;
+      if (_session.displayPlaying || _session.userPaused) return;
+      _autoRetries++;
+      setState(() => _session.starting = true);
+      unawaited(_boot(recover: _controller != null, silent: true));
+    });
+  }
+
   void _maybeAutoplay() {
     if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
     if (_session.starting || _session.preloading || _session.switching) return;
-    if (_session.hasError) return;
     final c = _controller;
     final rect = _globalRect();
     if (rect == null) return;
     if (rect.top >= MediaQuery.sizeOf(context).height) {
       _bootFailed = false;
       _preloadFailed = false;
+      _resetAutoRetry();
       return;
     }
     final visible = _visibleRect();
     if (!rect.overlaps(visible)) {
-      if (c != null) _session.autoPaused = true;
+      _silenceIfAudible();
       _bootFailed = false;
       _preloadFailed = false;
+      _resetAutoRetry();
       return;
     }
-    if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
+    if (_session.hasError) {
+      _scheduleAutoRetry();
+      return;
+    }
+    if (c == null && store.isVideoGone(_videoKey)) return;
+    if (c == null && _bootFailed) {
+      _scheduleAutoRetry();
+      return;
+    }
     if (c != null &&
         (!c.value.isInitialized ||
             c.value.isPlaying ||

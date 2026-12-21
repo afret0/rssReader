@@ -1834,6 +1834,103 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('errored video is paused through the bridge on article switch', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final bridged = <String>[];
+      videoPauseOverride = (c) async {
+        bridged.add(c.dataSource);
+        await c.pause();
+      };
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'Plain12',
+          contentHtml: const Value('<p>plain body 12</p>'),
+          publishedAt: 12,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.fail(1);
+      await tester.pump();
+      await tester.pump();
+      bridged.clear();
+      await store.openArticle('mf-12');
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(bridged.where((u) => u.contains('video_id=a')), isNotEmpty);
+      videoPauseOverride = null;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('vertical reader autoplays a fully visible video', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => http.Response('', 206)),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('VideoTitle').hitTestable().first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(fakePlatform.playedIds, isNotEmpty);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('far article switch pauses evicted video before async dispose', (
       tester,
     ) async {
@@ -5076,6 +5173,68 @@ void main() {
         fakePlatform.createdSources,
         contains('https://f.video.weibocdn.com/fresh720.mp4'),
       );
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('silent autoplay failure retries twice five seconds apart', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var fail = true;
+      var attempts = 0;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.host == 'm.weibo.cn') attempts++;
+          return fail ? http.Response('', 500) : _json(_weiboOk);
+        }),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 1);
+      expect(find.text('视频加载失败'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(attempts, 1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 2);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3);
+
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3);
+      expect(fakePlatform.createdSources, isEmpty);
+
+      fail = false;
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
       expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

@@ -1618,6 +1618,11 @@ class _ReaderPaneState extends State<ReaderPane> {
     return _bodyCache = _bodyChildren(t, articleId);
   }
 
+  static bool _isCaptionBlock(RssBlock b) =>
+      b.kind == BlockKind.paragraph ||
+      b.kind == BlockKind.heading ||
+      b.kind == BlockKind.caption;
+
   bool get _mediaOnlyArticle {
     var media = 0;
     for (final b in _blocks) {
@@ -1626,7 +1631,8 @@ class _ReaderPaneState extends State<ReaderPane> {
         continue;
       }
       if (b.kind == BlockKind.hr) continue;
-      if (b.plainText.trim().isNotEmpty) return false;
+      if (b.plainText.trim().isEmpty) continue;
+      if (media > 0 || !_isCaptionBlock(b)) return false;
     }
     return media >= 2;
   }
@@ -1648,6 +1654,12 @@ class _ReaderPaneState extends State<ReaderPane> {
       if (videos.isNotEmpty) (image: false, at: videos),
     ]..sort((a, b) => a.at.first.compareTo(b.at.first));
     final widgets = <Widget>[];
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blocks[i];
+      if (b.kind == BlockKind.image || b.kind == BlockKind.video) break;
+      if (b.kind == BlockKind.hr || b.plainText.trim().isEmpty) continue;
+      widgets.add(_measureText(_blockWidget(t, b, i)));
+    }
     for (final g in groups) {
       final first = g.at.first;
       if (g.image) {
