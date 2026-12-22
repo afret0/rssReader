@@ -292,6 +292,9 @@ class _VideoWindowAppState extends State<VideoWindowApp>
               onCopyLink: (url) async {
                 await videoWindowCall('copy-link', {'url': url});
               },
+              onSaveAs: () async {
+                await videoWindowCall('save-as', {});
+              },
             ),
         );
   }

@@ -11,6 +11,7 @@ import '../data/video_cache_engine.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import 'rss_widgets.dart';
+import 'video_save_as.dart';
 import 'video_viewer.dart';
 
 const videoWindowControlChannelName = 'rssreader/video_window';
@@ -299,6 +300,7 @@ void Function(VideoWindowHandler)? videoWindowHandlerInstallOverride;
 class VideoWindowHost {
   AppStore? _store;
   VideoSession? _session;
+  RssVideoRef? _ref;
   BuildContext? _openerContext;
   VideoWindowTransport? _transport;
   StreamSubscription<void>? _vanishSub;
@@ -330,6 +332,7 @@ class VideoWindowHost {
     _handlerInstalled = false;
     _store = null;
     _session = null;
+    _ref = null;
     _openerContext = null;
     _openedSize = null;
     _openedAt = null;
@@ -381,6 +384,7 @@ class VideoWindowHost {
     }
     _store = store;
     _session = session;
+    _ref = ref;
     _openerContext = context;
     _attachStoreListener(store);
     _installHandler();
@@ -526,6 +530,15 @@ class VideoWindowHost {
         final ctx = _openerContext;
         if (url.isNotEmpty && ctx != null && ctx.mounted) {
           await copyText(ctx, url);
+        }
+        return null;
+      case 'save-as':
+        final ctx = _openerContext;
+        final store = _store;
+        final ref = _ref;
+        final session = _session;
+        if (store != null && ref != null && session != null && ctx != null && ctx.mounted) {
+          await saveVideoAs(ctx, store: store, ref: ref, session: session);
         }
         return null;
       case 'cache-lookup':

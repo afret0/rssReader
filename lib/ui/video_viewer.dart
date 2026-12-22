@@ -22,6 +22,7 @@ import 'rss_widgets.dart';
 import 'swipe_back_scope.dart';
 import 'theme.dart';
 import 'video_progress.dart';
+import 'video_save_as.dart';
 import 'video_volume.dart';
 import 'video_window.dart';
 
@@ -1375,6 +1376,7 @@ class _VideoBlockState extends State<VideoBlock>
     final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('open', '打开原网页'),
       rowMenuItem('copy', '复制视频链接'),
+      if (!kIsWeb) rowMenuItem('save', '视频另存为'),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -1383,6 +1385,8 @@ class _VideoBlockState extends State<VideoBlock>
       case 'copy':
         final url = _controller?.dataSource ?? ref.pageUrl;
         if (url.isNotEmpty) await copyText(context, url);
+      case 'save':
+        await saveVideoAs(context, store: store, ref: ref, session: _session);
     }
   }
 
@@ -1870,6 +1874,7 @@ class VideoViewerPage extends StatefulWidget {
   final void Function(Duration position)? onClose;
   final Future<void> Function(String url)? onOpenLink;
   final Future<void> Function(String url)? onCopyLink;
+  final Future<void> Function()? onSaveAs;
   final bool showClose;
   const VideoViewerPage({
     super.key,
@@ -1881,6 +1886,7 @@ class VideoViewerPage extends StatefulWidget {
     this.onClose,
     this.onOpenLink,
     this.onCopyLink,
+    this.onSaveAs,
     this.showClose = true,
   });
 
@@ -2029,9 +2035,22 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('open', '打开原网页'),
       rowMenuItem('copy', '复制视频链接'),
+      if (!kIsWeb) rowMenuItem('save', '视频另存为'),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
+      case 'save':
+        final save = widget.onSaveAs;
+        if (save != null) {
+          await save();
+        } else {
+          await saveVideoAs(
+            context,
+            store: widget.store,
+            ref: widget.ref,
+            session: _session,
+          );
+        }
       case 'open':
         final open = widget.onOpenLink;
         if (open != null) {

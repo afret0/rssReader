@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +27,7 @@ import 'package:rss_reader/ui/rss_image.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/video_progress.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
+import 'package:rss_reader/ui/video_save_as.dart';
 import 'package:rss_reader/ui/video_volume.dart';
 import 'package:rss_reader/ui/video_window.dart';
 import 'package:rss_reader/ui/video_window_app.dart';
@@ -48,6 +50,30 @@ class _FakeLauncher extends UrlLauncherPlatform {
   Future<bool> launchUrl(String url, LaunchOptions options) async {
     launched.add(url);
     return true;
+  }
+}
+
+class _FakeSavePicker extends FilePickerPlatform {
+  final calls = <({String name, Uint8List bytes, String? dir})>[];
+  Uri? result;
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    calls.add((name: fileName, bytes: bytes, dir: initialDirectory));
+    final uri = result;
+    if (uri != null) File(uri.toFilePath()).writeAsBytesSync(bytes);
+    return uri;
   }
 }
 
@@ -1710,6 +1736,40 @@ void main() {
       await tester.pump();
       return (store, fakePlatform);
     }
+
+    testWidgets('inline video menu offers save-as and opens the save panel', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      final picker = _FakeSavePicker();
+      final prevPicker = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = picker;
+      videoSaveAsFetchOverride = (urls, headers) async =>
+          Uint8List.fromList([1, 2, 3]);
+      await tester.tapAt(
+        tester.getCenter(find.byType(VideoPlayer)),
+        buttons: kSecondaryButton,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('打开原网页'), findsOneWidget);
+      expect(find.text('复制视频链接'), findsOneWidget);
+      expect(find.text('视频另存为'), findsOneWidget);
+      await tester.tap(find.text('视频另存为'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(picker.calls, hasLength(1));
+      expect(picker.calls.single.bytes, isEmpty);
+      expect(picker.calls.single.name, 'fresh720.mp4');
+      videoSaveAsFetchOverride = null;
+      FilePickerPlatform.instance = prevPicker;
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
 
     testWidgets('bilibili card without poster fetches cover from view api', (
       tester,
