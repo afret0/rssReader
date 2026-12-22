@@ -2390,6 +2390,141 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('volume changed in the window applies inline on close', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.setVideoVolume(0.55, feedServerId: 7);
+      await tester.pump();
+      final gains = <int, List<double>>{};
+      final controllers = <int, VideoPlayerController>{};
+      videoGainApplierOverride = (c, gain) async {
+        gains.putIfAbsent(c.playerId, () => []).add(gain);
+        controllers[c.playerId] = c;
+      };
+      await _openVideoWindowSurface(tester, store, windowStore: true);
+      final fsVolume = find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byIcon(Icons.volume_up),
+      );
+      await tester.tap(fsVolume);
+      await tester.pump();
+      final rect = tester.getRect(find.byType(Slider));
+      final down = await tester.startGesture(rect.center);
+      await down.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await down.moveBy(const Offset(0, 200));
+      await tester.pump();
+      await down.up();
+      await tester.pump();
+      expect(store.videoVolume, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(gains[1], contains(0.0));
+      expect(controllers[1]!.value.volume, 0.0);
+      videoGainApplierOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('window adjust then pause-resume keeps the new volume', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.setVideoVolume(0.55, feedServerId: 7);
+      await tester.pump();
+      final windowGains = <int, List<double>>{};
+      VideoPlayerController? windowController;
+      videoGainApplierOverride = (c, gain) async {
+        windowGains.putIfAbsent(c.playerId, () => []).add(gain);
+        windowController = c;
+      };
+      await _openVideoWindowSurface(tester, store, windowStore: true);
+      final page = find.byType(VideoViewerPage);
+      final fsVolume = find.descendant(
+        of: page,
+        matching: find.byIcon(Icons.volume_up),
+      );
+      await tester.tap(fsVolume);
+      await tester.pump();
+      final rect = tester.getRect(find.byType(Slider));
+      final half = await tester.startGesture(rect.center);
+      await half.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await half.moveBy(const Offset(0, 22));
+      await tester.pump();
+      await half.up();
+      await tester.pump();
+      final adjusted = videoVolumeNotifier.value;
+      expect(adjusted, lessThan(0.5));
+      expect(adjusted, greaterThan(0.1));
+      await tester.tapAt(tester.getRect(page).topCenter + const Offset(0, 8));
+      await tester.pump();
+      await tester.tap(
+        find.descendant(of: page, matching: find.byIcon(Icons.pause)).first,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      windowGains[windowController!.playerId]!.clear();
+      await tester.tap(
+        find
+            .descendant(of: page, matching: find.byIcon(Icons.play_arrow))
+            .first,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(videoVolumeNotifier.value, adjusted);
+      expect(windowController!.value.volume, adjusted);
+      expect(windowGains[windowController!.playerId], contains(adjusted));
+      videoGainApplierOverride = null;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('paused window play re-asserts gain after a stale reset', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.setVideoVolume(0.3, feedServerId: 7);
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.pause).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final windowGains = <int, List<double>>{};
+      VideoPlayerController? windowController;
+      videoGainApplierOverride = (c, gain) async {
+        windowGains.putIfAbsent(c.playerId, () => []).add(gain);
+        windowController = c;
+      };
+      await _openVideoWindowSurface(tester, store, windowStore: true);
+      final id = windowController!.playerId;
+      await fakePlatform.setVolume(id, 1.0);
+      windowController!.value = windowController!.value.copyWith(volume: 1.0);
+      windowGains[id]!.clear();
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(VideoViewerPage),
+              matching: find.byIcon(Icons.play_arrow),
+            )
+            .first,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(windowGains[id], contains(0.3));
+      expect(windowController!.value.volume, 0.3);
+      videoGainApplierOverride = null;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen window inherits the inline volume', (tester) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       await store.setVideoVolume(0.3, feedServerId: 7);

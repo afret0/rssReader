@@ -66,7 +66,6 @@ class VideoSession extends ChangeNotifier {
   double _speed = 1.0;
   bool _playingIntent = false;
   int _gen = 0;
-  double? _appliedGain;
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
   static final Set<VideoSession> _sessions = {};
@@ -323,8 +322,7 @@ class VideoSession extends ChangeNotifier {
     final v = _startVolume;
     if (v != store.videoVolume) unawaited(store.setVideoVolume(v));
     final c = controller;
-    if (c != null && c.value.isInitialized && _appliedGain != v) {
-      _appliedGain = v;
+    if (c != null && c.value.isInitialized) {
       unawaited(_applyGain(c, v));
     }
   }
@@ -594,7 +592,6 @@ class VideoSession extends ChangeNotifier {
       _loopRestarted = false;
       next.addListener(_observeEnded);
       syncShortLoop();
-      _appliedGain = gain;
       _byController[next] = this;
       this.stream = stream;
       starting = false;
@@ -719,7 +716,6 @@ class VideoSession extends ChangeNotifier {
     );
     final c = controller;
     if (c != null && c.value.isInitialized) {
-      _appliedGain = volume;
       unawaited(_applyGain(c, volume));
     }
   }
@@ -737,6 +733,9 @@ class VideoSession extends ChangeNotifier {
   }) async {
     autoPaused = false;
     final c = controller;
+    if (c != null && c.value.isInitialized) {
+      unawaited(_applyGain(c, store.videoVolume));
+    }
     if (c != null &&
         c.value.isInitialized &&
         result.position != (openedAt ?? result.position)) {
@@ -768,7 +767,6 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       ended = false;
       claimPlayback();
-      _appliedGain = _startVolume;
       unawaited(_applyGain(c, _startVolume));
       unawaited(playVideoNow(c));
     }

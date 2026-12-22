@@ -75,6 +75,11 @@ class _WindowStore extends AppStore {
     final v = volume.isNaN ? 1.0 : volume.clamp(0.0, videoVolumeMax);
     videoVolume = v;
     videoVolumeNotifier.value = v;
+    if (author != null && author.isNotEmpty && v > 0) {
+      authorVolumes[author] = v;
+    } else if (feedServerId != null && feedServerId > 0 && v > 0) {
+      feedVolumes['$feedServerId'] = v;
+    }
     await videoWindowCall('volume', {
       'value': v,
       'author': author,
