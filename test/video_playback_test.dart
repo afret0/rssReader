@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -546,6 +547,35 @@ void main() {
       );
     });
 
+  Uint8List mp4WithDims(int w, int h, {int moovPad = 0}) {
+    Uint8List box(String type, List<int> payload) {
+      final b = BytesBuilder();
+      final head = ByteData(4)..setUint32(0, 8 + payload.length);
+      b.add(head.buffer.asUint8List());
+      for (var i = 0; i < 4; i++) {
+        b.addByte(type.codeUnitAt(i));
+      }
+      b.add(payload);
+      return b.takeBytes();
+    }
+
+    final entry = Uint8List(86);
+    final ed = ByteData.sublistView(entry);
+    ed.setUint32(0, 86);
+    for (var i = 0; i < 4; i++) {
+      entry[4 + i] = 'avc1'.codeUnitAt(i);
+    }
+    ed.setUint16(24, w);
+    ed.setUint16(26, h);
+    final stsd = box('stsd', [0, 0, 0, 0, 0, 0, 0, 1, ...entry]);
+    final stbl = box('stbl', stsd);
+    final minf = box('minf', stbl);
+    final mdia = box('mdia', minf);
+    final trak = box('trak', mdia);
+    final moov = box('moov', [...trak, ...List.filled(moovPad, 0)]);
+    return Uint8List.fromList([...box('ftyp', [0, 0, 0, 0]), ...moov]);
+  }
+
   group('resolver', () {
     test('weibo picks highest quality and sends mobile api headers', () async {
       late http.Request seen;
@@ -739,6 +769,9 @@ void main() {
     test('douyin probes stored url and plays it when ok', () async {
       final seen = <String>[];
       final resolver = VideoResolver(MockClient((req) async {
+        if (req.headers['Range'] != 'bytes=0-1') {
+          return http.Response('', 403);
+        }
         seen.add('${req.method} ${req.url}');
         return http.Response('', 206);
       }));
@@ -764,14 +797,14 @@ void main() {
         seen.add(req.url.toString());
         final u = req.url.toString();
         if (u.contains('file_id=bad') || u.contains('badcdn')) {
-          if (req.url.host == 'www.douyin.com') {
+          if (req.url.path.contains('/aweme/v1/play')) {
             return http.Response('', 302, headers: {
               'location': 'https://badcdn.example/v.mp4',
             });
           }
           return http.Response('403 Forbidden', 403);
         }
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location': 'https://goodcdn.example/v.mp4',
           });
@@ -801,7 +834,7 @@ void main() {
       final resolver = VideoResolver(MockClient((req) async {
         final u = req.url.toString();
         if (u.contains('file_id=slow') || u.contains('slowcdn')) {
-          if (req.url.host == 'www.douyin.com') {
+          if (req.url.path.contains('/aweme/v1/play')) {
             return http.Response('', 302, headers: {
               'location': 'https://slowcdn.example/v.mp4',
             });
@@ -809,7 +842,7 @@ void main() {
           await Future<void>.delayed(const Duration(seconds: 2));
           return http.Response('', 206);
         }
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location': 'https://fastcdn.example/v.mp4',
           });
@@ -835,7 +868,7 @@ void main() {
       final resolver = VideoResolver(MockClient((req) async {
         final u = req.url.toString();
         if (u.contains('file_id=slow') || u.contains('slowcdn')) {
-          if (req.url.host == 'www.douyin.com') {
+          if (req.url.path.contains('/aweme/v1/play')) {
             return http.Response('', 302, headers: {
               'location': 'https://slowcdn.example/v.mp4',
             });
@@ -843,7 +876,7 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 100));
           return http.Response('', 206);
         }
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location': 'https://fastcdn.example/v.mp4',
           });
@@ -869,14 +902,14 @@ void main() {
         seen.add(req.url.toString());
         final u = req.url.toString();
         if (u.contains('file_id=hd') || u.contains('badcdn')) {
-          if (req.url.host == 'www.douyin.com') {
+          if (req.url.path.contains('/aweme/v1/play')) {
             return http.Response('', 302, headers: {
               'location': 'https://badcdn.example/v.mp4',
             });
           }
           return http.Response('403 Forbidden', 403);
         }
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location': 'https://goodcdn.example/v.mp4',
           });
@@ -1049,7 +1082,7 @@ void main() {
       final hits = <String, int>{};
       final resolver = VideoResolver(MockClient((req) async {
         hits.update(req.url.toString(), (v) => v + 1, ifAbsent: () => 1);
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location':
                 'https://badcdn.example/${req.url.queryParameters['file_id']}.mp4',
@@ -1084,8 +1117,11 @@ void main() {
       final hits = <String, int>{};
       final resolver = VideoResolver(MockClient((req) async {
         final u = req.url.toString();
+        if (req.headers['Range'] != 'bytes=0-1') {
+          return http.Response('', 403);
+        }
         hits.update(u, (v) => v + 1, ifAbsent: () => 1);
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location':
                 'https://badcdn.example/${req.url.queryParameters['file_id']}.mp4',
@@ -1135,7 +1171,7 @@ void main() {
         if (req.url.queryParameters['file_id'] == 'a') {
           return http.Response('', 404);
         }
-        if (req.url.host == 'www.douyin.com') {
+        if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
             'location': 'https://badcdn.example/b.mp4',
           });
@@ -1173,6 +1209,104 @@ void main() {
           ),
         ),
         throwsA(isA<VideoResolveException>()),
+      );
+    });
+
+    test('douyin exposes probed resolutions as quality tiers', () async {
+      final bodies = {'a': mp4WithDims(1080, 1920), 'b': mp4WithDims(720, 1280)};
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location':
+                'https://cdn.example/${req.url.queryParameters['file_id']}.mp4',
+          });
+        }
+        final fid = req.url.pathSegments.last.replaceAll('.mp4', '');
+        return http.Response.bytes(bodies[fid]!, 206);
+      }));
+      final ref = RssVideoRef(
+        provider: VideoProvider.douyin,
+        id: '1',
+        pageUrl: 'https://www.douyin.com/video/1',
+        streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
+      );
+      final stream = await resolver.resolve(ref);
+      expect(stream.quality, 0);
+      expect(stream.cache!.quality, 0);
+      expect(
+        stream.qualities.map((q) => '${q.id}:${q.label}'),
+        ['0:1080P', '1:720P'],
+      );
+      final switched = await resolver.resolve(ref, quality: 1);
+      expect(switched.url, 'https://cdn.example/b.mp4');
+      expect(switched.quality, 1);
+      expect(switched.cache!.quality, 1);
+      expect(switched.qualities, hasLength(2));
+    });
+
+    test('douyin tier probe refetches when moov exceeds the head window',
+        () async {
+      final ranges = <String>[];
+      final big = mp4WithDims(2160, 3840, moovPad: 300 * 1024);
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location': 'https://cdn.example/a.mp4',
+          });
+        }
+        final range = req.headers['Range']!;
+        if (range != 'bytes=0-1') ranges.add(range);
+        final end = int.parse(range.split('-').last) + 1;
+        return http.Response.bytes(
+          big.sublist(0, end < big.length ? end : big.length),
+          206,
+        );
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.qualities.single.label, '2160P');
+      expect(ranges, ['bytes=0-262143', 'bytes=0-307353']);
+    });
+
+    test('douyin dead lines stay out of tiers and duplicates get suffix',
+        () async {
+      final bodies = {'a': mp4WithDims(1080, 1920), 'c': mp4WithDims(720, 1280)};
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location':
+                'https://cdn.example/${req.url.queryParameters['file_id']}.mp4',
+          });
+        }
+        final fid = req.url.pathSegments.last.replaceAll('.mp4', '');
+        if (fid == 'b') return http.Response('', 403);
+        if (fid == 'd') return http.Response.bytes(bodies['c']!, 206);
+        return http.Response.bytes(bodies[fid]!, 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+          streamUrlL: [
+            'https://www.douyin.com/aweme/v1/play/?file_id=b',
+            'https://www.douyin.com/aweme/v1/play/?file_id=c',
+            'https://www.douyin.com/aweme/v1/play/?file_id=d',
+          ],
+        ),
+      );
+      expect(stream.quality, 0);
+      expect(
+        stream.qualities.map((q) => '${q.id}:${q.label}'),
+        ['0:1080P', '2:720P', '3:720P·2'],
       );
     });
 
@@ -1884,6 +2018,106 @@ void main() {
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,
         'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen resize is remembered globally across reopen', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.sizes.single, const Size(600, 450));
+      await _sendVideoWindowMessage('resized', {
+        'width': 1400.0,
+        'height': 900.0,
+      });
+      await tester.pump();
+      expect(store.videoWindowSize, const Size(1400, 900));
+      expect(
+        await store.db.readSetting(AppStore.videoWindowSizeKey),
+        '1400x900',
+      );
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      transport.vanish();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(transport.opened, hasLength(2));
+      expect(transport.sizes.last, const Size(1400, 900));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen resize survives restart via settings', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.setVideoWindowSize(const Size(1024, 768));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        _FakeVideoWindowTransport.current!.sizes.single,
+        const Size(1024, 768),
+      );
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+      videoWindowHost.reset();
+      final db2 = AppDb(NativeDatabase.memory());
+      final store2 = AppStore(db2, httpClient: MockClient((_) async => _json(_weiboOk)));
+      await store2.db.writeSetting(AppStore.videoWindowSizeKey, '1024x768');
+      await store2.init();
+      expect(store2.videoWindowSize, const Size(1024, 768));
+      store2.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db2.close();
+      await tester.pump();
+    });
+
+    testWidgets('fullscreen open-size echo does not overwrite memory', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('resized', {
+        'width': 600.0,
+        'height': 450.0,
+      });
+      await tester.pump();
+      expect(store.videoWindowSize, isNull);
+      expect(await store.db.readSetting(AppStore.videoWindowSizeKey), isNull);
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
         'ended': false,
       });
       await tester.pump();
