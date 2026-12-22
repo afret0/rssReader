@@ -278,6 +278,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
   - **保留 feed 正文（跳过/回退）**：230 少数派本周看什么（原页 JS 壳，第一轮误开后第二轮回退）、237 NHK（路由 api.nhkworld.jp 自带全文，原页反而空壳）、214 煎蛋热榜（原页聚合列表仅 99 字）、216 知乎日报（feedburner 空源）、1 Twitter（媒体源排除）。
   - 脚本坑：已开 crawler 的源不能再走「试抓 vs 旧」闸（新==旧会误判劣化回退），直接回填；批量 fetch 偶发全失败先单条探针复测再下结论（233 第二轮 60 连败、单探全过）。
 - 逐源精修先例仍有效：readability 选块劣化的源配 `scraper_rules`（239 RFI 先例）、跨域 302 聚合源走 `fulltext_fallback.py`（rules 跨域不生效坑见下节）；bbc_trim 安全网照旧。App「获取全文」按钮仍作人工兜底（窗口外旧文/漏配源）。
+- **IT之家懒加载占位图（2026-12-22，233/234/235 三源）**：原页 `<img class="lazy" src="//img.ithome.com/images/v2/t.png" data-original="真图">`，t.png 是 **1×1 透明占位**（73B）；sanitizer 丢 `data-*` 属性 → 入库正文六张图全是占位 src，App 轮播/缩略图一片空白（直连与代理都 200，但解码 1×1，别误判网络坏）。修 = 三源 `PUT /v1/feeds/<id> {"rewrite_rules":"add_dynamic_image"}`（201）：rewrite 在 sanitizer **之前**跑（processor.go 入库与 fetch-content 两条路径都先 ApplyContentRewriteRules），把 data-src/data-original 拷进 src 再代理改写。验证 = 只读试抓 `fetch-content`（不带 update_content）看 proxy URL 的 base64 段解出 `newsuploadfiles`（**grep 明文域名恒 0，地址在 base64 里**）；refresh 后新条目同验（9935 实证）。**存量不回填（2026-12-22 用户拍板只修新文章）**：旧文正文 sanitize 时已丢 data-original，客户端拿不到真图地址，回填只能服务器逐篇重抓原页换 src。img.ithome.com 无 Referer 闸（裸 curl 200，552KB 真图）。
 
 ### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例；2026-12-22 起全文优先政策的逐源先例）
 
