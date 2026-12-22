@@ -252,10 +252,12 @@ void main() {
 
   setUp(() {
     videoCacheOverride = _FakeVideoCache();
+    videoSeekTuneOverride = (_) async {};
   });
 
   tearDown(() {
     videoCacheOverride = null;
+    videoSeekTuneOverride = null;
   });
 
   group('id extraction', () {
@@ -3540,6 +3542,44 @@ void main() {
       );
       expect(session.controller!.value.position, const Duration(seconds: 5));
       expect(session.stream!.quality, 480);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('seek framedrop tuning applies to every new controller', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final tuned = <VideoPlayerController>[];
+      videoSeekTuneOverride = (c) async => tuned.add(c);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      expect(tuned, [session.controller]);
+      final first = session.controller;
+      await session.switchQuality(480);
+      expect(tuned, hasLength(2));
+      expect(tuned.last, session.controller);
+      expect(tuned.last, isNot(same(first)));
+      videoSeekTuneOverride = null;
       session.release();
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

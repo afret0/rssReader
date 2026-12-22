@@ -62,6 +62,22 @@ Future<void> platformSetVideoSpeed(
   await controller.setPlaybackSpeed(rate);
 }
 
+final _seekFramedropReady = Expando<bool>();
+
+Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {
+  if (!Platform.isMacOS && !Platform.isAndroid) return;
+  final platform = _mediaKitPlayer(controller)?.platform;
+  if (platform is! NativePlayer) {
+    debugPrint(
+      'skip, 快进跳帧设置不可用, platform: ${platform.runtimeType}',
+    );
+    return;
+  }
+  if (_seekFramedropReady[platform] == true) return;
+  await platform.setProperty('hr-seek-framedrop', 'yes');
+  _seekFramedropReady[platform] = true;
+}
+
 final _volumeMaxReady = Expando<bool>();
 
 Player? _mediaKitPlayer(VideoPlayerController controller) {

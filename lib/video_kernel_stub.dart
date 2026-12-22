@@ -26,6 +26,8 @@ Future<void> platformSetVideoSpeed(
   await controller.setPlaybackSpeed(rate);
 }
 
+Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {}
+
 Future<void> platformApplyVideoGain(
   VideoPlayerController controller,
   double gain,

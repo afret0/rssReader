@@ -51,6 +51,17 @@ Future<void> seekVideoNow(VideoPlayerController controller, Duration at) {
   return platformSeekVideo(controller, at);
 }
 
+typedef VideoSeekTuner =
+    Future<void> Function(VideoPlayerController controller);
+
+VideoSeekTuner? videoSeekTuneOverride;
+
+Future<void> tuneVideoSeek(VideoPlayerController controller) {
+  final override = videoSeekTuneOverride;
+  if (override != null) return override(controller);
+  return platformTuneVideoSeek(controller);
+}
+
 typedef VideoSpeedRunner =
     Future<void> Function(VideoPlayerController controller, double rate);
 

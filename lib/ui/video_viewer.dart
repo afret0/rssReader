@@ -413,6 +413,14 @@ class VideoSession extends ChangeNotifier {
             );
       try {
         await next.initialize().timeout(initTimeout);
+        try {
+          await tuneVideoSeek(next);
+        } catch (e) {
+          debugPrint(
+            'skip, 快进跳帧设置失败, provider: ${ref.provider.name}, '
+            'id: ${ref.id}, err: $e',
+          );
+        }
         return (
           controller: next,
           stream: stream,
