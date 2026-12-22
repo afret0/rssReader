@@ -2394,15 +2394,20 @@ void main() {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       await store.setVideoVolume(0.3, feedServerId: 7);
       await tester.pump();
-      final gains = <double>[];
+      final windowGains = <int, List<double>>{};
+      VideoPlayerController? windowController;
       videoGainApplierOverride = (c, gain) async {
-        gains.add(gain);
-        await c.setVolume(gain.clamp(0.0, 1.0));
+        windowGains.putIfAbsent(c.playerId, () => []).add(gain);
+        windowController = c;
       };
       videoVolumeNotifier.value = 1.0;
       await _openVideoWindowSurface(tester, store, windowStore: true);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
       expect(videoVolumeNotifier.value, 0.3);
-      expect(gains, contains(0.3));
+      expect(windowController, isNotNull);
+      expect(windowController!.value.volume, 0.3);
+      expect(windowGains[windowController!.playerId], contains(0.3));
       videoGainApplierOverride = null;
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();

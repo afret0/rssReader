@@ -313,13 +313,19 @@ class VideoSession extends ChangeNotifier {
 
   double get _startVolume => _rememberedVolume ?? videoVolumeDefault;
 
+  Future<void> _applyGain(VideoPlayerController c, double gain) async {
+    await applyVideoGain(c, gain);
+    final v = videoGainSupported ? gain : gain.clamp(0.0, 1.0);
+    if (c.value.volume != v) c.value = c.value.copyWith(volume: v);
+  }
+
   void _adoptVolume() {
     final v = _startVolume;
     if (v != store.videoVolume) unawaited(store.setVideoVolume(v));
     final c = controller;
     if (c != null && c.value.isInitialized && _appliedGain != v) {
       _appliedGain = v;
-      unawaited(applyVideoGain(c, v));
+      unawaited(_applyGain(c, v));
     }
   }
 
@@ -561,7 +567,7 @@ class VideoSession extends ChangeNotifier {
         return;
       }
       final gain = _startVolume;
-      await applyVideoGain(next, gain);
+      await _applyGain(next, gain);
       if (_speed != 1.0) await setVideoSpeedNow(next, _speed);
       if (_released || gen != _gen) {
         await next.dispose();
@@ -714,7 +720,7 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c != null && c.value.isInitialized) {
       _appliedGain = volume;
-      unawaited(applyVideoGain(c, volume));
+      unawaited(_applyGain(c, volume));
     }
   }
 
@@ -762,6 +768,8 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       ended = false;
       claimPlayback();
+      _appliedGain = _startVolume;
+      unawaited(_applyGain(c, _startVolume));
       unawaited(playVideoNow(c));
     }
     notifyListeners();
