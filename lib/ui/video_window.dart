@@ -201,6 +201,7 @@ abstract class VideoWindowTransport {
   bool get isOpen;
   Future<void> open(String argsJson, {required Size size, required String title});
   Future<void> replace(String argsJson);
+  Future<void> sendClose();
   Future<void> close();
   Stream<void> get onVanished;
 }
@@ -250,6 +251,15 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
+  Future<void> sendClose() async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-close');
+    } catch (_) {}
+  }
+
+  @override
   Future<void> close() async {
     _controller = null;
     await videoWindowNativeChannel.invokeMethod('close');
@@ -292,6 +302,8 @@ class VideoWindowHost {
   bool _lastPlaying = false;
   bool _lastEnded = false;
   Size? _memory;
+  String? _ownerArticleId;
+  VoidCallback? _storeListener;
 
   bool get isOpen => _done != null && !_done!.isCompleted;
   AppStore? get store => _store;
@@ -303,6 +315,7 @@ class VideoWindowHost {
     _watchdog = null;
     _vanishSub?.cancel();
     _vanishSub = null;
+    _detachStoreListener();
     _transport = null;
     _done = null;
     _handlerInstalled = false;
@@ -312,6 +325,34 @@ class VideoWindowHost {
     _memory = null;
     _openedAt = null;
     _lastBeat = null;
+    _ownerArticleId = null;
+  }
+
+  void _attachStoreListener(AppStore store) {
+    _detachStoreListener();
+    _ownerArticleId = store.selectedArticleId;
+    void listener() {
+      if (!isOpen) return;
+      if (store.selectedArticleId != _ownerArticleId) {
+        _finish(VideoWindowResult(position: _lastPosition, playing: false));
+        _stopWindowAudio();
+      }
+    }
+
+    _storeListener = listener;
+    store.addListener(listener);
+  }
+
+  void _detachStoreListener() {
+    final listener = _storeListener;
+    if (listener != null) _store?.removeListener(listener);
+    _storeListener = null;
+  }
+
+  void _stopWindowAudio() {
+    final t = _transport;
+    if (t == null) return;
+    unawaited(t.sendClose());
   }
 
   Future<VideoWindowResult> open({
@@ -332,6 +373,7 @@ class VideoWindowHost {
     _store = store;
     _session = session;
     _openerContext = context;
+    _attachStoreListener(store);
     _installHandler();
     final stream = session.stream;
     final c = session.controller;
@@ -489,6 +531,7 @@ class VideoWindowHost {
   }
 
   void _finishFromLast() {
+    if (!isOpen) return;
     _finish(
       VideoWindowResult(
         position: _lastPosition,
@@ -496,6 +539,7 @@ class VideoWindowHost {
         ended: _lastEnded,
       ),
     );
+    _stopWindowAudio();
   }
 
   void _finish(VideoWindowResult result) {
@@ -503,6 +547,7 @@ class VideoWindowHost {
     if (done == null || done.isCompleted) return;
     _watchdog?.cancel();
     _watchdog = null;
+    _detachStoreListener();
     done.complete(result);
   }
 }

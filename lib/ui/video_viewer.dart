@@ -713,6 +713,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   void release() {
+    if (_released) return;
     _released = true;
     _gen++;
     _sessions.remove(this);

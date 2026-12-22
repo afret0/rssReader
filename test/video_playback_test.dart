@@ -106,6 +106,8 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   final replaced = <String>[];
   final sizes = <Size>[];
   final titles = <String>[];
+  int closeSignals = 0;
+  int closes = 0;
   bool open_ = false;
   static Object? openError;
   final _vanished = StreamController<void>.broadcast();
@@ -148,7 +150,13 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
+  Future<void> sendClose() async {
+    closeSignals++;
+  }
+
+  @override
   Future<void> close() async {
+    closes++;
     open_ = false;
   }
 }
@@ -1770,6 +1778,40 @@ void main() {
         ),
         findsNothing,
       );
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('switching article closes the video window and stops audio', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'Other',
+          link: const Value('https://example.com/other'),
+          contentHtml: const Value('<p>text</p>'),
+          publishedAt: 2,
+          fetchedAt: 2,
+        ),
+      ]);
+      await store.reloadArticles();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(videoWindowHost.isOpen, isTrue);
+      expect(transport.closeSignals, 0);
+      final playsBefore = fakePlatform.playedIds.length;
+      await store.openArticle('mf-12');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      expect(videoWindowHost.isOpen, isFalse);
+      expect(transport.closeSignals, greaterThanOrEqualTo(1));
+      expect(fakePlatform.playedIds.length, playsBefore);
       await _teardownVideo(tester, store, fakePlatform);
     });
 

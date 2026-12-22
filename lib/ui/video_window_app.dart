@@ -180,6 +180,8 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
     if (call.method == 'rss-video-open') {
       final args = VideoWindowArgs.decode(call.arguments as String? ?? '');
       if (args != null && mounted) _start(args);
+    } else if (call.method == 'rss-video-close') {
+      _close(_session?.progressPosition ?? _args?.position ?? Duration.zero);
     }
     return null;
   }
@@ -204,12 +206,15 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
     final session = _session;
     _heartbeat?.cancel();
     _heartbeat = null;
+    final playing = session?.displayPlaying ?? false;
+    final ended = session?.showReplay ?? false;
+    session?.release();
     unawaited(() async {
       try {
         await videoWindowCall('closed', {
           'positionMs': position.inMilliseconds,
-          'playing': session?.displayPlaying ?? false,
-          'ended': session?.showReplay ?? false,
+          'playing': playing,
+          'ended': ended,
         });
       } catch (_) {}
       await _self?.close();
