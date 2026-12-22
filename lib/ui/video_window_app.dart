@@ -252,6 +252,7 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
               store: store,
               ref: args.ref,
               session: session,
+              showClose: false,
               onClose: _close,
               onOpenLink: (url) async {
                 await videoWindowCall('open-page', {'url': url});

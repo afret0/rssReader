@@ -3922,7 +3922,7 @@ void main() {
           of: find.byType(VideoViewerPage),
           matching: find.byIcon(Icons.close),
         ),
-        findsOneWidget,
+        findsNothing,
       );
       await tester.tap(inPage.first);
       await tester.pump();

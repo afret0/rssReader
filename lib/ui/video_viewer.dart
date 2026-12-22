@@ -1869,6 +1869,7 @@ class VideoViewerPage extends StatefulWidget {
   final void Function(Duration position)? onClose;
   final Future<void> Function(String url)? onOpenLink;
   final Future<void> Function(String url)? onCopyLink;
+  final bool showClose;
   const VideoViewerPage({
     super.key,
     required this.store,
@@ -1879,6 +1880,7 @@ class VideoViewerPage extends StatefulWidget {
     this.onClose,
     this.onOpenLink,
     this.onCopyLink,
+    this.showClose = true,
   });
 
   @override
@@ -2177,7 +2179,10 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     onPointerMove: (_) => _pokeControls(),
                     child: Row(
                     children: [
-                      _barButton(icon: Icons.close, label: '关闭', onTap: _close),
+                      if (widget.showClose)
+                        _barButton(icon: Icons.close, label: '关闭', onTap: _close)
+                      else
+                        const SizedBox(width: 40, height: 40),
                       Expanded(
                         child: Center(
                           child: Text(

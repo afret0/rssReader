@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import desktop_multi_window
 
 @main
 class AppDelegate: FlutterAppDelegate {
@@ -7,6 +8,9 @@ class AppDelegate: FlutterAppDelegate {
   private var videoChannel: FlutterMethodChannel?
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
+      RegisterGeneratedPlugins(registry: controller)
+    }
     if let controller = mainWindow()?.contentViewController as? FlutterViewController {
       let channel = FlutterMethodChannel(
         name: "rssreader/video_window_native",
