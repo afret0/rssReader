@@ -3394,11 +3394,11 @@ void main() {
       expect(fakePlatform.volumes, contains((1, 0.3)));
       await session.switchQuality(480);
       expect(fakePlatform.volumes, contains((2, 0.3)));
-      session.toggleMute();
+      session.setVolume(0);
       expect(store.videoVolume, 0);
       expect(fakePlatform.volumes.last, (2, 0.0));
-      session.toggleMute();
-      expect(store.videoVolume, 0.3);
+      expect(store.feedVolume(7), 0.3);
+      session.setVolume(0.3);
       expect(fakePlatform.volumes.last, (2, 0.3));
       session.release();
       store.dispose();
@@ -3451,7 +3451,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('volume records per author, mute and empty author do not', (
+    testWidgets('volume records per author, zero and empty author do not', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3475,13 +3475,9 @@ void main() {
       await tester.pump();
       expect(store.authorVolume('A'), 0.6);
       expect(store.authorVolumesAt['A'], isNotNull);
-      session.toggleMute();
+      session.setVolume(0);
       await tester.pump();
       expect(store.videoVolume, 0);
-      expect(store.authorVolume('A'), 0.6);
-      session.toggleMute();
-      await tester.pump();
-      expect(store.videoVolume, 0.6);
       expect(store.authorVolume('A'), 0.6);
       session.release();
       final anon = VideoSession(store, ref);
@@ -3564,13 +3560,10 @@ void main() {
       expect(store.feedVolume(7), 1.8);
       expect(store.feedVolumesAt['7'], isNotNull);
       expect(store.authorVolumes, isEmpty);
-      session.toggleMute();
+      session.setVolume(0);
       await tester.pump();
       expect(store.videoVolume, 0);
       expect(store.feedVolume(7), 1.8);
-      session.toggleMute();
-      await tester.pump();
-      expect(store.videoVolume, 1.8);
       session.release();
 
       final store2 = AppStore(
@@ -3677,7 +3670,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('volume button mutes, restores level, survives restart', (
+    testWidgets('volume icon opens vertical panel, drag persists across restart', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3703,10 +3696,22 @@ void main() {
       await tester.pump();
       expect(find.byIcon(Icons.volume_down), findsOneWidget);
       expect(fakePlatform.volumes, contains((1, 0.4)));
+      expect(find.byType(Slider), findsNothing);
 
       await tester.tap(find.byIcon(Icons.volume_down));
       await tester.pump();
+      expect(find.byKey(const Key('rss-video-volume-panel')), findsOneWidget);
+      final rect = tester.getRect(find.byType(Slider));
+      expect(rect.height, greaterThan(rect.width));
+      final down = await tester.startGesture(rect.center);
+      await down.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await down.moveBy(const Offset(0, 200));
+      await tester.pump();
+      await down.up();
+      await tester.pump();
       expect(store.videoVolume, 0);
+      expect(videoVolumeNotifier.value, 0);
       expect(find.byIcon(Icons.volume_off), findsOneWidget);
       expect(fakePlatform.volumes.last, (1, 0.0));
       expect(await store.db.readSetting(AppStore.videoVolumeKey), '0.0');
@@ -3717,15 +3722,12 @@ void main() {
       );
       await store2.init();
       expect(store2.videoVolume, 0);
-      expect(store2.videoLastVolume, 0.4);
       store2.dispose();
 
-      await tester.tap(find.byIcon(Icons.volume_off));
+      await tester.dragFrom(rect.center, Offset(0, -rect.height * 0.2));
       await tester.pump();
-      expect(store.videoVolume, 0.4);
-      expect(find.byIcon(Icons.volume_down), findsOneWidget);
-      expect(fakePlatform.volumes.last, (1, 0.4));
-      expect(await store.db.readSetting(AppStore.videoVolumeKey), '0.4');
+      expect(store.videoVolume, greaterThan(0));
+      expect(fakePlatform.volumes.last.$1, 1);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3734,7 +3736,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('inline slider drags directly and persists level', (
+    testWidgets('volume panel slider drags and persists level', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3756,25 +3758,21 @@ void main() {
       await tester.tap(find.byIcon(Icons.play_arrow));
       await tester.pump();
       await tester.pump();
+      await tester.pump();
+      expect(find.byType(Slider), findsNothing);
+      await tester.tap(find.byIcon(Icons.volume_up));
       await tester.pump();
       expect(find.byType(Slider), findsOneWidget);
 
       final rect = tester.getRect(find.byType(Slider));
-      await tester.dragFrom(rect.center, Offset(-rect.width * 0.35, 0));
+      await tester.dragFrom(rect.center, Offset(0, rect.height * 0.2));
       await tester.pump();
       final v = store.videoVolume;
       expect(v, greaterThan(0.05));
-      expect(v, lessThan(0.6));
+      expect(v, lessThan(1.0));
       expect(fakePlatform.volumes.last.$1, 1);
       expect(fakePlatform.volumes.last.$2, moreOrLessEquals(v));
       expect(await store.db.readSetting(AppStore.videoVolumeKey), '$v');
-
-      await tester.tap(find.byIcon(Icons.volume_down));
-      await tester.pump();
-      expect(store.videoVolume, 0);
-      await tester.tap(find.byIcon(Icons.volume_off));
-      await tester.pump();
-      expect(store.videoVolume, v);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3783,7 +3781,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('always-visible volume slider shows hand cursor', (
+    testWidgets('volume icon and panel slider show hand cursor', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3806,7 +3804,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
-      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byType(Slider), findsNothing);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -3819,6 +3817,8 @@ void main() {
         SystemMouseCursors.click,
       );
 
+      await tester.tap(find.byIcon(Icons.volume_up));
+      await tester.pump();
       await mouse.moveTo(tester.getCenter(find.byType(Slider)));
       await tester.pump();
       expect(
@@ -3826,9 +3826,9 @@ void main() {
         SystemMouseCursors.click,
       );
 
-      await mouse.moveTo(const Offset(1, 1));
+      await tester.tapAt(const Offset(1, 1));
       await tester.pump();
-      expect(find.byType(Slider), findsOneWidget);
+      expect(find.byType(Slider), findsNothing);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3837,7 +3837,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('fullscreen volume button mutes shared session', (
+    testWidgets('fullscreen volume panel adjusts shared session', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -3871,6 +3871,15 @@ void main() {
       );
       expect(fsVolume, findsOneWidget);
       await tester.tap(fsVolume);
+      await tester.pump();
+      expect(find.byKey(const Key('rss-video-volume-panel')), findsOneWidget);
+      final rect = tester.getRect(find.byType(Slider));
+      final down = await tester.startGesture(rect.center);
+      await down.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await down.moveBy(const Offset(0, 200));
+      await tester.pump();
+      await down.up();
       await tester.pump();
       expect(store.videoVolume, 0);
       expect(fakePlatform.volumes.last, (1, 0.0));
@@ -3917,10 +3926,18 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
+      expect(find.byType(Slider), findsNothing);
+      await tester.tap(find.byIcon(Icons.volume_up));
+      await tester.pump();
       expect(find.text('100%'), findsOneWidget);
 
       final rect = tester.getRect(find.byType(Slider));
-      await tester.dragFrom(rect.center, Offset(rect.width, 0));
+      final up = await tester.startGesture(rect.center);
+      await up.moveBy(const Offset(0, -40));
+      await tester.pump();
+      await up.moveBy(const Offset(0, -200));
+      await tester.pump();
+      await up.up();
       await tester.pump();
       expect(store.videoVolume, videoVolumeMax);
       expect(gains.last, videoVolumeMax);
@@ -3936,15 +3953,7 @@ void main() {
       );
       await store2.init();
       expect(store2.videoVolume, videoVolumeMax);
-      expect(store2.videoLastVolume, videoVolumeMax);
       store2.dispose();
-
-      await tester.tap(find.byIcon(Icons.volume_up));
-      await tester.pump();
-      expect(store.videoVolume, 0);
-      await tester.tap(find.byIcon(Icons.volume_off));
-      await tester.pump();
-      expect(store.videoVolume, videoVolumeMax);
       expect(gains.last, videoVolumeMax);
       videoGainApplierOverride = null;
       store.dispose();
@@ -5007,14 +5016,16 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      await tester.tap(find.byIcon(Icons.volume_up));
+      await tester.pump();
       final gesture = await tester.startGesture(
         tester.getCenter(find.byType(Slider)),
       );
-      await gesture.moveBy(const Offset(-24, 0));
+      await gesture.moveBy(const Offset(0, 24));
       await tester.pump();
       for (var i = 0; i < 5; i++) {
         await tester.pump(const Duration(milliseconds: 900));
-        await gesture.moveBy(const Offset(-8, 0));
+        await gesture.moveBy(const Offset(0, 8));
         await tester.pump();
       }
       expect(find.byType(Slider), findsOneWidget);

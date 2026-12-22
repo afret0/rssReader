@@ -580,14 +580,6 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  void toggleMute() {
-    setVolume(
-      store.videoVolume > 0
-          ? 0
-          : (_rememberedVolume ?? store.videoLastVolume),
-    );
-  }
-
   void release() {
     _released = true;
     _sessions.remove(this);
@@ -1529,11 +1521,6 @@ class _VideoBlockState extends State<VideoBlock>
                                 const SizedBox(width: RssSpacing.xs),
                                 RssVideoVolume(
                                   session: _session,
-                                  sliderWidth: (width - 200).clamp(
-                                    32.0,
-                                    96.0,
-                                  ),
-                                  showLabel: width >= 480,
                                   onInteract: _pokeControls,
                                 ),
                                 if (stream != null &&
@@ -2549,8 +2536,6 @@ class RssVideoVolume extends StatefulWidget {
   final double buttonSize;
   final double iconSize;
   final bool filled;
-  final double sliderWidth;
-  final bool showLabel;
   final VoidCallback? onInteract;
   const RssVideoVolume({
     super.key,
@@ -2558,8 +2543,6 @@ class RssVideoVolume extends StatefulWidget {
     this.buttonSize = 32,
     this.iconSize = 20,
     this.filled = false,
-    this.sliderWidth = 96,
-    this.showLabel = true,
     this.onInteract,
   });
 
@@ -2568,7 +2551,13 @@ class RssVideoVolume extends StatefulWidget {
 }
 
 class _RssVideoVolumeState extends State<RssVideoVolume> {
-  static const _labelWidth = 40.0;
+  static const _sliderLength = 180.0;
+  static const _sliderThickness = 56.0;
+  static const _panelPad = 12.0;
+  static const _panelGap = 8.0;
+
+  final _link = LayerLink();
+  final _panel = OverlayPortalController();
   double? _dragValue;
 
   @override
@@ -2596,99 +2585,156 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     return Icons.volume_up;
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void _togglePanel() {
+    widget.onInteract?.call();
+    if (_panel.isShowing) {
+      _panel.hide();
+    } else {
+      _panel.show();
+    }
+  }
+
+  void _hidePanel() {
+    if (_panel.isShowing) _panel.hide();
+  }
+
+  void _dragStart(double v) {
+    widget.onInteract?.call();
+    setState(() => _dragValue = v);
+  }
+
+  void _dragUpdate(double v) {
+    widget.onInteract?.call();
+    setState(() => _dragValue = v);
+    widget.session.setVolume(v);
+  }
+
+  void _dragEnd(double v) {
+    widget.onInteract?.call();
+    widget.session.setVolume(v);
+    setState(() => _dragValue = null);
+  }
+
+  Widget _buildPanel(BuildContext overlayContext) {
     final value = (_dragValue ?? videoVolumeNotifier.value).clamp(0.0, _max);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          label: '音量',
-          button: true,
-          child: MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              onTap: widget.session.toggleMute,
-              child: widget.filled
-                  ? Container(
-                      width: widget.buttonSize,
-                      height: widget.buttonSize,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        _icon,
-                        color: Colors.white,
-                        size: widget.iconSize,
-                      ),
-                    )
-                  : SizedBox(
-                      width: widget.buttonSize,
-                      height: widget.buttonSize,
-                      child: Icon(
-                        _icon,
-                        color: Colors.white,
-                        size: widget.iconSize,
+    return TapRegion(
+      groupId: this,
+      onTapOutside: (_) => _hidePanel(),
+      child: CompositedTransformFollower(
+        link: _link,
+        targetAnchor: Alignment.topCenter,
+        followerAnchor: Alignment.bottomCenter,
+        offset: const Offset(0, -_panelGap),
+        child: Listener(
+          onPointerDown: (_) => widget.onInteract?.call(),
+          onPointerMove: (_) => widget.onInteract?.call(),
+          child: Container(
+            key: const Key('rss-video-volume-panel'),
+            padding: const EdgeInsets.all(_panelPad),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${(value * 100).round()}%',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: RotatedBox(
+                    quarterTurns: 3,
+                    child: SizedBox(
+                      width: _sliderLength,
+                      height: _sliderThickness,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: SliderTheme(
+                          data: SliderThemeData(
+                            trackHeight: 6,
+                            activeTrackColor: Colors.white,
+                            inactiveTrackColor: Colors.white24,
+                            thumbColor: Colors.white,
+                            overlayColor: Colors.white12,
+                            thumbShape: const RoundSliderThumbShape(
+                              enabledThumbRadius: 9,
+                            ),
+                            overlayShape: const RoundSliderOverlayShape(
+                              overlayRadius: 18,
+                            ),
+                          ),
+                          child: Slider(
+                            value: value,
+                            max: _max,
+                            onChangeStart: _dragStart,
+                            onChanged: _dragUpdate,
+                            onChangeEnd: _dragEnd,
+                          ),
+                        ),
                       ),
                     ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => widget.onInteract?.call(),
-          onHover: (_) => widget.onInteract?.call(),
-          child: SizedBox(
-            width: widget.sliderWidth,
-            child: Material(
-              type: MaterialType.transparency,
-              child: SliderTheme(
-                data: SliderThemeData(
-                  trackHeight: 3,
-                  activeTrackColor: Colors.white,
-                  inactiveTrackColor: Colors.white24,
-                  thumbColor: Colors.white,
-                  overlayColor: Colors.white12,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 6,
-                  ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 12,
-                  ),
-                ),
-                child: Slider(
-                  value: value,
-                  max: _max,
-                  onChangeStart: (v) {
-                    widget.onInteract?.call();
-                    setState(() => _dragValue = v);
-                  },
-                  onChanged: (v) {
-                    widget.onInteract?.call();
-                    setState(() => _dragValue = v);
-                    widget.session.setVolume(v);
-                  },
-                  onChangeEnd: (v) {
-                    widget.onInteract?.call();
-                    widget.session.setVolume(v);
-                    setState(() => _dragValue = null);
-                  },
-                ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TapRegion(
+      groupId: this,
+      onTapOutside: (_) => _hidePanel(),
+      child: CompositedTransformTarget(
+        link: _link,
+        child: OverlayPortal(
+          controller: _panel,
+          overlayChildBuilder: _buildPanel,
+          child: Semantics(
+            label: '音量',
+            button: true,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: _togglePanel,
+                child: widget.filled
+                    ? Container(
+                        width: widget.buttonSize,
+                        height: widget.buttonSize,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          _icon,
+                          color: Colors.white,
+                          size: widget.iconSize,
+                        ),
+                      )
+                    : SizedBox(
+                        width: widget.buttonSize,
+                        height: widget.buttonSize,
+                        child: Icon(
+                          _icon,
+                          color: Colors.white,
+                          size: widget.iconSize,
+                        ),
+                      ),
               ),
             ),
           ),
         ),
-        if (widget.showLabel)
-          SizedBox(
-            width: _labelWidth,
-            child: Text(
-              '${(value * 100).round()}%',
-              textAlign: TextAlign.right,
-              style: const TextStyle(color: Colors.white, fontSize: 11),
-            ),
-          ),
-      ],
+      ),
     );
   }
 }

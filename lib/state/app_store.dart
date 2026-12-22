@@ -92,7 +92,6 @@ class AppStore extends ChangeNotifier {
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
-  static const videoLastVolumeKey = 'video.lastVolume';
   static const videoAuthorVolumesKey = AuthorVolumeSync.volumesKey;
   static const videoAuthorVolumesAtKey = AuthorVolumeSync.stampsKey;
   static const videoFeedVolumesKey = AuthorVolumeSync.feedVolumesKey;
@@ -175,8 +174,6 @@ class AppStore extends ChangeNotifier {
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
   double videoVolume = 1;
-  double _videoLastVolume = 1;
-  double get videoLastVolume => _videoLastVolume;
   Map<String, double> authorVolumes = {};
   Map<String, int> authorVolumesAt = {};
   Map<String, double> feedVolumes = {};
@@ -376,13 +373,6 @@ class AppStore extends ChangeNotifier {
       videoVolumeMax,
       1,
     );
-    _videoLastVolume = _clampScale(
-      double.tryParse(await db.readSetting(videoLastVolumeKey) ?? ''),
-      0,
-      videoVolumeMax,
-      1,
-    );
-    if (_videoLastVolume <= 0) _videoLastVolume = 1;
     authorVolumes = AuthorVolumeSync.decodeVolumes(
       await db.readSetting(videoAuthorVolumesKey),
     ).map((k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)));
@@ -1807,11 +1797,8 @@ class AppStore extends ChangeNotifier {
   }) async {
     final v = volume.isNaN ? 1.0 : volume.clamp(0.0, videoVolumeMax);
     videoVolume = v;
+    videoVolumeNotifier.value = v;
     await db.writeSetting(videoVolumeKey, '$v');
-    if (v > 0 && v != _videoLastVolume) {
-      _videoLastVolume = v;
-      await db.writeSetting(videoLastVolumeKey, '$v');
-    }
     final at = DateTime.now().millisecondsSinceEpoch;
     if (author != null && author.isNotEmpty && v > 0) {
       authorVolumes[author] = v;
@@ -1824,7 +1811,6 @@ class AppStore extends ChangeNotifier {
       await db.writeSetting(videoFeedVolumesKey, jsonEncode(feedVolumes));
       await db.writeSetting(videoFeedVolumesAtKey, jsonEncode(feedVolumesAt));
     }
-    videoVolumeNotifier.value = v;
   }
 
   Future<void> applySyncedAuthorVolumes(
