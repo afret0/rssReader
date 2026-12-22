@@ -2838,6 +2838,112 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('pausing a stalled video shows play in the bar and center', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      fakePlatform.stall(1);
+      await tester.pump();
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      fakePlatform.pausedIds.clear();
+      await tester.tap(find.byType(VideoPlayer), warnIfMissed: false);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(find.byIcon(Icons.pause), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsNWidgets(2));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('pausing a stalled fullscreen video shows play in both bars', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      fakePlatform.stall(1);
+      await tester.pump();
+      final pauseInPage = find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byIcon(Icons.pause),
+      );
+      expect(pauseInPage, findsOneWidget);
+      fakePlatform.pausedIds.clear();
+      await tester.tap(pauseInPage);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byIcon(Icons.pause),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byIcon(Icons.play_arrow),
+        ),
+        findsNWidgets(2),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('playback error keeps the picture and tap resumes where it was', (
       tester,
     ) async {

@@ -573,6 +573,7 @@ class VideoSession extends ChangeNotifier {
     if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
+      notifyListeners();
       unawaited(pauseVideoNow(c));
     } else {
       _adoptVolume();
@@ -584,6 +585,7 @@ class VideoSession extends ChangeNotifier {
         ended = false;
         unawaited(seekVideoNow(c, Duration.zero));
       }
+      notifyListeners();
       unawaited(playVideoNow(c));
     }
   }
