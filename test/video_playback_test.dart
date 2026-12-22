@@ -2390,6 +2390,37 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('boot seeds controller volume before the initialized auto-apply', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.setVideoVolume(0.38, feedServerId: 7);
+      videoGainApplierOverride = (c, gain) async {};
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.volumes, contains((1, 0.38)));
+      expect(fakePlatform.volumes.where((e) => e.$2 == 1.0), isEmpty);
+      videoGainApplierOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('volume changed in the window applies inline on close', (
       tester,
     ) async {

@@ -477,6 +477,10 @@ class VideoSession extends ChangeNotifier {
               Uri.parse(stream.url),
               httpHeaders: stream.headers,
             );
+      final seed = _startVolume;
+      next.value = next.value.copyWith(
+        volume: videoGainSupported ? seed : seed.clamp(0.0, 1.0),
+      );
       try {
         await next.initialize().timeout(initTimeout);
         try {
