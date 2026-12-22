@@ -64,6 +64,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
 | `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
 | `rfi_backfill.py` / `rfi_backfill.log` / `rfi_backfill_ids.txt` | RFI 239 号源存量全文回填脚本、日志与已更新 id 清单（2026-12-09 一次性跑完：66/66 更新，ids 供抬 changed_at 用） |
+| `fulltext_first.py` / `.sql` / `.log` | 全文优先政策落地（2026-12-22 一次性）：文本源试抓→开 crawler→存量回填，见「全文优先」节 |
 | `author_fill_trigger.sql` | entries 行级触发器（2026-12-18）：入库 author 空/RSSHub 占位邮箱时就地补订阅标题，新源零窗口；restore_config.sh 导入三表后重放（见「作者兜底」小节） |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
@@ -266,7 +267,19 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - 换源步骤（2026-12-08 已对 167 执行，30 条）：`PUT /v1/feeds/<id>` 改 feed_url（201）→ `PUT /v1/feeds/<id>/refresh?force=true`（force 绕过 HTTP 缓存并强制重处理存量条目；条目 guid=watch 链接、换源 URL 不变 → 无 sspai 坑①的重复条目）→ `UPDATE entries SET changed_at=now() WHERE feed_id=<id>`（原位更新内容不抬 changed_at，同 sspai 坑②）。设备增量同步自动带回。
 - **2026-12-08 补**：161/162/163/164/166 五源同步骤换 embed=0 + force 刷新 + 抬 changed_at（141 条全带缩略图）。App 1.0.85 起 `parseHtmlBlocks` 识别 YouTube iframe（nocookie/embed/watch/shorts/youtu.be）转视频卡：同 id 相邻双 iframe（Miniflux 自带 + RSSHub）去重、紧邻缩略图并入 poster；YouTube 不做就地播放（`playable=false`），点卡走既有不可播出口 openRssLink 开 watch 原页。此后即使漏配 embed=0 的 YouTube 源也显示视频卡而非空白。
 
-### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例）
+### 全文优先：文本源默认抓原页全文（2026-12-22 用户拍板「不优先使用源提供的 rss，它们老是拿不全内容」）
+
+起因：纽约时报中文网官方 RSS（160 号源 `https://cn.nytimes.com/rss/`）入库只有 170~230 字导语+头图，原页才有全文；此前摘要源都是事后逐源开 crawler 修（210/239/240/241/242），用户拍板改默认政策，两问确认：**文本源开 crawler（媒体源保留 feed 正文）+ 存量回填**。
+
+- **政策**：不信任 feed 自带正文。文本源默认 `crawler:true`，Miniflux 入库时抓原页替换 feed 内容，所有设备首拉即全文；feed 内容只作抓取失败兜底。**媒体源不开**：`/weibo/`、`/bilibili/`、`/douyin/`、`/youtube/`、`/twitter/` 路由与 bili_doc 自制 feed——feed 正文本身就是全文+视频卡（签名直链/多图补丁），抓原页会丢视频或需登录。
+- **新接文本源接入流程**：先试抓 3 条取最长 `GET /v1/entries/<id>/fetch-content`（**不带 update_content 只刮不落库**；单条采样会撞真短文章误判，214 先例），纯文本 ≥300 且不劣于旧才 `PUT /v1/feeds/<id> {"crawler":true}`（201）；劣化/需登录/JS 壳/路由自带全文的源跳过并记原因。接入即回填存量：逐条 `fetch-content?update_content=true`，新纯文本 ≥300 且 > 旧才写（防 readability 空结果覆盖，fulltext_backfill 先例），完成后 `UPDATE entries SET changed_at=now() WHERE id IN (...)` 让设备增量重拉（原位更新不抬 changed_at 坑同 sspai 坑②）。**列表 API 默认不返回 content 字段**，量旧文长度必须逐条 `GET /v1/entries/<id>`（第一轮脚本因此旧长恒 0/1 误判）。
+- **2026-12-22 落地**（`fulltext_first.py` + 纠偏 `fulltext_first2.py`，docker python:3-alpine、flock 单飞、源间/源内并发 3，`.sql` 抬 changed_at 经 psql 应用）：
+  - **开 crawler + 回填**：160 纽约时报（59/60，截图文 9869 由 170 字摘要→1251 字全文）、211 Bing 壁纸、234/235 IT之家小米/小米汽车、233 IT之家最新、217 秋水逸冰、212 小众软件（18 条更长才写，42 条原 feed 已全文不动）。
+  - **保留 feed 正文（跳过/回退）**：230 少数派本周看什么（原页 JS 壳，第一轮误开后第二轮回退）、237 NHK（路由 api.nhkworld.jp 自带全文，原页反而空壳）、214 煎蛋热榜（原页聚合列表仅 99 字）、216 知乎日报（feedburner 空源）、1 Twitter（媒体源排除）。
+  - 脚本坑：已开 crawler 的源不能再走「试抓 vs 旧」闸（新==旧会误判劣化回退），直接回填；批量 fetch 偶发全失败先单条探针复测再下结论（233 第二轮 60 连败、单探全过）。
+- 逐源精修先例仍有效：readability 选块劣化的源配 `scraper_rules`（239 RFI 先例）、跨域 302 聚合源走 `fulltext_fallback.py`（rules 跨域不生效坑见下节）；bbc_trim 安全网照旧。App「获取全文」按钮仍作人工兜底（窗口外旧文/漏配源）。
+
+### WordPress 摘要 feed：开 per-feed 抓取原文（2026-12-07，搬瓦工 210 号源先例；2026-12-22 起全文优先政策的逐源先例）
 
 `https://www.bandwagonhost.net/feed`（Bandwagonhost中文网，210 号源）的 `<description>` 只给正文开头 + `[…]` + 「最先出现在…」footer，无 `content:encoded`——WordPress 摘要 feed，客户端只能看到摘要。根治 = 给该源开 Miniflux 抓取原文（crawler，服务器 readability 抓原页，此后新文自动全文、所有设备生效）：
 
