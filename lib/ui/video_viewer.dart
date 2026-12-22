@@ -25,6 +25,7 @@ import 'video_volume.dart';
 
 const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
+const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
 
 VideoPlayerController? _activeInlineController;
@@ -879,12 +880,14 @@ class _VideoBlockState extends State<VideoBlock>
       }
       if (!mounted) return;
       _resetAutoRetry();
+      _lastBootFailAt = null;
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();
     } catch (e) {
       if (!mounted) return;
       _bootFailed = true;
+      _lastBootFailAt = clock.now();
       final gone = e is VideoResolveException && e.sourceGone;
       if (gone) unawaited(store.markVideoGone(_videoKey));
       setState(() {});
@@ -1114,15 +1117,50 @@ class _VideoBlockState extends State<VideoBlock>
     });
   }
 
+  String? _lastAutoplaySkip;
+  DateTime? _lastBootFailAt;
+
+  bool get _retryCooldownElapsed =>
+      _lastBootFailAt != null &&
+      clock.now().difference(_lastBootFailAt!) >= videoAutoplayRetryCooldown;
+
+  void _skipAutoplay(String reason) {
+    if (_lastAutoplaySkip == reason) return;
+    _lastAutoplaySkip = reason;
+    debugPrint('skip, 自动播放未触发, id: ${ref.id}, 判定: $reason');
+  }
+
   void _maybeAutoplay() {
-    if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
-    if (!widget.active) return;
-    if (!TickerMode.valuesOf(context).enabled) return;
-    if (_session.starting || _session.preloading || _session.switching) return;
+    if (!mounted || _lent || !store.videoAutoplay || !_playableHere) {
+      _skipAutoplay(
+        '入口: autoplay=${store.videoAutoplay}, playable=$_playableHere, '
+        'lent=$_lent, mounted=$mounted',
+      );
+      return;
+    }
+    if (!widget.active) {
+      _skipAutoplay('active=false');
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) {
+      _skipAutoplay('tickermode=false');
+      return;
+    }
+    if (_session.starting || _session.preloading || _session.switching) {
+      _skipAutoplay(
+        '在途: starting=${_session.starting}, preloading=${_session.preloading}, '
+        'switching=${_session.switching}',
+      );
+      return;
+    }
     final c = _controller;
     final rect = _globalRect();
-    if (rect == null) return;
+    if (rect == null) {
+      _skipAutoplay('rect=null');
+      return;
+    }
     if (rect.top >= MediaQuery.sizeOf(context).height) {
+      _skipAutoplay('屏外下: top=${rect.top}, 屏高=${MediaQuery.sizeOf(context).height}');
       _bootFailed = false;
       _preloadFailed = false;
       _resetAutoRetry();
@@ -1130,6 +1168,7 @@ class _VideoBlockState extends State<VideoBlock>
     }
     final visible = _visibleRect();
     if (!rect.overlaps(visible)) {
+      _skipAutoplay('不相交: rect=$rect, visible=$visible');
       _silenceIfAudible();
       _bootFailed = false;
       _preloadFailed = false;
@@ -1137,13 +1176,23 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_session.hasError) {
+      if (_retryCooldownElapsed) _resetAutoRetry();
+      _skipAutoplay('hasError 重试=$_autoRetries');
       _scheduleAutoRetry();
       return;
     }
-    if (c == null && store.isVideoGone(_videoKey)) return;
-    if (c == null && _bootFailed) {
-      _scheduleAutoRetry();
+    if (c == null && store.isVideoGone(_videoKey)) {
+      _skipAutoplay('已删除标记');
       return;
+    }
+    if (c == null && _bootFailed) {
+      if (!_retryCooldownElapsed) {
+        _skipAutoplay('bootFailed 重试=$_autoRetries/$videoAutoplayRetryLimit');
+        _scheduleAutoRetry();
+        return;
+      }
+      _bootFailed = false;
+      _resetAutoRetry();
     }
     if (c != null &&
         (!c.value.isInitialized ||
@@ -1153,10 +1202,23 @@ class _VideoBlockState extends State<VideoBlock>
             _session.ended ||
             _session.userPaused ||
             c.value.position >= c.value.duration)) {
+      _skipAutoplay(
+        '控制器态: init=${c.value.isInitialized}, playing=${c.value.isPlaying}, '
+        'buffering=${c.value.isBuffering}, completed=${c.value.isCompleted}, '
+        'ended=${_session.ended}, userPaused=${_session.userPaused}, '
+        'atEnd=${c.value.position >= c.value.duration}',
+      );
       return;
     }
     final inter = rect.intersect(visible);
-    if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
+    if (inter.width * inter.height < rect.width * rect.height * 0.5) {
+      _skipAutoplay(
+        '可见不足50%: inter=${inter.width}x${inter.height}, '
+        'rect=${rect.width}x${rect.height}, visible=$visible',
+      );
+      return;
+    }
+    _lastAutoplaySkip = null;
     if (c == null) {
       setState(() => _session.starting = true);
       unawaited(_boot(silent: true));

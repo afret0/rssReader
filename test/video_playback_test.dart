@@ -5457,6 +5457,64 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('silent autoplay failure self-heals after the cooldown', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var fail = true;
+      var attempts = 0;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.host == 'm.weibo.cn') attempts++;
+          return fail ? http.Response('', 500) : _json(_weiboOk);
+        }),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 1);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 2);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3);
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      fail = false;
+      store.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3, reason: 'cooldown not elapsed yet');
+      await tester.pump(const Duration(seconds: 11));
+      store.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 4);
+      expect(fakePlatform.playedIds, contains(1));
+      expect(find.text('视频加载失败'), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('play and replay route through lock-bypass bridges', (
       tester,
     ) async {
