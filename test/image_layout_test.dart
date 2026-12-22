@@ -2554,6 +2554,76 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('gallery paging arrows page images and gray out at the edges', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/garrow.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga0'),
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga1'),
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga2'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1/3'), findsOneWidget);
+    final left = find.byIcon(Icons.chevron_left);
+    final right = find.byIcon(Icons.chevron_right);
+    expect(left, findsOneWidget);
+    expect(right, findsOneWidget);
+    final leftHit = find
+        .ancestor(of: left, matching: find.byType(GestureDetector))
+        .first;
+    expect(tester.getSize(leftHit), const Size(56, 56));
+    expect(
+      tester
+          .widget<Opacity>(
+            find.ancestor(of: left, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      0.35,
+    );
+    await tester.tapAt(tester.getCenter(left));
+    await tester.pumpAndSettle();
+    expect(find.text('1/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+
+    final rightSpot = tester.getCenter(right);
+    await tester.tapAt(rightSpot + const Offset(25, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(rightSpot);
+    await tester.pumpAndSettle();
+    expect(find.text('3/3'), findsOneWidget);
+    expect(
+      tester
+          .widget<Opacity>(
+            find.ancestor(of: right, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      0.35,
+    );
+    await tester.tapAt(rightSpot);
+    await tester.pumpAndSettle();
+    expect(find.text('3/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(tester.getCenter(left));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery trackpad pinch does not page or close', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     final png = await _png(tester, 200, 100);
