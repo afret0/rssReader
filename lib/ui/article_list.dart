@@ -57,6 +57,22 @@ class ArticleListPane extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (store.scope.kind != ScopeKind.history)
+                  RssIconButton(
+                    key: const Key('article-list-sort'),
+                    icon: store.listAscending
+                        ? Icons.arrow_upward
+                        : Icons.arrow_downward,
+                    label: store.listAscending
+                        ? '排序：早的在前，点击改为新的在前'
+                        : '排序：新的在前，点击改为早的在前',
+                    onPressed: () async {
+                      await store.setListAscending(!store.listAscending);
+                      if (scrollController.hasClients) {
+                        scrollController.jumpTo(0);
+                      }
+                    },
+                  ),
                 if (store.refreshing)
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: RssSpacing.sm),

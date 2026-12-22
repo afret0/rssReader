@@ -67,7 +67,7 @@ Future<void> _seed(
                   : '<p>body $i</p>') +
               (i == 1 ? firstSuffix : ''),
         ),
-        publishedAt: 1000 - i,
+        publishedAt: 1000 + i,
         fetchedAt: 1,
       ),
   ]);

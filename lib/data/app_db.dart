@@ -263,6 +263,8 @@ class AppDb extends _$AppDb {
     bool starredOnly = false,
     String? queryLower,
     int? before,
+    int? after,
+    bool ascending = false,
     bool dedup = false,
   }) {
     final q = select(articles);
@@ -275,8 +277,15 @@ class AppDb extends _$AppDb {
     if (before != null) {
       q.where((t) => t.publishedAt.isSmallerThanValue(before));
     }
+    if (after != null) {
+      q.where((t) => t.publishedAt.isBiggerThanValue(after));
+    }
     q
-      ..orderBy([(t) => OrderingTerm.desc(t.publishedAt)])
+      ..orderBy([
+        (t) => ascending
+            ? OrderingTerm.asc(t.publishedAt)
+            : OrderingTerm.desc(t.publishedAt),
+      ])
       ..limit(articlePageLength);
     return q;
   }
@@ -296,6 +305,8 @@ class AppDb extends _$AppDb {
     bool starredOnly = false,
     String? queryLower,
     int? before,
+    int? after,
+    bool ascending = false,
     bool dedup = false,
   }) async {
     if (feedId != null || groupName != null) {
@@ -316,8 +327,15 @@ class AppDb extends _$AppDb {
       if (before != null) {
         joined.where(articles.publishedAt.isSmallerThanValue(before));
       }
+      if (after != null) {
+        joined.where(articles.publishedAt.isBiggerThanValue(after));
+      }
       joined
-        ..orderBy([OrderingTerm.desc(articles.publishedAt)])
+        ..orderBy([
+          ascending
+              ? OrderingTerm.asc(articles.publishedAt)
+              : OrderingTerm.desc(articles.publishedAt),
+        ])
         ..limit(articlePageLength);
       final rows = await joined.get();
       return rows
@@ -330,6 +348,8 @@ class AppDb extends _$AppDb {
       starredOnly: starredOnly,
       queryLower: queryLower,
       before: before,
+      after: after,
+      ascending: ascending,
       dedup: dedup,
     );
     final rows = await q.get();

@@ -109,6 +109,7 @@ class AppStore extends ChangeNotifier {
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
   static const dedupEnabledKey = 'dedup.enabled';
+  static const listAscendingKey = 'list.ascending';
   static const filterKeywordsKey = FilterSync.keywordsKey;
   static const filterKeywordsAtKey = FilterSync.keywordsAtKey;
   static const filterFeedKeywordsKey = FilterSync.feedKeywordsKey;
@@ -208,6 +209,7 @@ class AppStore extends ChangeNotifier {
   ViewScope scope = ViewScope.all;
   final List<ViewScope> _scopeBack = [];
   bool get canGoBackScope => _scopeBack.any((s) => s != scope);
+  bool listAscending = true;
   String query = '';
   List<ArticleWithFeed> items = [];
   final Set<String> _unreadReadStay = {};
@@ -409,6 +411,7 @@ class AppStore extends ChangeNotifier {
     imageHedgeSecondsNotifier.value = imageHedgeSeconds;
     lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
     dedupEnabled = (await db.readSetting(dedupEnabledKey)) != 'false';
+    listAscending = (await db.readSetting(listAscendingKey)) != 'false';
     filterKeywords = decodeKeywords(await db.readSetting(filterKeywordsKey));
     feedFilterKeywords =
         decodeFeedKeywords(await db.readSetting(filterFeedKeywordsKey));
@@ -668,6 +671,19 @@ class AppStore extends ChangeNotifier {
       ? (historyViewedAt[e.article.id] ?? e.article.publishedAt)
       : e.article.publishedAt;
 
+  int _compareArticles(ArticleWithFeed a, ArticleWithFeed b) => listAscending
+      ? a.article.publishedAt.compareTo(b.article.publishedAt)
+      : b.article.publishedAt.compareTo(a.article.publishedAt);
+
+  Future<void> setListAscending(bool ascending) async {
+    if (listAscending == ascending) return;
+    listAscending = ascending;
+    await db.writeSetting(listAscendingKey, '$ascending');
+    _unreadQueryCursor = null;
+    await reloadArticles();
+    _safeNotify();
+  }
+
   void _touchUnreadStay(String id) {
     if (scope.kind != ScopeKind.unread) return;
     _unreadReadStay
@@ -705,7 +721,7 @@ class AppStore extends ChangeNotifier {
     var more = false;
     for (var p = 0; p < pages; p++) {
       final page = await _fetchPage(
-        before: cursor,
+        cursor: cursor,
         viewedOut: viewed,
         orphansOut: orphans,
       );
@@ -749,9 +765,7 @@ class AppStore extends ChangeNotifier {
       if (kept.isNotEmpty) {
         collected
           ..addAll(kept)
-          ..sort(
-            (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
-          );
+          ..sort(_compareArticles);
       }
       _unreadQueryCursor = queryCursor;
     } else {
@@ -772,13 +786,13 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<List<ArticleWithFeed>> _fetchPage({
-    int? before,
+    int? cursor,
     Map<String, int>? viewedOut,
     Set<String>? orphansOut,
   }) {
     if (scope.kind == ScopeKind.history) {
       return _historyPage(
-        before: before,
+        cursor: cursor,
         viewedOut: viewedOut,
         orphansOut: orphansOut,
       );
@@ -789,19 +803,21 @@ class AppStore extends ChangeNotifier {
       unreadOnly: scope.kind == ScopeKind.unread,
       starredOnly: scope.kind == ScopeKind.starred,
       queryLower: query.isEmpty ? null : query,
-      before: before,
+      before: listAscending ? null : cursor,
+      after: listAscending ? cursor : null,
+      ascending: listAscending,
       dedup: dedupEnabled,
     );
   }
 
   Future<List<ArticleWithFeed>> _historyPage({
-    int? before,
+    int? cursor,
     Map<String, int>? viewedOut,
     Set<String>? orphansOut,
   }) async {
     final rows = await db.historyPage(
       queryLower: query.isEmpty ? null : query,
-      before: before,
+      before: cursor,
     );
     if (rows.isEmpty) return [];
     final articleRows = await (db.select(db.articles)
@@ -877,7 +893,7 @@ class AppStore extends ChangeNotifier {
     final viewed = <String, int>{};
     final orphans = <String>{};
     final page = await _fetchPage(
-      before: scope.kind == ScopeKind.unread
+      cursor: scope.kind == ScopeKind.unread
           ? _unreadQueryCursor
           : (items.isEmpty ? null : _cursorOf(items.last)),
       viewedOut: viewed,
@@ -886,9 +902,7 @@ class AppStore extends ChangeNotifier {
     if (seq == _pageSeq) {
       items = [...items, ...page];
       if (scope.kind == ScopeKind.unread) {
-        items.sort(
-          (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
-        );
+        items.sort(_compareArticles);
         if (page.isNotEmpty) {
           _unreadQueryCursor = page.last.article.publishedAt;
         }

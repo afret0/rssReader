@@ -2186,7 +2186,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>next article</p>'),
-        publishedAt: 0,
+        publishedAt: 2,
         fetchedAt: 1,
       ),
     ]);
@@ -2235,7 +2235,7 @@ void main() {
         feedId: 'f1',
         title: 'T0',
         contentHtml: const Value('<p>previous article</p>'),
-        publishedAt: 2,
+        publishedAt: 0,
         fetchedAt: 1,
       ),
     ]);
@@ -2279,7 +2279,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>next article</p>'),
-        publishedAt: 0,
+        publishedAt: 2,
         fetchedAt: 1,
       ),
     ]);

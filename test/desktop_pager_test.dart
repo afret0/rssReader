@@ -39,7 +39,7 @@ Future<void> _seed(AppStore store) async {
         feedId: 'f1',
         title: 'T$i',
         contentHtml: Value('<p>body $i</p>'),
-        publishedAt: 1000 - i,
+        publishedAt: 1000 + i,
         fetchedAt: 1,
       ),
   ]);
@@ -436,7 +436,7 @@ void main() {
           '<img src="https://x.example/b.jpg"/>'
           '${List.generate(30, (i) => '<p>body $i</p>').join()}',
         ),
-        publishedAt: 999,
+        publishedAt: 998,
         fetchedAt: 1,
       ),
       ArticlesCompanion.insert(
@@ -444,7 +444,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>body 2</p>'),
-        publishedAt: 998,
+        publishedAt: 999,
         fetchedAt: 1,
       ),
     ]);
