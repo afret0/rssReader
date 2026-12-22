@@ -621,6 +621,72 @@ void main() {
       ]));
     });
 
+    test('douyin plays a ready later line without waiting a dead earlier line',
+        () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('file_id=slow') || u.contains('slowcdn')) {
+          if (req.url.host == 'www.douyin.com') {
+            return http.Response('', 302, headers: {
+              'location': 'https://slowcdn.example/v.mp4',
+            });
+          }
+          await Future<void>.delayed(const Duration(seconds: 2));
+          return http.Response('', 206);
+        }
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://fastcdn.example/v.mp4',
+          });
+        }
+        return http.Response('', 206);
+      }));
+      final sw = Stopwatch()..start();
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=slow',
+          streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=fast'],
+        ),
+      );
+      expect(stream.url, 'https://fastcdn.example/v.mp4');
+      expect(sw.elapsedMilliseconds, lessThan(1500));
+    });
+
+    test('douyin grace window keeps feed order when earlier line lands soon',
+        () async {
+      final resolver = VideoResolver(MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('file_id=slow') || u.contains('slowcdn')) {
+          if (req.url.host == 'www.douyin.com') {
+            return http.Response('', 302, headers: {
+              'location': 'https://slowcdn.example/v.mp4',
+            });
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          return http.Response('', 206);
+        }
+        if (req.url.host == 'www.douyin.com') {
+          return http.Response('', 302, headers: {
+            'location': 'https://fastcdn.example/v.mp4',
+          });
+        }
+        return http.Response('', 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=slow',
+          streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=fast'],
+        ),
+      );
+      expect(stream.url, 'https://slowcdn.example/v.mp4');
+    });
+
     test('douyin skips video-only dash lines and keeps audio backups',
         () async {
       final seen = <String>[];

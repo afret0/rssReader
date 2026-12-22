@@ -258,6 +258,7 @@ class VideoResolver {
   static const douyinProbeTimeout = Duration(seconds: 5);
   static const douyinProbeMaxHops = 5;
   static const douyinProbePasses = 2;
+  static const douyinProbeGrace = Duration(milliseconds: 300);
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -296,36 +297,82 @@ class VideoResolver {
     for (var pass = 0; pass < douyinProbePasses; pass++) {
       goneCount = 0;
       failures.clear();
+      final results =
+          List<({String? url, String? err, int? size})?>.filled(lines.length, null);
+      final settled = [for (var i = 0; i < lines.length; i++) Completer<void>()];
+      final anySuccess = Completer<void>();
+      final allDone = Completer<void>();
+      var firstSuccessIndex = -1;
+      var settledCount = 0;
       final probes = [
-        for (final url in lines) _probeDouyinLine(url, headers),
+        for (var i = 0; i < lines.length; i++)
+          _probeDouyinLine(lines[i], headers).then((r) {
+            results[i] = r;
+            settledCount++;
+            settled[i].complete();
+            if (r.url != null && !anySuccess.isCompleted) {
+              firstSuccessIndex = i;
+              anySuccess.complete();
+            }
+            if (settledCount == lines.length && !allDone.isCompleted) {
+              allDone.complete();
+            }
+            return r;
+          }),
       ];
-      for (var i = 0; i < lines.length; i++) {
-        final r = await probes[i];
-        if (r.err == 'play 404') goneCount++;
-        final verified = r.url;
-        if (verified != null) {
-          debugPrint(
-            'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
-            'pass: $pass, cdn: ${Uri.parse(verified).host}, '
-            'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
-          );
-          return VideoStream(
-            url: verified,
-            headers: headers,
-            cache: VideoCacheSpec(
-              videoKey: '${ref.provider.name}:${ref.id}',
-              quality: 0,
-              parts: [
-                VideoCachePart(
-                  role: videoCacheRoleMedia,
-                  urls: <String>{verified, ...lines}.toList(),
-                ),
-              ],
-              headers: headers,
-              sizeBytes: r.size,
-            ),
-          );
+      Future.wait(probes);
+      await Future.any<void>([anySuccess.future, allDone.future]);
+      var pick = -1;
+      if (anySuccess.isCompleted) {
+        final earlier = [
+          for (var j = 0; j < firstSuccessIndex; j++)
+            if (results[j] == null) settled[j].future,
+        ];
+        if (earlier.isNotEmpty) {
+          await Future.any<void>([
+            Future.wait(earlier),
+            Future<void>.delayed(douyinProbeGrace),
+          ]);
         }
+        for (var j = 0; j < lines.length; j++) {
+          if (results[j]?.url != null) {
+            pick = j;
+            break;
+          }
+        }
+      }
+      if (pick >= 0) {
+        final r = results[pick]!;
+        for (var j = 0; j < pick; j++) {
+          final e = results[j];
+          failures.add(e == null ? 'line$j 宽限内未就绪' : 'line$j ${e.err}');
+        }
+        final verified = r.url!;
+        debugPrint(
+          'done, 抖音探测选中线路, line: $pick, count: ${lines.length}, '
+          'pass: $pass, cdn: ${Uri.parse(verified).host}, '
+          'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
+        );
+        return VideoStream(
+          url: verified,
+          headers: headers,
+          cache: VideoCacheSpec(
+            videoKey: '${ref.provider.name}:${ref.id}',
+            quality: 0,
+            parts: [
+              VideoCachePart(
+                role: videoCacheRoleMedia,
+                urls: <String>{verified, ...lines}.toList(),
+              ),
+            ],
+            headers: headers,
+            sizeBytes: r.size,
+          ),
+        );
+      }
+      for (var i = 0; i < lines.length; i++) {
+        final r = results[i]!;
+        if (r.err == 'play 404') goneCount++;
         failures.add('line$i ${r.err}');
       }
       if (goneCount == lines.length) break;
