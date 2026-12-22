@@ -2555,9 +2555,13 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
   static const _sliderThickness = 56.0;
   static const _panelPad = 12.0;
   static const _panelGap = 8.0;
+  static const _labelHeight = 18.0;
+  static const _panelWidth = _sliderThickness + _panelPad * 2;
+  static const _panelHeight = _panelPad * 2 + _labelHeight + 4 + _sliderLength;
 
-  final _link = LayerLink();
+  final _buttonKey = GlobalKey();
   final _panel = OverlayPortalController();
+  Offset _panelTopLeft = Offset.zero;
   double? _dragValue;
 
   @override
@@ -2589,9 +2593,25 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     widget.onInteract?.call();
     if (_panel.isShowing) {
       _panel.hide();
-    } else {
-      _panel.show();
+      return;
     }
+    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    final screen = MediaQuery.of(context).size;
+    if (box != null && box.hasSize) {
+      final g = box.localToGlobal(Offset.zero);
+      final left = (g.dx + box.size.width / 2 - _panelWidth / 2)
+          .clamp(0.0, math.max(0.0, screen.width - _panelWidth))
+          .toDouble();
+      final above = g.dy - _panelGap - _panelHeight;
+      final top = above >= 0
+          ? above
+          : math.min(
+              g.dy + box.size.height + _panelGap,
+              math.max(0.0, screen.height - _panelHeight),
+            );
+      _panelTopLeft = Offset(left, top);
+    }
+    _panel.show();
   }
 
   void _hidePanel() {
@@ -2617,14 +2637,12 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
 
   Widget _buildPanel(BuildContext overlayContext) {
     final value = (_dragValue ?? videoVolumeNotifier.value).clamp(0.0, _max);
-    return TapRegion(
-      groupId: this,
-      onTapOutside: (_) => _hidePanel(),
-      child: CompositedTransformFollower(
-        link: _link,
-        targetAnchor: Alignment.topCenter,
-        followerAnchor: Alignment.bottomCenter,
-        offset: const Offset(0, -_panelGap),
+    return Positioned(
+      left: _panelTopLeft.dx,
+      top: _panelTopLeft.dy,
+      child: TapRegion(
+        groupId: this,
+        onTapOutside: (_) => _hidePanel(),
         child: Listener(
           onPointerDown: (_) => widget.onInteract?.call(),
           onPointerMove: (_) => widget.onInteract?.call(),
@@ -2638,12 +2656,15 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  '${(value * 100).round()}%',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                SizedBox(
+                  height: _labelHeight,
+                  child: Text(
+                    '${(value * 100).round()}%',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -2695,42 +2716,40 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     return TapRegion(
       groupId: this,
       onTapOutside: (_) => _hidePanel(),
-      child: CompositedTransformTarget(
-        link: _link,
-        child: OverlayPortal(
-          controller: _panel,
-          overlayChildBuilder: _buildPanel,
-          child: Semantics(
-            label: '音量',
-            button: true,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: _togglePanel,
-                child: widget.filled
-                    ? Container(
-                        width: widget.buttonSize,
-                        height: widget.buttonSize,
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.45),
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          _icon,
-                          color: Colors.white,
-                          size: widget.iconSize,
-                        ),
-                      )
-                    : SizedBox(
-                        width: widget.buttonSize,
-                        height: widget.buttonSize,
-                        child: Icon(
-                          _icon,
-                          color: Colors.white,
-                          size: widget.iconSize,
-                        ),
+      child: OverlayPortal(
+        controller: _panel,
+        overlayChildBuilder: _buildPanel,
+        child: Semantics(
+          key: _buttonKey,
+          label: '音量',
+          button: true,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: _togglePanel,
+              child: widget.filled
+                  ? Container(
+                      width: widget.buttonSize,
+                      height: widget.buttonSize,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.45),
+                        shape: BoxShape.circle,
                       ),
-              ),
+                      child: Icon(
+                        _icon,
+                        color: Colors.white,
+                        size: widget.iconSize,
+                      ),
+                    )
+                  : SizedBox(
+                      width: widget.buttonSize,
+                      height: widget.buttonSize,
+                      child: Icon(
+                        _icon,
+                        color: Colors.white,
+                        size: widget.iconSize,
+                      ),
+                    ),
             ),
           ),
         ),

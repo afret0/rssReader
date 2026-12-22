@@ -14,6 +14,7 @@ import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/history_sync_state.dart';
+import 'package:rss_reader/video_gain.dart';
 
 import 'fake_miniflux_server.dart';
 
@@ -1145,16 +1146,16 @@ void main() {
     bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
         jsonEncode({
       'v': 1,
-      'a': {'A': {'g': 2.5, 't': now + 1}},
+      'a': {'A': {'g': 1.5, 't': now + 1}},
       'device': 'dev-b',
     });
     await state.syncNow(httpClient: bucket.s3Client());
-    expect(appliedV, {'A': 2.5});
+    expect(appliedV, {'A': 1.5});
     expect(
       AuthorVolumeSync.decodeVolumes(
         await db.readSetting(AuthorVolumeSync.volumesKey),
       ),
-      {'A': 2.5},
+      {'A': 1.5},
     );
     state.dispose();
     await db.close();
@@ -1167,9 +1168,9 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store.init();
-    await store.setVideoVolume(2.5, author: 'A');
+    await store.setVideoVolume(1.5, author: 'A');
     await store.setVideoVolume(0, author: 'A');
-    expect(store.authorVolume('A'), 2.5);
+    expect(store.authorVolume('A'), 1.5);
     await store.setVideoVolume(1.5);
     expect(store.authorVolumes.keys, ['A']);
     expect(store.authorVolume(''), isNull);
@@ -1178,10 +1179,10 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store2.init();
-    expect(store2.authorVolume('A'), 2.5);
+    expect(store2.authorVolume('A'), 1.5);
     expect(store2.authorVolumesAt['A'], isNotNull);
     await store2.applySyncedAuthorVolumes({'A': 9.0}, {'A': now});
-    expect(store2.authorVolume('A'), 3.0);
+    expect(store2.authorVolume('A'), videoVolumeMax);
     store.dispose();
     store2.dispose();
     await db.close();
@@ -1191,7 +1192,7 @@ void main() {
     final db = await volDb({'A': 0.5}, {'A': now - 1000});
     await db.writeSetting(
       AuthorVolumeSync.feedVolumesKey,
-      jsonEncode({'7': 1.8}),
+      jsonEncode({'7': 1.4}),
     );
     await db.writeSetting(
       AuthorVolumeSync.feedStampsKey,
@@ -1207,7 +1208,7 @@ void main() {
     await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
     final register = volRegister(bucket);
     expect((register['a'] as Map).keys.toSet(), {'A', 'B'});
-    expect((register['f'] as Map)['7'], {'g': 1.8, 't': now - 500});
+    expect((register['f'] as Map)['7'], {'g': 1.4, 't': now - 500});
     await db.close();
   });
 
@@ -1253,13 +1254,13 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store.init();
-    await store.setVideoVolume(2.5, feedServerId: 7);
+    await store.setVideoVolume(1.5, feedServerId: 7);
     await store.setVideoVolume(0, feedServerId: 7);
-    expect(store.feedVolume(7), 2.5);
-    expect(store.rememberedVolume(feedServerId: 7), 2.5);
+    expect(store.feedVolume(7), 1.5);
+    expect(store.rememberedVolume(feedServerId: 7), 1.5);
     await store.setVideoVolume(1.4, author: 'A');
     expect(store.rememberedVolume(author: 'A', feedServerId: 7), 1.4);
-    expect(store.rememberedVolume(feedServerId: 7), 2.5);
+    expect(store.rememberedVolume(feedServerId: 7), 1.5);
     expect(store.rememberedVolume(author: 'Z', feedServerId: 9), isNull);
     expect(store.feedVolume(0), isNull);
     final store2 = AppStore(
@@ -1267,10 +1268,10 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store2.init();
-    expect(store2.feedVolume(7), 2.5);
+    expect(store2.feedVolume(7), 1.5);
     expect(store2.feedVolumesAt['7'], isNotNull);
     await store2.applySyncedFeedVolumes({'7': 9.0}, {'7': now});
-    expect(store2.feedVolume(7), 3.0);
+    expect(store2.feedVolume(7), videoVolumeMax);
     store.dispose();
     store2.dispose();
     await db.close();

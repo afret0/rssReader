@@ -3506,8 +3506,8 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(2.5, author: 'A');
-      expect(store.videoVolume, 2.5);
+      await store.setVideoVolume(1.5, author: 'A');
+      expect(store.videoVolume, 1.5);
       const ref = RssVideoRef(
         provider: VideoProvider.weibo,
         id: 'Ru4TwcDrj',
@@ -3554,16 +3554,16 @@ void main() {
       final session = VideoSession(store, ref, volumeFeedId: 7);
       await session.boot();
       expect(gains.last, 1.0);
-      session.setVolume(1.8);
+      session.setVolume(1.4);
       await tester.pump();
-      expect(gains.last, 1.8);
-      expect(store.feedVolume(7), 1.8);
+      expect(gains.last, 1.4);
+      expect(store.feedVolume(7), 1.4);
       expect(store.feedVolumesAt['7'], isNotNull);
       expect(store.authorVolumes, isEmpty);
       session.setVolume(0);
       await tester.pump();
       expect(store.videoVolume, 0);
-      expect(store.feedVolume(7), 1.8);
+      expect(store.feedVolume(7), 1.4);
       session.release();
 
       final store2 = AppStore(
@@ -3571,12 +3571,12 @@ void main() {
         httpClient: MockClient((req) async => _json(_weiboOk)),
       );
       await store2.init();
-      expect(store2.feedVolume(7), 1.8);
+      expect(store2.feedVolume(7), 1.4);
       store2.dispose();
 
       final again = VideoSession(store, ref, volumeFeedId: 7);
       await again.boot();
-      expect(gains.last, 1.8);
+      expect(gains.last, 1.4);
       again.release();
       final otherFeed = VideoSession(store, ref, volumeFeedId: 8);
       await otherFeed.boot();
@@ -3605,7 +3605,7 @@ void main() {
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
       await store.setVideoVolume(1.2, feedServerId: 7);
-      await store.setVideoVolume(2.0, author: 'A');
+      await store.setVideoVolume(1.5, author: 'A');
       const ref = RssVideoRef(
         provider: VideoProvider.weibo,
         id: 'Ru4TwcDrj',
@@ -3618,10 +3618,10 @@ void main() {
         volumeFeedId: 7,
       );
       await session.boot();
-      expect(gains.last, 2.0);
-      session.setVolume(2.4);
+      expect(gains.last, 1.5);
+      session.setVolume(1.4);
       await tester.pump();
-      expect(store.authorVolume('A'), 2.4);
+      expect(store.authorVolume('A'), 1.4);
       expect(store.feedVolume(7), 1.2);
       session.release();
       videoGainApplierOverride = null;
@@ -3931,6 +3931,19 @@ void main() {
       await tester.pump();
       expect(find.text('100%'), findsOneWidget);
 
+      final panelRect = tester.getRect(
+        find.byKey(const Key('rss-video-volume-panel')),
+      );
+      final btnRect = tester.getRect(find.byIcon(Icons.volume_up));
+      expect(panelRect.top, greaterThanOrEqualTo(0));
+      expect(panelRect.bottom, lessThanOrEqualTo(600));
+      expect(panelRect.left, greaterThanOrEqualTo(0));
+      expect(panelRect.right, lessThanOrEqualTo(800));
+      expect(
+        panelRect.bottom <= btnRect.top || panelRect.top >= btnRect.bottom,
+        isTrue,
+      );
+
       final rect = tester.getRect(find.byType(Slider));
       final up = await tester.startGesture(rect.center);
       await up.moveBy(const Offset(0, -40));
@@ -3941,7 +3954,7 @@ void main() {
       await tester.pump();
       expect(store.videoVolume, videoVolumeMax);
       expect(gains.last, videoVolumeMax);
-      expect(find.text('300%'), findsOneWidget);
+      expect(find.text('150%'), findsOneWidget);
       expect(
         await store.db.readSetting(AppStore.videoVolumeKey),
         '$videoVolumeMax',
@@ -3975,7 +3988,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(2.5, feedServerId: 7);
+      await store.setVideoVolume(1.5, feedServerId: 7);
       final session = VideoSession(
         store,
         const RssVideoRef(
@@ -3986,9 +3999,9 @@ void main() {
         volumeFeedId: 7,
       );
       await session.boot();
-      expect(gains, [2.5]);
+      expect(gains, [1.5]);
       await session.switchQuality(480);
-      expect(gains.last, 2.5);
+      expect(gains.last, 1.5);
       videoGainApplierOverride = null;
       session.release();
       store.dispose();
@@ -4010,7 +4023,7 @@ void main() {
         _weiboHtml,
         'https://weibo.com/1835110811/Ru4TwcDrj',
       );
-      await store.setVideoVolume(2.5, feedServerId: 7);
+      await store.setVideoVolume(1.5, feedServerId: 7);
       final session = VideoSession(
         store,
         const RssVideoRef(
@@ -4021,7 +4034,7 @@ void main() {
         volumeFeedId: 7,
       );
       await session.boot();
-      expect(store.videoVolume, 2.5);
+      expect(store.videoVolume, 1.5);
       expect(fakePlatform.volumes.last.$2, 1.0);
       session.release();
       store.dispose();
