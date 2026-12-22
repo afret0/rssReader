@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,13 +14,22 @@ import '../data/video_cache_engine.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import '../video_gain.dart';
+import '../window_setup.dart';
 import 'asset_resize.dart';
 import 'image_fallback.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
+import 'swipe_back_scope.dart';
 import 'theme.dart';
 import 'video_progress.dart';
+import 'video_save_as.dart';
 import 'video_volume.dart';
+import 'video_window.dart';
+
+const videoAutoplayRetryLimit = 2;
+const videoAutoplayRetryGap = Duration(seconds: 5);
+const videoAutoplayRetryCooldown = Duration(seconds: 30);
+const videoShortLoopMax = Duration(seconds: 15);
 
 VideoPlayerController? _activeInlineController;
 
@@ -38,15 +48,18 @@ class VideoSession extends ChangeNotifier {
   final AppStore store;
   final RssVideoRef ref;
   final String volumeAuthor;
+  final int volumeFeedId;
   VideoPlayerController? controller;
   VideoStream? stream;
   bool starting = false;
   bool preloading = false;
   Future<void>? _preloadRun;
-  bool headReady = false;
   bool switching = false;
   bool userPaused = false;
   bool autoPaused = false;
+  bool ended = false;
+  bool? _loopApplied;
+  bool _loopRestarted = false;
   Duration lastPosition = Duration.zero;
   Duration lastDuration = Duration.zero;
   double? lastAspect;
@@ -57,6 +70,74 @@ class VideoSession extends ChangeNotifier {
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
   static final Set<VideoSession> _sessions = {};
+  static bool _lifecycleInstalled = false;
+  static final Set<VoidCallback> _foregroundWake = {};
+
+  static void _installLifecycle() {
+    if (_lifecycleInstalled) return;
+    _lifecycleInstalled = true;
+    WidgetsBinding.instance.addObserver(_VideoBackgroundObserver());
+  }
+
+  static void registerForegroundWake(VoidCallback cb) =>
+      _foregroundWake.add(cb);
+  static void unregisterForegroundWake(VoidCallback cb) =>
+      _foregroundWake.remove(cb);
+
+  static void _pauseAllForBackground() {
+    for (final s in _sessions.toList()) {
+      s._cancelFrameRepaint();
+      final c = s.controller;
+      if (c == null || !s.mayBeAudible) continue;
+      s.autoPaused = true;
+      unawaited(pauseVideoNow(c));
+      s.notifyListeners();
+    }
+  }
+
+  static void _wakeAllForForeground() {
+    for (final cb in _foregroundWake.toList()) {
+      cb();
+    }
+    for (final s in _sessions.toList()) {
+      s._scheduleFrameRepaint();
+    }
+  }
+
+  static const frameRepaintDelays = [
+    Duration(milliseconds: 300),
+    Duration(milliseconds: 1000),
+    Duration(milliseconds: 2500),
+  ];
+  final List<Timer> _repaintTimers = [];
+
+  void _cancelFrameRepaint() {
+    for (final t in _repaintTimers) {
+      t.cancel();
+    }
+    _repaintTimers.clear();
+  }
+
+  void _scheduleFrameRepaint() {
+    _cancelFrameRepaint();
+    if (_released || displayPlaying) return;
+    final c = controller;
+    if (c == null || !c.value.isInitialized || hasError) return;
+    final gen = _gen;
+    debugPrint(
+      'done, 后台返回补画暂停帧, provider: ${ref.provider.name}, id: ${ref.id}, '
+      'position: ${c.value.position.inMilliseconds}ms',
+    );
+    for (final delay in frameRepaintDelays) {
+      _repaintTimers.add(
+        Timer(delay, () {
+          if (_released || gen != _gen || !identical(controller, c)) return;
+          if (displayPlaying || hasError || !c.value.isInitialized) return;
+          unawaited(seekVideoNow(c, c.value.position));
+        }),
+      );
+    }
+  }
 
   static bool get anyPlaying {
     for (final s in _sessions) {
@@ -71,10 +152,71 @@ class VideoSession extends ChangeNotifier {
     return _playingIntent &&
         !userPaused &&
         !autoPaused &&
+        !ended &&
         !c.value.isCompleted;
   }
 
+  bool get showReplay => ended || (controller?.value.isCompleted ?? false);
+
+  bool get _shortLoopWanted {
+    final c = controller;
+    if (!store.videoShortLoop || c == null || !c.value.isInitialized) {
+      return false;
+    }
+    final d = c.value.duration;
+    return d > Duration.zero && d <= videoShortLoopMax;
+  }
+
+  void syncShortLoop() {
+    if (_released) return;
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    final want = _shortLoopWanted;
+    if (_loopApplied == want) return;
+    _loopApplied = want;
+    unawaited(c.setLooping(want));
+  }
+
+  void _observeEnded() {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (!c.value.isCompleted) {
+      if (c.value.position < c.value.duration) _loopRestarted = false;
+      return;
+    }
+    if (_shortLoopWanted &&
+        !userPaused &&
+        !autoPaused &&
+        !starting &&
+        !switching &&
+        !preloading) {
+      if (!_loopRestarted) {
+        _loopRestarted = true;
+        unawaited(_loopFromZero(c));
+      }
+      return;
+    }
+    if (ended) return;
+    ended = true;
+    notifyListeners();
+  }
+
+  Future<void> _loopFromZero(VideoPlayerController c) async {
+    final gen = _gen;
+    ended = false;
+    await pauseVideoNow(c);
+    if (_released || gen != _gen || !identical(controller, c)) return;
+    await seekVideoNow(c, Duration.zero);
+    if (_released || gen != _gen || !identical(controller, c)) return;
+    if (userPaused || autoPaused) return;
+    await playVideoNow(c);
+    if (_released) return;
+    notifyListeners();
+  }
+
   bool get hasError => controller?.value.hasError ?? false;
+
+  bool get mayBeAudible => controller != null && (displayPlaying || hasError);
 
   Duration get progressDuration {
     final c = controller;
@@ -100,18 +242,79 @@ class VideoSession extends ChangeNotifier {
     return lastPosition;
   }
 
-  VideoSession(this.store, this.ref, {this.volumeAuthor = ''}) {
+  static const stallTimeout = Duration(seconds: 15);
+  Duration _stallPos = Duration.zero;
+  DateTime? _stallSince;
+  bool _stallRecovering = false;
+  Timer? _stallTimer;
+  bool _released = false;
+
+  void _ensureStallWatch() {
+    if (_released) return;
+    if (displayPlaying && !starting && !switching && !preloading) {
+      _stallTimer ??= Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => checkStall(),
+      );
+    } else {
+      _stallTimer?.cancel();
+      _stallTimer = null;
+    }
+  }
+
+  void checkStall() {
+    _ensureStallWatch();
+    final c = controller;
+    if (c == null ||
+        !c.value.isInitialized ||
+        !displayPlaying ||
+        starting ||
+        switching ||
+        preloading) {
+      _stallSince = null;
+      _stallRecovering = false;
+      return;
+    }
+    final at = c.value.position;
+    final now = clock.now();
+    if (at != _stallPos) {
+      _stallPos = at;
+      _stallSince = now;
+      _stallRecovering = false;
+      return;
+    }
+    _stallSince ??= now;
+    final stalled = now.difference(_stallSince!);
+    if (_stallRecovering || stalled < stallTimeout) return;
+    _stallRecovering = true;
+    debugPrint(
+      'fail, 播放失速自动重取流, provider: ${ref.provider.name}, id: ${ref.id}, '
+      'position: ${at.inMilliseconds}ms, stall: ${stalled.inSeconds}s',
+    );
+    unawaited(recover());
+  }
+
+  VideoSession(
+    this.store,
+    this.ref, {
+    this.volumeAuthor = '',
+    this.volumeFeedId = 0,
+  }) {
     _sessions.add(this);
+    _installLifecycle();
   }
 
   VideoResolver get _resolver => VideoResolver(store.httpClient);
 
-  double get _startVolume =>
-      store.authorVolume(volumeAuthor) ?? store.videoVolume;
+  double? get _rememberedVolume => store.rememberedVolume(
+    author: volumeAuthor,
+    feedServerId: volumeFeedId,
+  );
 
-  void _adoptAuthorVolume() {
-    final v = store.authorVolume(volumeAuthor);
-    if (v == null) return;
+  double get _startVolume => _rememberedVolume ?? videoVolumeDefault;
+
+  void _adoptVolume() {
+    final v = _startVolume;
     if (v != store.videoVolume) unawaited(store.setVideoVolume(v));
     final c = controller;
     if (c != null && c.value.isInitialized && _appliedGain != v) {
@@ -121,7 +324,8 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> boot() async {
-    _adoptAuthorVolume();
+    if (_released) return;
+    _adoptVolume();
     final live = controller;
     if (live != null && live.value.isInitialized && !hasError) {
       _playingIntent = true;
@@ -129,7 +333,7 @@ class VideoSession extends ChangeNotifier {
       autoPaused = false;
       claimPlayback();
       notifyListeners();
-      await live.play();
+      await playVideoNow(live);
       return;
     }
     final run = _preloadRun;
@@ -137,13 +341,13 @@ class VideoSession extends ChangeNotifier {
       await run;
       final c = controller;
       if (c != null && c.value.isInitialized) {
-        _adoptAuthorVolume();
+        _adoptVolume();
         _playingIntent = true;
         userPaused = false;
         autoPaused = false;
         claimPlayback();
         notifyListeners();
-        await c.play();
+        await playVideoNow(c);
         return;
       }
     }
@@ -151,15 +355,35 @@ class VideoSession extends ChangeNotifier {
     return _load(null, _resumeAt, autoplay: true);
   }
 
-  Future<void> recover() {
+  Future<void> recover({bool surfaceFailure = false}) {
+    if (_released) return Future.value();
     _playingIntent = true;
     userPaused = false;
     autoPaused = false;
-    return _load(null, _resumeAt, autoplay: true);
+    ended = false;
+    return _load(null, _resumeAt, autoplay: true, surfaceFailure: surfaceFailure);
+  }
+
+  VideoStream? _presetStream;
+
+  Future<void> bootFromStream(
+    VideoStream stream, {
+    Duration startAt = Duration.zero,
+    bool autoplay = true,
+  }) {
+    if (_released) return Future.value();
+    _presetStream = stream;
+    _adoptVolume();
+    _playingIntent = autoplay;
+    userPaused = false;
+    autoPaused = false;
+    starting = true;
+    notifyListeners();
+    return _load(null, startAt, autoplay: autoplay, stage: '窗口起播');
   }
 
   Future<void> preload() async {
-    if (preloading || controller != null) return;
+    if (_released || preloading || controller != null) return;
     preloading = true;
     final run = _load(
       null,
@@ -167,7 +391,6 @@ class VideoSession extends ChangeNotifier {
       autoplay: false,
       claim: false,
       stage: '预加载',
-      headOnly: true,
     );
     _preloadRun = run;
     try {
@@ -180,12 +403,18 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> switchQuality(int q) async {
+    if (_released) return;
     final c = controller;
     final at = c?.value.position ?? Duration.zero;
-    final ended = c != null && c.value.isInitialized && at >= c.value.duration;
+    final atEnd = c != null && c.value.isInitialized && at >= c.value.duration;
     switching = true;
     notifyListeners();
-    await _load(q, at, autoplay: _playingIntent && !ended);
+    await _load(
+      q,
+      at,
+      autoplay: _playingIntent && !atEnd && !ended,
+      surfaceFailure: false,
+    );
     switching = false;
     notifyListeners();
   }
@@ -200,46 +429,29 @@ class VideoSession extends ChangeNotifier {
       int resolveMs,
     })?
   >
-  _resolveAndInit(
-    int? quality,
-    int gen,
-    Stopwatch sw, {
-    bool headOnly = false,
-  }) async {
+  _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
     final cacheKey = '${ref.provider.name}:${ref.id}';
     for (var attempt = 1; ; attempt++) {
-      var stream = await _resolveStream(quality, cacheKey);
-      if (gen != _gen) {
+      final preset = _presetStream;
+      _presetStream = null;
+      var stream = preset ?? await _resolveStream(quality, cacheKey);
+      if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
       }
-      final spec = stream.cache;
+      final spec = preset != null ? null : stream.cache;
       if (spec != null) {
         final hit = await videoCache.lookup(cacheKey, quality: stream.quality);
-        if (gen != _gen) {
+        if (_released || gen != _gen) {
           deleteBiliManifest(stream.manifestPath);
           return null;
         }
         if (hit != null) {
           deleteBiliManifest(stream.manifestPath);
           stream = _cachedStream(hit);
-        } else if (headOnly && spec.big && spec.progressive) {
-          videoCache.enqueue(
-            spec.withTrigger(
-              'preload',
-              allowMetered: store.videoPreloadCellular,
-            ),
-          );
-          await videoCache.idle();
-          deleteBiliManifest(stream.manifestPath);
-          if (gen != _gen) return null;
-          headReady = true;
-          starting = false;
-          notifyListeners();
-          return null;
         } else {
           final relay = await videoCache.streamUrl(spec);
-          if (gen != _gen) {
+          if (_released || gen != _gen) {
             deleteBiliManifest(stream.manifestPath);
             return null;
           }
@@ -263,6 +475,14 @@ class VideoSession extends ChangeNotifier {
             );
       try {
         await next.initialize().timeout(initTimeout);
+        try {
+          await tuneVideoSeek(next);
+        } catch (e) {
+          debugPrint(
+            'skip, 快进跳帧设置失败, provider: ${ref.provider.name}, '
+            'id: ${ref.id}, err: $e',
+          );
+        }
         return (
           controller: next,
           stream: stream,
@@ -276,7 +496,7 @@ class VideoSession extends ChangeNotifier {
         );
         unawaited(next.dispose());
         deleteBiliManifest(stream.manifestPath);
-        if (gen != _gen) return null;
+        if (_released || gen != _gen) return null;
         if (attempt >= initAttempts) {
           throw VideoResolveException('video init timeout');
         }
@@ -321,37 +541,39 @@ class VideoSession extends ChangeNotifier {
     required bool autoplay,
     bool claim = true,
     String stage = '起播',
-    bool headOnly = false,
+    bool surfaceFailure = true,
   }) async {
+    if (_released) return;
     final gen = ++_gen;
     VideoPlayerController? next;
     VideoStream? stream;
     final sw = Stopwatch()..start();
     var resolveMs = -1;
     try {
-      final ready = await _resolveAndInit(quality, gen, sw, headOnly: headOnly);
+      final ready = await _resolveAndInit(quality, gen, sw);
       if (ready == null) return;
       next = ready.controller;
       stream = ready.stream;
       resolveMs = ready.resolveMs;
-      if (gen != _gen) {
+      if (_released || gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
         return;
       }
       final gain = _startVolume;
       await applyVideoGain(next, gain);
-      if (_speed != 1.0) await next.setPlaybackSpeed(_speed);
-      if (gen != _gen) {
+      if (_speed != 1.0) await setVideoSpeedNow(next, _speed);
+      if (_released || gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
         return;
       }
       if (startAt > Duration.zero) {
-        await next.seekTo(
+        await seekVideoNow(
+          next,
           startAt > next.value.duration ? next.value.duration : startAt,
         );
-        if (gen != _gen) {
+        if (_released || gen != _gen) {
           await next.dispose();
           deleteBiliManifest(stream.manifestPath);
           return;
@@ -359,7 +581,13 @@ class VideoSession extends ChangeNotifier {
       }
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
+      old?.removeListener(_observeEnded);
       controller = next;
+      ended = false;
+      _loopApplied = null;
+      _loopRestarted = false;
+      next.addListener(_observeEnded);
+      syncShortLoop();
       _appliedGain = gain;
       _byController[next] = this;
       this.stream = stream;
@@ -380,7 +608,7 @@ class VideoSession extends ChangeNotifier {
         'done, 视频$stage, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
-      if (autoplay) await next.play();
+      if (autoplay) await playVideoNow(next);
     } catch (e) {
       await next?.dispose();
       deleteBiliManifest(stream?.manifestPath);
@@ -391,7 +619,8 @@ class VideoSession extends ChangeNotifier {
       );
       starting = false;
       switching = false;
-      if (controller == null) {
+      if (_released) return;
+      if (controller == null || surfaceFailure) {
         notifyListeners();
         rethrow;
       }
@@ -425,34 +654,41 @@ class VideoSession extends ChangeNotifier {
     if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
+      notifyListeners();
       unawaited(pauseVideoNow(c));
     } else {
-      _adoptAuthorVolume();
+      _adoptVolume();
       _playingIntent = true;
       userPaused = false;
       autoPaused = false;
       claimPlayback();
-      if (c.value.isCompleted) unawaited(c.seekTo(Duration.zero));
-      unawaited(c.play());
+      if (showReplay) {
+        ended = false;
+        unawaited(seekVideoNow(c, Duration.zero));
+      }
+      notifyListeners();
+      unawaited(playVideoNow(c));
     }
   }
 
   void autoplayResume() {
     final c = controller;
-    if (c == null || !c.value.isInitialized) return;
-    _adoptAuthorVolume();
+    if (c == null || !c.value.isInitialized || ended || c.value.isCompleted) {
+      return;
+    }
+    _adoptVolume();
     _playingIntent = true;
     autoPaused = false;
     claimPlayback();
     notifyListeners();
-    unawaited(c.play());
+    unawaited(playVideoNow(c));
   }
 
   void setSpeed(double speed) {
     _speed = speed;
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    unawaited(c.setPlaybackSpeed(speed));
+    unawaited(setVideoSpeedNow(c, speed));
   }
 
   void seekBy(Duration delta) {
@@ -462,12 +698,19 @@ class VideoSession extends ChangeNotifier {
     final clamped = target < Duration.zero
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
-    unawaited(c.seekTo(clamped));
+    if (clamped < c.value.duration) ended = false;
+    unawaited(seekVideoNow(c, clamped));
   }
 
   void setVolume(double v) {
     final volume = v.clamp(0.0, videoVolumeMax);
-    unawaited(store.setVideoVolume(volume, author: volumeAuthor));
+    unawaited(
+      store.setVideoVolume(
+        volume,
+        author: volumeAuthor,
+        feedServerId: volumeFeedId,
+      ),
+    );
     final c = controller;
     if (c != null && c.value.isInitialized) {
       _appliedGain = volume;
@@ -475,14 +718,66 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  void toggleMute() {
-    setVolume(store.videoVolume > 0 ? 0 : store.videoLastVolume);
+  void pauseForWindow() {
+    autoPaused = true;
+    notifyListeners();
+    final c = controller;
+    if (c != null) unawaited(pauseVideoNow(c));
+  }
+
+  Future<void> resumeFromWindow(
+    VideoWindowResult result, {
+    Duration? openedAt,
+  }) async {
+    autoPaused = false;
+    final c = controller;
+    if (c != null &&
+        c.value.isInitialized &&
+        result.position != (openedAt ?? result.position)) {
+      final target = result.position > c.value.duration
+          ? c.value.duration
+          : result.position;
+      await seekVideoNow(c, target);
+    }
+    if (result.ended) {
+      ended = true;
+    } else if (result.playing && c != null && c.value.isInitialized) {
+      userPaused = false;
+      ended = false;
+      claimPlayback();
+      unawaited(playVideoNow(c));
+    } else {
+      userPaused = true;
+    }
+    notifyListeners();
+  }
+
+  Future<void> playFromHandoff(Duration position) async {
+    autoPaused = false;
+    final c = controller;
+    if (c != null && c.value.isInitialized) {
+      final target = position > c.value.duration ? c.value.duration : position;
+      await seekVideoNow(c, target);
+      _playingIntent = true;
+      userPaused = false;
+      ended = false;
+      claimPlayback();
+      unawaited(playVideoNow(c));
+    }
+    notifyListeners();
   }
 
   void release() {
+    if (_released) return;
+    _released = true;
+    _gen++;
     _sessions.remove(this);
+    _cancelFrameRepaint();
+    _stallTimer?.cancel();
+    _stallTimer = null;
     final c = controller;
     if (c != null) {
+      c.removeListener(_observeEnded);
       _byController.remove(c);
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;
@@ -496,6 +791,22 @@ class VideoSession extends ChangeNotifier {
   }
 }
 
+class _VideoBackgroundObserver extends WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.paused:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.detached:
+        VideoSession._pauseAllForBackground();
+      case AppLifecycleState.resumed:
+        VideoSession._wakeAllForForeground();
+      case AppLifecycleState.inactive:
+        break;
+    }
+  }
+}
+
 class VideoBlock extends StatefulWidget {
   final AppStore store;
   final RssVideoRef ref;
@@ -503,6 +814,7 @@ class VideoBlock extends StatefulWidget {
   final bool active;
   final bool resizable;
   final String author;
+  final int feedServerId;
   final void Function(Size size)? onNatural;
   const VideoBlock({
     super.key,
@@ -512,6 +824,7 @@ class VideoBlock extends StatefulWidget {
     this.active = true,
     this.resizable = true,
     this.author = '',
+    this.feedServerId = 0,
     this.onNatural,
   });
 
@@ -525,13 +838,17 @@ class _VideoBlockState extends State<VideoBlock>
     widget.store,
     widget.ref,
     volumeAuthor: widget.author,
+    volumeFeedId: widget.feedServerId,
   );
   Size? _posterNatural;
   String? _biliCover;
+  bool _firstFrameSeen = false;
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
   bool _preloadFailed = false;
+  int _autoRetries = 0;
+  Timer? _autoRetryTimer;
   bool _goneShown = false;
   static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
@@ -560,8 +877,22 @@ class _VideoBlockState extends State<VideoBlock>
     _goneShown = store.isVideoGone(_videoKey);
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
+    VideoSession.registerForegroundWake(_resumeAfterBackground);
     _queueMediaCheck();
     unawaited(_loadBiliCover());
+  }
+
+  void _resumeAfterBackground() {
+    if (!mounted || _lent || !_playableHere || !widget.active) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (_session.userPaused || _session.ended || c.value.isCompleted) return;
+    final rect = _globalRect();
+    if (rect == null) return;
+    final inter = rect.intersect(_visibleRect());
+    if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
+    _session.autoplayResume();
   }
 
   Future<void> _loadBiliCover() async {
@@ -588,11 +919,7 @@ class _VideoBlockState extends State<VideoBlock>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.ref.posterUrl != widget.ref.posterUrl) _posterNatural = null;
     if (oldWidget.active && !widget.active) {
-      final c = _controller;
-      if (c != null && c.value.isPlaying) {
-        _session.autoPaused = true;
-        unawaited(pauseVideoNow(c));
-      }
+      _silenceIfAudible();
     } else if (!oldWidget.active && widget.active) {
       _queueMediaCheck();
     }
@@ -604,12 +931,15 @@ class _VideoBlockState extends State<VideoBlock>
     _bindScrollPositions();
     if (_lent) return;
     if (!TickerMode.valuesOf(context).enabled) {
-      final c = _controller;
-      if (c != null && c.value.isPlaying) {
-        _session.autoPaused = true;
-        unawaited(pauseVideoNow(c));
-      }
+      _silenceIfAudible();
     }
+  }
+
+  void _silenceIfAudible() {
+    final c = _controller;
+    if (c == null || !_session.mayBeAudible) return;
+    _session.autoPaused = true;
+    unawaited(pauseVideoNow(c));
   }
 
   @override
@@ -618,7 +948,9 @@ class _VideoBlockState extends State<VideoBlock>
     _landscapeEntry?.remove();
     _landscapeEntry = null;
     _hideTimer?.cancel();
+    _autoRetryTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_resumeAfterBackground);
     _session.removeListener(_onSession);
     store.removeListener(_onStoreNotice);
     for (final p in _scrollPositions) {
@@ -657,6 +989,7 @@ class _VideoBlockState extends State<VideoBlock>
       _listened?.removeListener(_onTick);
       _listened = c;
       c?.addListener(_onTick);
+      _firstFrameSeen = false;
     }
     setState(() {});
   }
@@ -668,27 +1001,36 @@ class _VideoBlockState extends State<VideoBlock>
     }
     if (_session.starting) return;
     _bootFailed = false;
+    _resetAutoRetry();
     setState(() => _session.starting = true);
     unawaited(_boot());
   }
 
-  Future<void> _boot({bool recover = false}) async {
+  Future<void> _boot({bool recover = false, bool silent = false}) async {
     try {
       if (recover) {
-        await _session.recover();
+        await _session.recover(surfaceFailure: true);
       } else {
         await _session.boot();
       }
       if (!mounted) return;
+      _resetAutoRetry();
+      _lastBootFailAt = null;
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();
     } catch (e) {
       if (!mounted) return;
       _bootFailed = true;
+      _lastBootFailAt = clock.now();
       final gone = e is VideoResolveException && e.sourceGone;
       if (gone) unawaited(store.markVideoGone(_videoKey));
       setState(() {});
+      if (silent) {
+        if (!gone) _scheduleAutoRetry();
+        return;
+      }
+      _resetAutoRetry();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
@@ -700,9 +1042,11 @@ class _VideoBlockState extends State<VideoBlock>
   void _onTick() {
     if (!mounted) return;
     _rememberProgress();
-    final playing = _session.displayPlaying;
+    _session.syncShortLoop();
+    _session.checkStall();
+    final playing = _session.mayBeAudible;
     if (playing) {
-      _session.autoPaused = false;
+      if (_session.displayPlaying) _session.autoPaused = false;
       final ticker = _visibilityTicker ??= createTicker((_) => _checkVisible());
       if (!ticker.isActive) ticker.start();
       if (!_lent && _controlsVisible && _hideTimer == null) _restartHideTimer();
@@ -722,6 +1066,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (c == null || !c.value.isInitialized) return;
     if (c.value.position > Duration.zero) {
       _session.lastPosition = c.value.position;
+      _firstFrameSeen = true;
     }
     if (c.value.duration > Duration.zero) {
       _session.lastDuration = c.value.duration;
@@ -796,7 +1141,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _checkVisible() {
     final c = _controller;
     if (_lent) return;
-    if (!mounted || c == null || !_session.displayPlaying) return;
+    if (!mounted || c == null || !_session.mayBeAudible) return;
     final rect = _globalRect();
     if (rect == null) return;
     if (!rect.overlaps(_visibleRect())) {
@@ -811,6 +1156,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (gone != _goneShown) {
       setState(() => _goneShown = gone);
     }
+    _session.syncShortLoop();
     _queueMediaCheck();
   }
 
@@ -823,8 +1169,8 @@ class _VideoBlockState extends State<VideoBlock>
     _autoplayCheckQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _autoplayCheckQueued = false;
-      _maybePreload();
       _maybeAutoplay();
+      _maybePreload();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -833,7 +1179,11 @@ class _VideoBlockState extends State<VideoBlock>
     if (!mounted || _lent || !store.videoPreload || !_playableHere) return;
     if (!widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
-    if (!store.videoPreloadCellular && videoCache.lastMetered) return;
+    if (!store.videoPreloadCellular &&
+        videoCache.lastMetered &&
+        !store.videoAutoplay) {
+      return;
+    }
     if (_controller != null ||
         _session.starting ||
         _session.preloading ||
@@ -851,7 +1201,10 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     final rect = _globalRect();
-    if (rect == null || !rect.overlaps(_visibleRect())) return;
+    if (rect == null || !rect.overlaps(_visibleRect())) {
+      _preloadFailed = false;
+      return;
+    }
     _preloadsBySource[source] = (_preloadsBySource[source] ?? 0) + 1;
     unawaited(
       _session.preload().whenComplete(() {
@@ -863,7 +1216,7 @@ class _VideoBlockState extends State<VideoBlock>
         }
         _wakePreloadWaiting();
         if (!mounted) return;
-        if (_controller == null && !_session.headReady) _preloadFailed = true;
+        if (_controller == null) _preloadFailed = true;
         _queueMediaCheck();
       }),
     );
@@ -877,35 +1230,133 @@ class _VideoBlockState extends State<VideoBlock>
     }
   }
 
+  void _resetAutoRetry() {
+    _autoRetryTimer?.cancel();
+    _autoRetryTimer = null;
+    _autoRetries = 0;
+  }
+
+  void _scheduleAutoRetry() {
+    if (_autoRetryTimer != null || _autoRetries >= videoAutoplayRetryLimit) {
+      return;
+    }
+    if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+    _autoRetryTimer = Timer(videoAutoplayRetryGap, () {
+      _autoRetryTimer = null;
+      if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+      if (_session.starting || _session.preloading || _session.switching) return;
+      if (_session.displayPlaying || _session.userPaused) return;
+      _autoRetries++;
+      setState(() => _session.starting = true);
+      unawaited(_boot(recover: _controller != null, silent: true));
+    });
+  }
+
+  String? _lastAutoplaySkip;
+  DateTime? _lastBootFailAt;
+
+  bool get _retryCooldownElapsed =>
+      _lastBootFailAt != null &&
+      clock.now().difference(_lastBootFailAt!) >= videoAutoplayRetryCooldown;
+
+  void _skipAutoplay(String reason) {
+    if (_lastAutoplaySkip == reason) return;
+    _lastAutoplaySkip = reason;
+    debugPrint('skip, 自动播放未触发, id: ${ref.id}, 判定: $reason');
+  }
+
   void _maybeAutoplay() {
-    if (!mounted || _lent || !store.videoAutoplay || !_playableHere) return;
-    if (!widget.active) return;
-    if (!TickerMode.valuesOf(context).enabled) return;
-    if (_session.starting || _session.preloading || _session.switching) return;
-    if (_session.hasError) return;
+    if (!mounted || _lent || !store.videoAutoplay || !_playableHere) {
+      _skipAutoplay(
+        '入口: autoplay=${store.videoAutoplay}, playable=$_playableHere, '
+        'lent=$_lent, mounted=$mounted',
+      );
+      return;
+    }
+    if (!widget.active) {
+      _skipAutoplay('active=false');
+      return;
+    }
+    if (!TickerMode.valuesOf(context).enabled) {
+      _skipAutoplay('tickermode=false');
+      return;
+    }
+    if (_session.starting || _session.preloading || _session.switching) {
+      _skipAutoplay(
+        '在途: starting=${_session.starting}, preloading=${_session.preloading}, '
+        'switching=${_session.switching}',
+      );
+      return;
+    }
     final c = _controller;
-    if (c == null && (_bootFailed || store.isVideoGone(_videoKey))) return;
+    final rect = _globalRect();
+    if (rect == null) {
+      _skipAutoplay('rect=null');
+      return;
+    }
+    if (rect.top >= MediaQuery.sizeOf(context).height) {
+      _skipAutoplay('屏外下: top=${rect.top}, 屏高=${MediaQuery.sizeOf(context).height}');
+      _bootFailed = false;
+      _preloadFailed = false;
+      _resetAutoRetry();
+      return;
+    }
+    final visible = _visibleRect();
+    if (!rect.overlaps(visible)) {
+      _skipAutoplay('不相交: rect=$rect, visible=$visible');
+      _silenceIfAudible();
+      _bootFailed = false;
+      _preloadFailed = false;
+      _resetAutoRetry();
+      return;
+    }
+    if (_session.hasError) {
+      if (_retryCooldownElapsed) _resetAutoRetry();
+      _skipAutoplay('hasError 重试=$_autoRetries');
+      _scheduleAutoRetry();
+      return;
+    }
+    if (c == null && store.isVideoGone(_videoKey)) {
+      _skipAutoplay('已删除标记');
+      return;
+    }
+    if (c == null && _bootFailed) {
+      if (!_retryCooldownElapsed) {
+        _skipAutoplay('bootFailed 重试=$_autoRetries/$videoAutoplayRetryLimit');
+        _scheduleAutoRetry();
+        return;
+      }
+      _bootFailed = false;
+      _resetAutoRetry();
+    }
     if (c != null &&
         (!c.value.isInitialized ||
             c.value.isPlaying ||
             c.value.isBuffering ||
+            c.value.isCompleted ||
+            _session.ended ||
             _session.userPaused ||
             c.value.position >= c.value.duration)) {
-      return;
-    }
-    final rect = _globalRect();
-    if (rect == null) return;
-    if (rect.top >= MediaQuery.sizeOf(context).height) return;
-    final visible = _visibleRect();
-    if (!rect.overlaps(visible)) {
-      if (c != null) _session.autoPaused = true;
+      _skipAutoplay(
+        '控制器态: init=${c.value.isInitialized}, playing=${c.value.isPlaying}, '
+        'buffering=${c.value.isBuffering}, completed=${c.value.isCompleted}, '
+        'ended=${_session.ended}, userPaused=${_session.userPaused}, '
+        'atEnd=${c.value.position >= c.value.duration}',
+      );
       return;
     }
     final inter = rect.intersect(visible);
-    if (inter.width * inter.height < rect.width * rect.height * 0.5) return;
+    if (inter.width * inter.height < rect.width * rect.height * 0.5) {
+      _skipAutoplay(
+        '可见不足50%: inter=${inter.width}x${inter.height}, '
+        'rect=${rect.width}x${rect.height}, visible=$visible',
+      );
+      return;
+    }
+    _lastAutoplaySkip = null;
     if (c == null) {
       setState(() => _session.starting = true);
-      unawaited(_boot());
+      unawaited(_boot(silent: true));
     } else if (!_session.displayPlaying && !_session.userPaused) {
       _session.autoplayResume();
     }
@@ -915,6 +1366,26 @@ class _VideoBlockState extends State<VideoBlock>
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
     setState(() => _lent = true);
+    if (isDesktopWindow) {
+      final at = c.value.position;
+      final playing = _session.displayPlaying;
+      final result = await videoWindowHost.open(
+        store: store,
+        session: _session,
+        ref: ref,
+        viewport: MediaQuery.of(context).size,
+        context: context,
+        author: widget.author,
+        feedServerId: widget.feedServerId,
+        playing: playing,
+      );
+      if (!mounted) return;
+      setState(() => _lent = false);
+      await _session.resumeFromWindow(result, openedAt: at);
+      if (!mounted) return;
+      _pokeControls();
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) =>
@@ -959,6 +1430,7 @@ class _VideoBlockState extends State<VideoBlock>
     final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('open', '打开原网页'),
       rowMenuItem('copy', '复制视频链接'),
+      if (!kIsWeb) rowMenuItem('save', '视频另存为'),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
@@ -967,6 +1439,8 @@ class _VideoBlockState extends State<VideoBlock>
       case 'copy':
         final url = _controller?.dataSource ?? ref.pageUrl;
         if (url.isNotEmpty) await copyText(context, url);
+      case 'save':
+        await saveVideoAs(context, store: store, ref: ref, session: _session);
     }
   }
 
@@ -1214,6 +1688,24 @@ class _VideoBlockState extends State<VideoBlock>
                         child: VideoPlayer(c),
                       ),
                     ),
+                    if (!_firstFrameSeen &&
+                        _effectivePoster.isNotEmpty &&
+                        !c.value.hasError)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: RssFallbackImage(
+                            url: _effectivePoster,
+                            tier: RssImageTier.display,
+                            cacheWidth:
+                                (width *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .ceil(),
+                            width: width,
+                            height: height,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                      ),
                     if (c.value.isBuffering || _session.switching)
                       const IgnorePointer(
                         child: SizedBox(
@@ -1234,7 +1726,7 @@ class _VideoBlockState extends State<VideoBlock>
                           onTap: () => _session.togglePlay(),
                           child: _PlayGlyph(
                             size: 56,
-                            replay: c.value.isCompleted,
+                            replay: _session.showReplay,
                           ),
                         ),
                       ),
@@ -1273,18 +1765,18 @@ class _VideoBlockState extends State<VideoBlock>
                                 _ctrlButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? Icons.replay
                                       : Icons.play_arrow,
                                   label: _session.displayPlaying
                                       ? '暂停'
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? '重播'
                                       : '播放',
                                   onTap: () => _session.togglePlay(),
                                 ),
                                 const SizedBox(width: RssSpacing.xs),
-                                if (width >= 320) ...[
+                                if (width >= 480) ...[
                                   Text(
                                     '${_fmtVideoTime(c.value.position)} / '
                                     '${_fmtVideoTime(c.value.duration)}',
@@ -1432,12 +1924,24 @@ class VideoViewerPage extends StatefulWidget {
   final RssVideoRef ref;
   final VideoSession? session;
   final Duration initialPosition;
+  final VideoStream? initialStream;
+  final void Function(Duration position)? onClose;
+  final Future<void> Function(String url)? onOpenLink;
+  final Future<void> Function(String url)? onCopyLink;
+  final Future<void> Function()? onSaveAs;
+  final bool showClose;
   const VideoViewerPage({
     super.key,
     required this.store,
     required this.ref,
     this.session,
     this.initialPosition = Duration.zero,
+    this.initialStream,
+    this.onClose,
+    this.onOpenLink,
+    this.onCopyLink,
+    this.onSaveAs,
+    this.showClose = true,
   });
 
   @override
@@ -1460,6 +1964,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   void initState() {
     super.initState();
     _session.addListener(_onSession);
+    VideoSession.registerForegroundWake(_wakeForeground);
     if (widget.session != null) {
       if (_session.displayPlaying) _restartHideTimer();
     } else {
@@ -1467,15 +1972,30 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     }
   }
 
+  void _wakeForeground() {
+    if (!mounted) return;
+    if (_session.userPaused || _session.ended) return;
+    _session.autoplayResume();
+  }
+
   Future<void> _bootOwned() async {
     try {
-      await _session.boot();
-      if (!mounted) return;
-      final at = widget.initialPosition;
-      final c = _controller;
-      if (at > Duration.zero && c != null) {
-        await c.seekTo(at > c.value.duration ? c.value.duration : at);
+      final preset = widget.initialStream;
+      if (preset != null) {
+        await _session.bootFromStream(
+          preset,
+          startAt: widget.initialPosition,
+        );
+      } else {
+        await _session.boot();
+        if (!mounted) return;
+        final at = widget.initialPosition;
+        final c = _controller;
+        if (at > Duration.zero && c != null) {
+          await seekVideoNow(c, at > c.value.duration ? c.value.duration : at);
+        }
       }
+      if (!mounted) return;
       _restartHideTimer();
     } catch (e) {
       if (!mounted) return;
@@ -1493,7 +2013,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
         ),
       );
-      Navigator.of(context).maybePop();
+      if (widget.onClose != null) {
+        _close();
+      } else {
+        Navigator.of(context).maybePop();
+      }
     }
   }
 
@@ -1510,6 +2034,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onTick() {
     if (!mounted) return;
+    _session.checkStall();
     final playing = _session.displayPlaying;
     if (playing) {
       if (_controlsVisible && _hideTimer == null) _restartHideTimer();
@@ -1551,6 +2076,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_wakeForeground);
     _session.removeListener(_onSession);
     _listened?.removeListener(_onTick);
     _owned?.release();
@@ -1563,15 +2089,40 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     final action = await showRowMenu<String>(context, pos, [
       rowMenuItem('open', '打开原网页'),
       rowMenuItem('copy', '复制视频链接'),
+      if (!kIsWeb) rowMenuItem('save', '视频另存为'),
     ]);
     if (!mounted || action == null) return;
     switch (action) {
+      case 'save':
+        final save = widget.onSaveAs;
+        if (save != null) {
+          await save();
+        } else {
+          await saveVideoAs(
+            context,
+            store: widget.store,
+            ref: widget.ref,
+            session: _session,
+          );
+        }
       case 'open':
-        unawaited(openRssLink(widget.store, widget.ref.pageUrl));
+        final open = widget.onOpenLink;
+        if (open != null) {
+          unawaited(open(widget.ref.pageUrl));
+        } else {
+          unawaited(openRssLink(widget.store, widget.ref.pageUrl));
+        }
       case 'copy':
-        final url = _controller?.dataSource;
+        final url = widget.onCopyLink != null
+            ? widget.ref.pageUrl
+            : _controller?.dataSource;
         if (url != null && url.isNotEmpty && mounted) {
-          await copyText(context, url);
+          final copy = widget.onCopyLink;
+          if (copy != null) {
+            await copy(url);
+          } else {
+            await copyText(context, url);
+          }
         }
     }
   }
@@ -1597,13 +2148,23 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   }
 
   void _close() {
-    Navigator.of(context).pop(_controller?.value.position);
+    final at = _controller?.value.position ?? Duration.zero;
+    final onClose = widget.onClose;
+    if (onClose != null) {
+      onClose(at);
+      return;
+    }
+    Navigator.of(context).pop(at);
   }
 
   String _fmt(Duration d) => _fmtVideoTime(d);
 
   @override
   Widget build(BuildContext context) {
+    return SwipeBackScope(onBack: _close, child: _buildPage(context));
+  }
+
+  Widget _buildPage(BuildContext context) {
     final safe = MediaQuery.paddingOf(context);
     final c = _controller;
     final stream = _session.stream;
@@ -1677,7 +2238,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _session.togglePlay(),
-                      child: _PlayGlyph(size: 56, replay: c.value.isCompleted),
+                      child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
                   ),
                 ),
@@ -1692,19 +2253,22 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     onPointerMove: (_) => _pokeControls(),
                     child: Row(
                     children: [
-                      _barButton(icon: Icons.close, label: '关闭', onTap: _close),
-                      const Spacer(),
-                      Flexible(
-                        child: Text(
-                          widget.ref.label,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 13,
+                      if (widget.showClose)
+                        _barButton(icon: Icons.close, label: '关闭', onTap: _close)
+                      else
+                        const SizedBox(width: 40, height: 40),
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            widget.ref.label,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const Spacer(),
                       Builder(
                         builder: (anchor) => _barButton(
                           icon: Icons.more_horiz,
@@ -1732,12 +2296,12 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                         _barButton(
                           icon: _session.displayPlaying
                               ? Icons.pause
-                              : c.value.isCompleted
+                              : _session.showReplay
                               ? Icons.replay
                               : Icons.play_arrow,
                           label: _session.displayPlaying
                               ? '暂停'
-                              : c.value.isCompleted
+                              : _session.showReplay
                               ? '重播'
                               : '播放',
                           onTap: () => _session.togglePlay(),
@@ -1845,15 +2409,23 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
   void initState() {
     super.initState();
     _session.addListener(_onSession);
+    VideoSession.registerForegroundWake(_wakeForeground);
     _listened = _controller;
     _listened?.addListener(_onTick);
     if (_session.displayPlaying) _restartHideTimer();
+  }
+
+  void _wakeForeground() {
+    if (!mounted) return;
+    if (_session.userPaused || _session.ended) return;
+    _session.autoplayResume();
   }
 
   @override
   void dispose() {
     _hideTimer?.cancel();
     _focus.dispose();
+    VideoSession.unregisterForegroundWake(_wakeForeground);
     _session.removeListener(_onSession);
     _listened?.removeListener(_onTick);
     super.dispose();
@@ -1872,6 +2444,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
 
   void _onTick() {
     if (!mounted) return;
+    _session.checkStall();
     if (_session.displayPlaying) {
       if (_controlsVisible && _hideTimer == null) _restartHideTimer();
     } else {
@@ -2021,7 +2594,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                               onTap: () => _session.togglePlay(),
                               child: _PlayGlyph(
                                 size: 56,
-                                replay: c.value.isCompleted,
+                                replay: _session.showReplay,
                               ),
                             ),
                           ),
@@ -2079,12 +2652,12 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                                 _barButton(
                                   icon: _session.displayPlaying
                                       ? Icons.pause
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? Icons.replay
                                       : Icons.play_arrow,
                                   label: _session.displayPlaying
                                       ? '暂停'
-                                      : c.value.isCompleted
+                                      : _session.showReplay
                                       ? '重播'
                                       : '播放',
                                   onTap: () => _session.togglePlay(),
@@ -2313,16 +2886,18 @@ class RssVideoVolume extends StatefulWidget {
 }
 
 class _RssVideoVolumeState extends State<RssVideoVolume> {
-  static const _panelWidth = 196.0;
-  static const _panelHeight = 36.0;
+  static const _sliderLength = 180.0;
+  static const _sliderThickness = 56.0;
+  static const _panelPad = 12.0;
   static const _panelGap = 8.0;
-  static const _labelWidth = 40.0;
-  final _link = LayerLink();
-  final _overlay = OverlayPortalController();
-  Timer? _showTimer;
-  Timer? _hideTimer;
-  bool _hoverButton = false;
-  bool _hoverPanel = false;
+  static const _labelHeight = 18.0;
+  static const _panelWidth = _sliderThickness + _panelPad * 2;
+  static const _panelHeight = _panelPad * 2 + _labelHeight + 4 + _sliderLength;
+
+  final _buttonKey = GlobalKey();
+  final _panel = OverlayPortalController();
+  Offset _panelTopLeft = Offset.zero;
+  double? _dragValue;
 
   @override
   void initState() {
@@ -2332,50 +2907,12 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
 
   @override
   void dispose() {
-    _showTimer?.cancel();
-    _hideTimer?.cancel();
     videoVolumeNotifier.removeListener(_onVolume);
     super.dispose();
   }
 
   void _onVolume() {
     if (mounted) setState(() {});
-  }
-
-  void _hoverChanged({bool? button, bool? panel}) {
-    if (button != null) _hoverButton = button;
-    if (panel != null) _hoverPanel = panel;
-    if (_hoverButton || _hoverPanel) {
-      _hideTimer?.cancel();
-      _hideTimer = null;
-      widget.onInteract?.call();
-      if (!_overlay.isShowing && _showTimer == null) {
-        _showTimer = Timer(const Duration(milliseconds: 250), () {
-          _showTimer = null;
-          if (mounted && (_hoverButton || _hoverPanel)) _overlay.show();
-        });
-      }
-    } else {
-      _showTimer?.cancel();
-      _showTimer = null;
-      if (_overlay.isShowing && _hideTimer == null) {
-        _hideTimer = Timer(const Duration(milliseconds: 250), () {
-          _hideTimer = null;
-          if (mounted && !_hoverButton && !_hoverPanel && _overlay.isShowing) {
-            _overlay.hide();
-          }
-        });
-      }
-    }
-  }
-
-  void _onLongPress() {
-    _showTimer?.cancel();
-    _showTimer = null;
-    _hideTimer?.cancel();
-    _hideTimer = null;
-    widget.onInteract?.call();
-    if (!_overlay.isShowing) _overlay.show();
   }
 
   double get _max => videoGainSupported ? videoVolumeMax : 1.0;
@@ -2387,107 +2924,144 @@ class _RssVideoVolumeState extends State<RssVideoVolume> {
     return Icons.volume_up;
   }
 
+  void _togglePanel() {
+    widget.onInteract?.call();
+    if (_panel.isShowing) {
+      _panel.hide();
+      return;
+    }
+    final box = _buttonKey.currentContext?.findRenderObject() as RenderBox?;
+    final screen = MediaQuery.of(context).size;
+    if (box != null && box.hasSize) {
+      final g = box.localToGlobal(Offset.zero);
+      final left = (g.dx + box.size.width / 2 - _panelWidth / 2)
+          .clamp(0.0, math.max(0.0, screen.width - _panelWidth))
+          .toDouble();
+      final above = g.dy - _panelGap - _panelHeight;
+      final top = above >= 0
+          ? above
+          : math.min(
+              g.dy + box.size.height + _panelGap,
+              math.max(0.0, screen.height - _panelHeight),
+            );
+      _panelTopLeft = Offset(left, top);
+    }
+    _panel.show();
+  }
+
+  void _hidePanel() {
+    if (_panel.isShowing) _panel.hide();
+  }
+
+  void _dragStart(double v) {
+    widget.onInteract?.call();
+    setState(() => _dragValue = v);
+  }
+
+  void _dragUpdate(double v) {
+    widget.onInteract?.call();
+    setState(() => _dragValue = v);
+    widget.session.setVolume(v);
+  }
+
+  void _dragEnd(double v) {
+    widget.onInteract?.call();
+    widget.session.setVolume(v);
+    setState(() => _dragValue = null);
+  }
+
   Widget _buildPanel(BuildContext overlayContext) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (e) {
-              final box = context.findRenderObject();
-              if (box is RenderBox && box.hasSize) {
-                final r = MatrixUtils.transformRect(
-                  box.getTransformTo(null),
-                  Offset.zero & box.size,
-                );
-                if (r.contains(e.position)) return;
-              }
-              if (_overlay.isShowing) _overlay.hide();
-            },
-          ),
-        ),
-        CompositedTransformFollower(
-          link: _link,
-          targetAnchor: Alignment.topCenter,
-          offset: const Offset(-_panelWidth / 2, -_panelHeight - _panelGap),
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: MouseRegion(
-              onEnter: (_) => _hoverChanged(panel: true),
-              onExit: (_) => _hoverChanged(panel: false),
-              child: Material(
-                color: Colors.black.withValues(alpha: 0.78),
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  width: _panelWidth,
-                  height: _panelHeight,
-                  child: Row(
-                    children: [
-                      Expanded(
+    final value = (_dragValue ?? videoVolumeNotifier.value).clamp(0.0, _max);
+    return Positioned(
+      left: _panelTopLeft.dx,
+      top: _panelTopLeft.dy,
+      child: TapRegion(
+        groupId: this,
+        onTapOutside: (_) => _hidePanel(),
+        child: Listener(
+          onPointerDown: (_) => widget.onInteract?.call(),
+          onPointerMove: (_) => widget.onInteract?.call(),
+          child: Container(
+            key: const Key('rss-video-volume-panel'),
+            padding: const EdgeInsets.all(_panelPad),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.78),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  height: _labelHeight,
+                  child: Text(
+                    '${(value * 100).round()}%',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: RotatedBox(
+                    quarterTurns: 3,
+                    child: SizedBox(
+                      width: _sliderLength,
+                      height: _sliderThickness,
+                      child: Material(
+                        type: MaterialType.transparency,
                         child: SliderTheme(
                           data: SliderThemeData(
-                            trackHeight: 3,
+                            trackHeight: 6,
                             activeTrackColor: Colors.white,
                             inactiveTrackColor: Colors.white24,
                             thumbColor: Colors.white,
                             overlayColor: Colors.white12,
                             thumbShape: const RoundSliderThumbShape(
-                              enabledThumbRadius: 6,
+                              enabledThumbRadius: 9,
                             ),
                             overlayShape: const RoundSliderOverlayShape(
-                              overlayRadius: 12,
+                              overlayRadius: 18,
                             ),
                           ),
                           child: Slider(
-                            value: videoVolumeNotifier.value.clamp(0.0, _max),
+                            value: value,
                             max: _max,
-                            onChanged: (v) {
-                              widget.onInteract?.call();
-                              widget.session.setVolume(v);
-                            },
+                            onChangeStart: _dragStart,
+                            onChanged: _dragUpdate,
+                            onChangeEnd: _dragEnd,
                           ),
                         ),
                       ),
-                      SizedBox(
-                        width: _labelWidth,
-                        child: Text(
-                          '${(videoVolumeNotifier.value * 100).round()}%',
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: RssSpacing.sm),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return CompositedTransformTarget(
-      link: _link,
+    return TapRegion(
+      groupId: this,
+      onTapOutside: (_) => _hidePanel(),
       child: OverlayPortal(
-        controller: _overlay,
+        controller: _panel,
         overlayChildBuilder: _buildPanel,
         child: Semantics(
+          key: _buttonKey,
           label: '音量',
           button: true,
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
-            onEnter: (_) => _hoverChanged(button: true),
-            onExit: (_) => _hoverChanged(button: false),
             child: GestureDetector(
-              onTap: widget.session.toggleMute,
-              onLongPress: _onLongPress,
+              onTap: _togglePanel,
               child: widget.filled
                   ? Container(
                       width: widget.buttonSize,

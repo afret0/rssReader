@@ -11,16 +11,22 @@ typedef AuthorVolumeApply =
 class AuthorVolumeSync {
   final AppDb db;
   final AuthorVolumeApply? onApplied;
+  final AuthorVolumeApply? onFeedApplied;
   static const objectName = 'volume.json';
   static const volumesKey = 'video.authorVolumes';
   static const stampsKey = 'video.authorVolumesAt';
+  static const feedVolumesKey = 'video.feedVolumes';
+  static const feedStampsKey = 'video.feedVolumesAt';
 
-  AuthorVolumeSync(this.db, {this.onApplied});
+  AuthorVolumeSync(this.db, {this.onApplied, this.onFeedApplied});
 
   static String canonicalEntry(double gain, int at) =>
       jsonEncode({'g': gain, 't': at});
 
-  static Map<String, double> decodeVolumes(String? raw) {
+  static Map<String, double> decodeVolumes(
+    String? raw, {
+    String label = '作者',
+  }) {
     final out = <String, double>{};
     if (raw == null || raw.isEmpty) return out;
     try {
@@ -40,15 +46,15 @@ class AuthorVolumeSync {
         out[author] = g;
       });
       if (skipped > 0) {
-        debugPrint('skip, 作者音量表存在非法条目, skipped: $skipped');
+        debugPrint('skip, $label音量表存在非法条目, skipped: $skipped');
       }
     } on FormatException {
-      debugPrint('skip, 作者音量表解析失败, 按空表处理');
+      debugPrint('skip, $label音量表解析失败, 按空表处理');
     }
     return out;
   }
 
-  static Map<String, int> decodeStamps(String? raw) {
+  static Map<String, int> decodeStamps(String? raw, {String label = '作者'}) {
     final out = <String, int>{};
     if (raw == null || raw.isEmpty) return out;
     try {
@@ -59,69 +65,70 @@ class AuthorVolumeSync {
         out[author] = t;
       });
     } on FormatException {
-      debugPrint('skip, 作者音量时间戳表解析失败, 按空表处理');
+      debugPrint('skip, $label音量时间戳表解析失败, 按空表处理');
     }
     return out;
   }
 
-  Future<void> sync(
-    HistorySyncClient client, {
-    required String device,
-    int? nowMs,
-  }) async {
-    final remoteEntries = <String, (double, int)>{};
-    final raw = await client.getRootObject(objectName);
-    if (raw != null) {
-      try {
-        final decoded = jsonDecode(raw);
-        final entries = decoded is Map<String, dynamic> ? decoded['a'] : null;
-        if (entries is Map<String, dynamic>) {
-          var skipped = 0;
-          entries.forEach((author, e) {
-            final g = e is Map ? e['g'] : null;
-            final t = e is Map ? e['t'] : null;
-            if (author.isEmpty ||
-                g is! num ||
-                !g.toDouble().isFinite ||
-                g <= 0 ||
-                t is! int) {
-              skipped++;
-              return;
-            }
-            remoteEntries[author] = (g.toDouble(), t);
-          });
-          if (skipped > 0) {
-            debugPrint('skip, 云端作者音量存在非法条目, 按无该远端处理, skipped: $skipped');
-          }
-        }
-      } on FormatException {
-        debugPrint('skip, 云端作者音量解析失败, 按无远端处理');
+  static Map<String, (double, int)> decodeRemoteEntries(
+    Object? entries,
+    String label,
+  ) {
+    final out = <String, (double, int)>{};
+    if (entries is! Map<String, dynamic>) return out;
+    var skipped = 0;
+    entries.forEach((key, e) {
+      final g = e is Map ? e['g'] : null;
+      final t = e is Map ? e['t'] : null;
+      if (key.isEmpty ||
+          g is! num ||
+          !g.toDouble().isFinite ||
+          g <= 0 ||
+          t is! int) {
+        skipped++;
+        return;
       }
+      out[key] = (g.toDouble(), t);
+    });
+    if (skipped > 0) {
+      debugPrint('skip, 云端$label音量存在非法条目, 按无该远端处理, skipped: $skipped');
     }
+    return out;
+  }
 
-    final localVolumes = decodeVolumes(await db.readSetting(volumesKey));
-    final localStamps = decodeStamps(await db.readSetting(stampsKey));
+  static ({
+    Map<String, double> volumes,
+    Map<String, int> stamps,
+    Map<String, double> applied,
+    Map<String, int> appliedStamps,
+    List<String> pushed,
+  })
+  mergeEntries(
+    Map<String, double> localVolumes,
+    Map<String, int> localStamps,
+    Map<String, (double, int)> remoteEntries,
+  ) {
     final resolvedVolumes = <String, double>{};
     final resolvedStamps = <String, int>{};
     final appliedVolumes = <String, double>{};
     final appliedStamps = <String, int>{};
     final pushed = <String>[];
-    for (final author in {...localVolumes.keys, ...remoteEntries.keys}) {
-      final local = localVolumes[author];
-      final localAt = localStamps[author] ?? 0;
-      final remote = remoteEntries[author];
+    for (final key in {...localVolumes.keys, ...remoteEntries.keys}) {
+      final local = localVolumes[key];
+      final localAt = localStamps[key] ?? 0;
+      final remote = remoteEntries[key];
       if (local != null && localAt > 0 && remote == null) {
-        resolvedVolumes[author] = local;
-        resolvedStamps[author] = localAt;
-        pushed.add(author);
+        resolvedVolumes[key] = local;
+        resolvedStamps[key] = localAt;
+        pushed.add(key);
         continue;
       }
       if (local == null || localAt <= 0) {
         if (remote != null) {
-          resolvedVolumes[author] = remote.$1;
-          resolvedStamps[author] = remote.$2;
-          appliedVolumes[author] = remote.$1;
-          appliedStamps[author] = remote.$2;
+          resolvedVolumes[key] = remote.$1;
+          resolvedStamps[key] = remote.$2;
+          appliedVolumes[key] = remote.$1;
+          appliedStamps[key] = remote.$2;
         }
         continue;
       }
@@ -135,44 +142,92 @@ class AuthorVolumeSync {
                   ) >
                   0);
       if (remoteWins) {
-        resolvedVolumes[author] = remote.$1;
-        resolvedStamps[author] = remote.$2;
-        appliedVolumes[author] = remote.$1;
-        appliedStamps[author] = remote.$2;
+        resolvedVolumes[key] = remote.$1;
+        resolvedStamps[key] = remote.$2;
+        appliedVolumes[key] = remote.$1;
+        appliedStamps[key] = remote.$2;
       } else {
-        resolvedVolumes[author] = local;
-        resolvedStamps[author] = localAt;
-        if (remote.$2 < localAt || remote.$1 != local) pushed.add(author);
+        resolvedVolumes[key] = local;
+        resolvedStamps[key] = localAt;
+        if (remote.$2 < localAt || remote.$1 != local) pushed.add(key);
+      }
+    }
+    return (
+      volumes: resolvedVolumes,
+      stamps: resolvedStamps,
+      applied: appliedVolumes,
+      appliedStamps: appliedStamps,
+      pushed: pushed,
+    );
+  }
+
+  Future<void> sync(
+    HistorySyncClient client, {
+    required String device,
+    int? nowMs,
+  }) async {
+    Map<String, dynamic>? remote;
+    final raw = await client.getRootObject(objectName);
+    if (raw != null) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) remote = decoded;
+      } on FormatException {
+        debugPrint('skip, 云端音量解析失败, 按无远端处理');
       }
     }
 
-    if (appliedVolumes.isNotEmpty) {
-      await db.writeSetting(volumesKey, jsonEncode(resolvedVolumes));
-      await db.writeSetting(stampsKey, jsonEncode(resolvedStamps));
+    final authors = mergeEntries(
+      decodeVolumes(await db.readSetting(volumesKey)),
+      decodeStamps(await db.readSetting(stampsKey)),
+      decodeRemoteEntries(remote?['a'], '作者'),
+    );
+    final feeds = mergeEntries(
+      decodeVolumes(await db.readSetting(feedVolumesKey), label: '源'),
+      decodeStamps(await db.readSetting(feedStampsKey), label: '源'),
+      decodeRemoteEntries(remote?['f'], '源'),
+    );
+
+    if (authors.applied.isNotEmpty) {
+      await db.writeSetting(volumesKey, jsonEncode(authors.volumes));
+      await db.writeSetting(stampsKey, jsonEncode(authors.stamps));
       final callback = onApplied;
       if (callback != null) {
-        await callback(
-          Map.of(resolvedVolumes),
-          Map.of(resolvedStamps),
-        );
+        await callback(Map.of(authors.volumes), Map.of(authors.stamps));
       }
       debugPrint(
-        'done, 作者音量同步自云端, applied: ${appliedVolumes.keys.join(',')}',
+        'done, 作者音量同步自云端, applied: ${authors.applied.keys.join(',')}',
       );
     }
-    if (pushed.isNotEmpty) {
+    if (feeds.applied.isNotEmpty) {
+      await db.writeSetting(feedVolumesKey, jsonEncode(feeds.volumes));
+      await db.writeSetting(feedStampsKey, jsonEncode(feeds.stamps));
+      final callback = onFeedApplied;
+      if (callback != null) {
+        await callback(Map.of(feeds.volumes), Map.of(feeds.stamps));
+      }
+      debugPrint('done, 源音量同步自云端, applied: ${feeds.applied.keys.join(',')}');
+    }
+    if (authors.pushed.isNotEmpty || feeds.pushed.isNotEmpty) {
       await client.putRootObject(
         objectName,
         jsonEncode({
           'v': 1,
           'a': {
-            for (final e in resolvedVolumes.entries)
-              e.key: {'g': e.value, 't': resolvedStamps[e.key]},
+            for (final e in authors.volumes.entries)
+              e.key: {'g': e.value, 't': authors.stamps[e.key]},
+          },
+          'f': {
+            for (final e in feeds.volumes.entries)
+              e.key: {'g': e.value, 't': feeds.stamps[e.key]},
           },
           'device': device,
         }),
       );
-      debugPrint('done, 作者音量上传云端, pushed: ${pushed.join(',')}');
+      debugPrint(
+        'done, 音量上传云端, pushedAuthor: ${authors.pushed.join(',')}, '
+        'pushedFeed: ${feeds.pushed.join(',')}',
+      );
     }
   }
 }

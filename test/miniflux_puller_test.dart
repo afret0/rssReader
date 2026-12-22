@@ -366,7 +366,7 @@ void main() {
     expect(unstarPuts.single['entry_ids'], [old]);
     expect(server.entries[old]!['starred'], false);
     expect((await db.articleById('mf-$old'))!.starred, false);
-    expect((await db.articleById('mf-$old'))!.title, '文');
+    expect((await db.articleById('mf-$old'))!.title, '文 $old');
     expect((await db.articleById('mf-$edge'))!.starred, true);
     expect(server.entries[edge]!['starred'], true);
   });

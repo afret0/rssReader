@@ -13,6 +13,7 @@ import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/article_list.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_icons.dart';
 import 'package:rss_reader/ui/rss_widgets.dart';
 import 'package:rss_reader/ui/sidebar.dart';
 import 'package:rss_reader/ui/theme.dart';
@@ -24,6 +25,7 @@ class _FakeLauncher extends UrlLauncherPlatform {
   final modes = <PreferredLaunchMode>[];
   final failModes = <PreferredLaunchMode>{};
   final throwModes = <PreferredLaunchMode>{};
+  final failUrls = <String>{};
 
   @override
   LinkDelegate? get linkDelegate => null;
@@ -37,7 +39,7 @@ class _FakeLauncher extends UrlLauncherPlatform {
     if (throwModes.contains(options.mode)) {
       throw PlatformException(code: 'NOT_AVAILABLE');
     }
-    if (failModes.contains(options.mode)) return false;
+    if (failModes.contains(options.mode) || failUrls.contains(url)) return false;
     launched.add(url);
     return true;
   }
@@ -257,6 +259,81 @@ void main() {
       PreferredLaunchMode.externalApplication,
     ]);
     expect(fake.launched, [url]);
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await store.db.close();
+  });
+
+  test('appSchemeUrl maps bilibili and douyin links to native schemes', () {
+    expect(
+      appSchemeUrl(Uri.parse('https://www.bilibili.com/video/BV1vJkez1Eec')),
+      'bilibili://video/BV1vJkez1Eec',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://bilibili.com/video/av117732569777384')),
+      'bilibili://video/av117732569777384',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://space.bilibili.com/12345')),
+      'bilibili://space/12345',
+    );
+    expect(
+      appSchemeUrl(Uri.parse('https://www.douyin.com/video/7716611802474519013')),
+      'snssdk1128://aweme/detail/7716611802474519013',
+    );
+    expect(
+      appSchemeUrl(
+        Uri.parse('https://v.douyin.com/user/MS4wLjABAAAAabcdef'),
+      ),
+      'snssdk1128://user/profile/MS4wLjABAAAAabcdef',
+    );
+    expect(appSchemeUrl(Uri.parse('https://example.com/video/BV1vJkez1Eec')),
+        isNull);
+    expect(appSchemeUrl(Uri.parse('https://weibo.com/123/abc')), isNull);
+  });
+
+  test('android app mode opens bilibili scheme first, https fallbacks after',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final store = await _store();
+    final fake = _FakeLauncher();
+    UrlLauncherPlatform.instance = fake;
+    const url = 'https://www.bilibili.com/video/BV1vJkez1Eec';
+    await store.setLinkOpenMode(LinkOpenMode.app);
+
+    await openRssLink(store, url);
+    expect(fake.launched, ['bilibili://video/BV1vJkez1Eec']);
+    expect(fake.modes, [PreferredLaunchMode.externalApplication]);
+
+    fake.launched.clear();
+    fake.modes.clear();
+    fake.failUrls.add('bilibili://video/BV1vJkez1Eec');
+    fake.failModes.add(PreferredLaunchMode.externalNonBrowserApplication);
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalApplication,
+      PreferredLaunchMode.externalNonBrowserApplication,
+      PreferredLaunchMode.externalApplication,
+    ]);
+    expect(fake.launched, [url]);
+
+    fake.failModes.clear();
+    fake.launched.clear();
+    fake.modes.clear();
+    await openRssLink(store, url);
+    expect(fake.modes, [
+      PreferredLaunchMode.externalApplication,
+      PreferredLaunchMode.externalNonBrowserApplication,
+    ]);
+    expect(fake.launched, [url]);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    fake.launched.clear();
+    fake.modes.clear();
+    await openRssLink(store, url);
+    expect(fake.launched, [url]);
+    expect(fake.modes, [PreferredLaunchMode.externalApplication]);
+
     debugDefaultTargetPlatformOverride = null;
     store.dispose();
     await store.db.close();
@@ -603,7 +680,12 @@ void main() {
     expect(find.text('rssReader'), findsOneWidget);
     expect(find.byIcon(Icons.menu), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.menu_open));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SidebarPane),
+        matching: find.byIcon(Icons.menu_open),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     expect(find.text('rssReader'), findsNothing);
@@ -639,6 +721,112 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
+  });
+
+  testWidgets('wide home article list hides via header button, menu restores', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(find.byKey(const Key('reader-show-panes')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('article-list-hide')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(store.listHidden, isTrue);
+    expect(store.sidebarHidden, isFalse);
+    expect(await store.db.readSetting(AppStore.listHiddenKey), 'true');
+    expect(find.text('选择一篇文章开始阅读'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('reader-show-panes')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(store.listHidden, isFalse);
+    expect(await store.db.readSetting(AppStore.listHiddenKey), 'false');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('reader menu restores both hidden panes at once', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store);
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SidebarPane),
+        matching: find.byIcon(Icons.menu_open),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tap(find.byKey(const Key('article-list-hide')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsNothing);
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.byKey(const Key('reader-show-panes')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('reader-show-panes')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(store.sidebarHidden, isFalse);
+    expect(store.listHidden, isFalse);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('hidden article list stays hidden on next launch', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.listHiddenKey, 'true');
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(store.listHidden, isTrue);
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.byKey(const Key('reader-show-panes')), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('narrow home has no article list collapse button', (tester) async {
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(find.byKey(const Key('article-list-hide')), findsNothing);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 
   testWidgets('sidebar collapse toggle hides feeds, expands back, persists', (
@@ -1067,7 +1255,7 @@ void main() {
     final reader = find.byType(ReaderPane);
     final starFilled = find.descendant(
       of: reader,
-      matching: find.byIcon(Icons.star),
+      matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled),
     );
     expect(starFilled, findsOneWidget);
     final readToggle = find.descendant(
@@ -1099,7 +1287,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.star_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star),
       ),
       findsOneWidget,
     );
@@ -1225,7 +1413,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.check_circle_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.circleCheck),
       ),
       findsNothing,
     );
@@ -1240,7 +1428,7 @@ void main() {
     expect(
       find.descendant(
         of: reader,
-        matching: find.byIcon(Icons.check_circle_outline),
+        matching: find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.circleCheck),
       ),
       findsOneWidget,
     );

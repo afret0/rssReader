@@ -9,8 +9,10 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 import '../data/app_db.dart';
+import '../data/article_filter.dart';
 import '../data/author_volume_sync.dart';
 import '../data/credential_sync.dart';
+import '../data/filter_sync.dart';
 import '../data/image_cache.dart';
 import '../data/image_cache_engine.dart';
 import '../data/miniflux_client.dart';
@@ -21,6 +23,7 @@ import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
+import '../window_metrics.dart';
 import 'media_net.dart';
 import '../video_gain.dart';
 import 'history_sync_state.dart';
@@ -72,6 +75,7 @@ class AppStore extends ChangeNotifier {
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
   static const sidebarHiddenKey = 'pane.sidebarHidden';
+  static const listHiddenKey = 'pane.listHidden';
   static const collapsedGroupsKey = 'pane.collapsedGroups';
   static const groupOrderKey = 'pane.groupOrder';
   static const listWidthKey = 'pane.list';
@@ -79,6 +83,7 @@ class AppStore extends ChangeNotifier {
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
   static const videoAutoplayKey = 'video.autoplay';
+  static const videoShortLoopKey = 'video.shortLoop';
   static const videoPreloadKey = 'video.preload';
   static const videoPreloadLimitKey = 'video.preloadLimit';
   static const imagePrefetchKey = 'image.prefetch';
@@ -90,9 +95,11 @@ class AppStore extends ChangeNotifier {
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
-  static const videoLastVolumeKey = 'video.lastVolume';
+  static const videoWindowSizeKey = 'video.windowSize';
   static const videoAuthorVolumesKey = AuthorVolumeSync.volumesKey;
   static const videoAuthorVolumesAtKey = AuthorVolumeSync.stampsKey;
+  static const videoFeedVolumesKey = AuthorVolumeSync.feedVolumesKey;
+  static const videoFeedVolumesAtKey = AuthorVolumeSync.feedStampsKey;
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
   static const weiboCookieKey = 'weibo.cookie';
@@ -103,6 +110,12 @@ class AppStore extends ChangeNotifier {
   static const unreadStayLimitKey = 'unread.stayLimit';
   static const starRetentionDaysKey = MinifluxPuller.starRetentionDaysKey;
   static const lossProtectKey = MinifluxPuller.lossProtectKey;
+  static const dedupEnabledKey = 'dedup.enabled';
+  static const listAscendingKey = 'list.ascending';
+  static const filterKeywordsKey = FilterSync.keywordsKey;
+  static const filterKeywordsAtKey = FilterSync.keywordsAtKey;
+  static const filterFeedKeywordsKey = FilterSync.feedKeywordsKey;
+  static const filterFeedKeywordsAtKey = FilterSync.feedKeywordsAtKey;
   static const scopeKindKey = 'scope.kind';
   static const scopeFeedKey = 'scope.feedId';
   static const scopeGroupKey = 'scope.group';
@@ -121,6 +134,7 @@ class AppStore extends ChangeNotifier {
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   bool sidebarHidden = false;
+  bool listHidden = false;
   Set<String> collapsedGroups = {};
   List<String> groupOrder = [];
   double listWidth = 380;
@@ -130,6 +144,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerY = 1;
   bool pagerEnabled = true;
   bool videoAutoplay = false;
+  bool videoShortLoop = true;
   MediaNet videoPreloadNet = MediaNet.wifi;
   int videoPreloadLimit = videoPreloadDefaultLimit;
   MediaNet imagePrefetchNet = MediaNet.wifi;
@@ -165,16 +180,25 @@ class AppStore extends ChangeNotifier {
   bool get videoPrefetchCellular => videoPrefetchNet.cellular;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
+  Size? videoWindowSize;
   double videoVolume = 1;
-  double _videoLastVolume = 1;
-  double get videoLastVolume => _videoLastVolume;
   Map<String, double> authorVolumes = {};
   Map<String, int> authorVolumesAt = {};
+  Map<String, double> feedVolumes = {};
+  Map<String, int> feedVolumesAt = {};
   String biliSessdata = '';
   String weiboCookie = '';
   ImageLoadMode imageLoadMode = ImageLoadMode.race;
   int imageHedgeSeconds = imageHedgeDefaultSeconds;
   bool lossProtect = true;
+  bool dedupEnabled = true;
+  bool _dupSweeping = false;
+  bool _dupSweepPending = false;
+  List<String> filterKeywords = [];
+  Map<String, List<String>> feedFilterKeywords = {};
+  int filterKeywordsAt = 0;
+  Map<String, int> feedFilterKeywordsAt = {};
+  final Set<String> sweptArticleIds = {};
   int starRetentionDays = starRetentionDefaultDays;
   int unreadStayLimit = unreadStayDefaultLimit;
   int historyRetentionDays = AppDb.historyRetentionDefaultDays;
@@ -188,6 +212,7 @@ class AppStore extends ChangeNotifier {
   ViewScope scope = ViewScope.all;
   final List<ViewScope> _scopeBack = [];
   bool get canGoBackScope => _scopeBack.any((s) => s != scope);
+  bool listAscending = true;
   String query = '';
   List<ArticleWithFeed> items = [];
   final Set<String> _unreadReadStay = {};
@@ -217,6 +242,8 @@ class AppStore extends ChangeNotifier {
   StreamSubscription? _unreadSub;
   StreamSubscription? _starredSub;
   bool _disposed = false;
+  bool _sweeping = false;
+  bool _sweepPending = false;
   Future<void> _serverLane = Future.value();
 
   AppStore(this.db, {MinifluxPuller? puller, http.Client? httpClient})
@@ -227,6 +254,8 @@ class AppStore extends ChangeNotifier {
     historySync.onWeiboCookie = applySyncedWeiboCookie;
     historySync.onMinifluxConfig = applySyncedMinifluxConfig;
     historySync.onAuthorVolumes = applySyncedAuthorVolumes;
+    historySync.onFeedVolumes = applySyncedFeedVolumes;
+    historySync.onFilters = applySyncedFilters;
   }
 
   Future<T> _serialized<T>(Future<T> Function() op) {
@@ -302,6 +331,7 @@ class AppStore extends ChangeNotifier {
       248,
     );
     sidebarHidden = (await db.readSetting(sidebarHiddenKey)) == 'true';
+    listHidden = (await db.readSetting(listHiddenKey)) == 'true';
     collapsedGroups = _decodeGroups(await db.readSetting(collapsedGroupsKey));
     groupOrder = _decodeGroupOrder(await db.readSetting(groupOrderKey));
     listWidth = _clampScale(
@@ -318,6 +348,7 @@ class AppStore extends ChangeNotifier {
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
+    videoShortLoop = (await db.readSetting(videoShortLoopKey)) != 'false';
     videoPreloadNet = MediaNetX.parse(await db.readSetting(videoPreloadKey));
     videoPreloadLimit =
         (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
@@ -347,24 +378,26 @@ class AppStore extends ChangeNotifier {
     unawaited(trafficLog.init());
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
+    videoWindowSize = parseWindowSize(await db.readSetting(videoWindowSizeKey));
     videoVolume = _clampScale(
       double.tryParse(await db.readSetting(videoVolumeKey) ?? ''),
       0,
       videoVolumeMax,
       1,
     );
-    _videoLastVolume = _clampScale(
-      double.tryParse(await db.readSetting(videoLastVolumeKey) ?? ''),
-      0,
-      videoVolumeMax,
-      1,
-    );
-    if (_videoLastVolume <= 0) _videoLastVolume = 1;
     authorVolumes = AuthorVolumeSync.decodeVolumes(
       await db.readSetting(videoAuthorVolumesKey),
     ).map((k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)));
     authorVolumesAt = AuthorVolumeSync.decodeStamps(
       await db.readSetting(videoAuthorVolumesAtKey),
+    );
+    feedVolumes = AuthorVolumeSync.decodeVolumes(
+      await db.readSetting(videoFeedVolumesKey),
+      label: '源',
+    ).map((k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)));
+    feedVolumesAt = AuthorVolumeSync.decodeStamps(
+      await db.readSetting(videoFeedVolumesAtKey),
+      label: '源',
     );
     videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
@@ -381,6 +414,16 @@ class AppStore extends ChangeNotifier {
             .clamp(imageHedgeMinSeconds, imageHedgeMaxSeconds);
     imageHedgeSecondsNotifier.value = imageHedgeSeconds;
     lossProtect = (await db.readSetting(lossProtectKey)) != 'false';
+    dedupEnabled = (await db.readSetting(dedupEnabledKey)) != 'false';
+    listAscending = (await db.readSetting(listAscendingKey)) != 'false';
+    filterKeywords = decodeKeywords(await db.readSetting(filterKeywordsKey));
+    feedFilterKeywords =
+        decodeFeedKeywords(await db.readSetting(filterFeedKeywordsKey));
+    filterKeywordsAt =
+        int.tryParse(await db.readSetting(filterKeywordsAtKey) ?? '') ?? 0;
+    feedFilterKeywordsAt = FilterSync.decodeStamps(
+      await db.readSetting(filterFeedKeywordsAtKey),
+    );
     starRetentionDays =
         (int.tryParse(await db.readSetting(starRetentionDaysKey) ?? '') ??
                 starRetentionDefaultDays)
@@ -404,13 +447,7 @@ class AppStore extends ChangeNotifier {
       unreadByFeed = map;
       _safeNotify();
     });
-    _starredSub = db.watchStarredCount().listen((n) {
-      starredCount = n;
-      _safeNotify();
-      if (scope.kind == ScopeKind.starred) {
-        unawaited(reloadArticles().then((_) => _safeNotify()));
-      }
-    });
+    _listenStarredCount();
     await reloadArticles();
     notifyListeners();
     unawaited(refreshAll(manual: false));
@@ -638,6 +675,19 @@ class AppStore extends ChangeNotifier {
       ? (historyViewedAt[e.article.id] ?? e.article.publishedAt)
       : e.article.publishedAt;
 
+  int _compareArticles(ArticleWithFeed a, ArticleWithFeed b) => listAscending
+      ? a.article.publishedAt.compareTo(b.article.publishedAt)
+      : b.article.publishedAt.compareTo(a.article.publishedAt);
+
+  Future<void> setListAscending(bool ascending) async {
+    if (listAscending == ascending) return;
+    listAscending = ascending;
+    await db.writeSetting(listAscendingKey, '$ascending');
+    _unreadQueryCursor = null;
+    await reloadArticles();
+    _safeNotify();
+  }
+
   void _touchUnreadStay(String id) {
     if (scope.kind != ScopeKind.unread) return;
     _unreadReadStay
@@ -675,7 +725,7 @@ class AppStore extends ChangeNotifier {
     var more = false;
     for (var p = 0; p < pages; p++) {
       final page = await _fetchPage(
-        before: cursor,
+        cursor: cursor,
         viewedOut: viewed,
         orphansOut: orphans,
       );
@@ -705,6 +755,10 @@ class AppStore extends ChangeNotifier {
           stale.add(id);
           continue;
         }
+        if (dedupEnabled && await db.isDupLoser(id)) {
+          stale.add(id);
+          continue;
+        }
         if (query.isNotEmpty && !row.plainLower.contains(query)) continue;
         kept.add(ArticleWithFeed(row, feed));
       }
@@ -715,9 +769,7 @@ class AppStore extends ChangeNotifier {
       if (kept.isNotEmpty) {
         collected
           ..addAll(kept)
-          ..sort(
-            (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
-          );
+          ..sort(_compareArticles);
       }
       _unreadQueryCursor = queryCursor;
     } else {
@@ -738,13 +790,13 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<List<ArticleWithFeed>> _fetchPage({
-    int? before,
+    int? cursor,
     Map<String, int>? viewedOut,
     Set<String>? orphansOut,
   }) {
     if (scope.kind == ScopeKind.history) {
       return _historyPage(
-        before: before,
+        cursor: cursor,
         viewedOut: viewedOut,
         orphansOut: orphansOut,
       );
@@ -755,18 +807,21 @@ class AppStore extends ChangeNotifier {
       unreadOnly: scope.kind == ScopeKind.unread,
       starredOnly: scope.kind == ScopeKind.starred,
       queryLower: query.isEmpty ? null : query,
-      before: before,
+      before: listAscending ? null : cursor,
+      after: listAscending ? cursor : null,
+      ascending: listAscending,
+      dedup: dedupEnabled,
     );
   }
 
   Future<List<ArticleWithFeed>> _historyPage({
-    int? before,
+    int? cursor,
     Map<String, int>? viewedOut,
     Set<String>? orphansOut,
   }) async {
     final rows = await db.historyPage(
       queryLower: query.isEmpty ? null : query,
-      before: before,
+      before: cursor,
     );
     if (rows.isEmpty) return [];
     final articleRows = await (db.select(db.articles)
@@ -842,7 +897,7 @@ class AppStore extends ChangeNotifier {
     final viewed = <String, int>{};
     final orphans = <String>{};
     final page = await _fetchPage(
-      before: scope.kind == ScopeKind.unread
+      cursor: scope.kind == ScopeKind.unread
           ? _unreadQueryCursor
           : (items.isEmpty ? null : _cursorOf(items.last)),
       viewedOut: viewed,
@@ -851,9 +906,7 @@ class AppStore extends ChangeNotifier {
     if (seq == _pageSeq) {
       items = [...items, ...page];
       if (scope.kind == ScopeKind.unread) {
-        items.sort(
-          (a, b) => b.article.publishedAt.compareTo(a.article.publishedAt),
-        );
+        items.sort(_compareArticles);
         if (page.isNotEmpty) {
           _unreadQueryCursor = page.last.article.publishedAt;
         }
@@ -910,6 +963,7 @@ class AppStore extends ChangeNotifier {
     if (markRead && !row.isRead) {
       await db.setRead(id, true);
       await _pushEntryStatus(int.parse(id.substring(3)), 'read');
+      await _propagateDedupRead(id, true);
       selected = ArticleWithFeed(row.copyWith(isRead: true), feed);
       _patchItemRead(id, true);
     }
@@ -949,6 +1003,7 @@ class AppStore extends ChangeNotifier {
         debugPrint('skip, 收藏推送失败留离线队列, entryId: $entryId, err: $e');
       }
     }));
+    await _propagateDedupStar(id, target, nowMs);
     _patchItemStarred(id, target, target ? nowMs : 0);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -989,6 +1044,7 @@ class AppStore extends ChangeNotifier {
     if (row == null || row.isRead) return;
     await db.setRead(id, true);
     await _pushEntryStatus(int.parse(id.substring(3)), 'read');
+    await _propagateDedupRead(id, true);
     _patchItemRead(id, true);
     _touchUnreadStay(id);
     if (selectedArticleId == id && selected != null) {
@@ -1007,6 +1063,7 @@ class AppStore extends ChangeNotifier {
     final target = !row.isRead;
     await db.setRead(id, target);
     await _pushEntryStatus(int.parse(id.substring(3)), target ? 'read' : 'unread');
+    await _propagateDedupRead(id, target);
     _patchItemRead(id, target);
     if (selectedArticleId == id && selected != null) {
       selected = ArticleWithFeed(
@@ -1206,6 +1263,7 @@ class AppStore extends ChangeNotifier {
       debugPrint('fail, 拉取服务器失败, err: $e');
     }
     await _syncHistory();
+    if (summary != null && dedupEnabled) await sweepDuplicateArticles();
     await reloadArticles();
     refreshing = false;
     _safeNotify();
@@ -1246,6 +1304,7 @@ class AppStore extends ChangeNotifier {
       lastRefreshError = '$e';
       debugPrint('fail, 拉取单源失败, serverId: ${feed.serverId}, err: $e');
     }
+    if (ok && dedupEnabled) await sweepDuplicateArticles();
     await reloadArticles();
     _safeNotify();
     if (ok) mediaPrefetch.kick(this);
@@ -1267,6 +1326,7 @@ class AppStore extends ChangeNotifier {
               : await client.createCategory(group));
       final serverId = await client.createFeed(normalized, categoryId);
       await puller.pull(client);
+      if (dedupEnabled) await sweepDuplicateArticles();
       await reloadArticles();
       _safeNotify();
       return (await db.feedById('mf-$serverId'))!;
@@ -1313,6 +1373,7 @@ class AppStore extends ChangeNotifier {
         feedUrl: newUrl,
       );
       await puller.pull(client);
+      if (dedupEnabled) await sweepDuplicateArticles();
       await reloadArticles();
       _safeNotify();
     });
@@ -1637,6 +1698,12 @@ class AppStore extends ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> setListHidden(bool hidden) async {
+    listHidden = hidden;
+    await db.writeSetting(listHiddenKey, '$hidden');
+    _safeNotify();
+  }
+
   Future<void> persistPaneWidths() async {
     await db.writeSetting(sidebarWidthKey, sidebarWidth.toString());
     await db.writeSetting(listWidthKey, listWidth.toString());
@@ -1652,6 +1719,18 @@ class AppStore extends ChangeNotifier {
     videoAutoplay = enabled;
     await db.writeSetting(videoAutoplayKey, '$enabled');
     _safeNotify();
+  }
+
+  Future<void> setVideoShortLoop(bool enabled) async {
+    videoShortLoop = enabled;
+    await db.writeSetting(videoShortLoopKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoWindowSize(Size size) async {
+    if (videoWindowSize == size) return;
+    videoWindowSize = size;
+    await db.writeSetting(videoWindowSizeKey, formatWindowSize(size));
   }
 
   Future<void> setVideoPreloadNet(MediaNet mode) async {
@@ -1747,22 +1826,33 @@ class AppStore extends ChangeNotifier {
   double? authorVolume(String author) =>
       author.isEmpty ? null : authorVolumes[author];
 
-  Future<void> setVideoVolume(double volume, {String? author}) async {
+  double? feedVolume(int serverId) =>
+      serverId <= 0 ? null : feedVolumes['$serverId'];
+
+  double? rememberedVolume({String author = '', int feedServerId = 0}) =>
+      authorVolume(author) ?? feedVolume(feedServerId);
+
+  Future<void> setVideoVolume(
+    double volume, {
+    String? author,
+    int? feedServerId,
+  }) async {
     final v = volume.isNaN ? 1.0 : volume.clamp(0.0, videoVolumeMax);
     videoVolume = v;
+    videoVolumeNotifier.value = v;
     await db.writeSetting(videoVolumeKey, '$v');
-    if (v > 0 && v != _videoLastVolume) {
-      _videoLastVolume = v;
-      await db.writeSetting(videoLastVolumeKey, '$v');
-    }
+    final at = DateTime.now().millisecondsSinceEpoch;
     if (author != null && author.isNotEmpty && v > 0) {
       authorVolumes[author] = v;
-      final at = DateTime.now().millisecondsSinceEpoch;
       authorVolumesAt[author] = at;
       await db.writeSetting(videoAuthorVolumesKey, jsonEncode(authorVolumes));
       await db.writeSetting(videoAuthorVolumesAtKey, jsonEncode(authorVolumesAt));
+    } else if (feedServerId != null && feedServerId > 0 && v > 0) {
+      feedVolumes['$feedServerId'] = v;
+      feedVolumesAt['$feedServerId'] = at;
+      await db.writeSetting(videoFeedVolumesKey, jsonEncode(feedVolumes));
+      await db.writeSetting(videoFeedVolumesAtKey, jsonEncode(feedVolumesAt));
     }
-    videoVolumeNotifier.value = v;
   }
 
   Future<void> applySyncedAuthorVolumes(
@@ -1773,6 +1863,16 @@ class AppStore extends ChangeNotifier {
       (k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)),
     );
     authorVolumesAt = stamps;
+  }
+
+  Future<void> applySyncedFeedVolumes(
+    Map<String, double> volumes,
+    Map<String, int> stamps,
+  ) async {
+    feedVolumes = volumes.map(
+      (k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)),
+    );
+    feedVolumesAt = stamps;
   }
 
   Future<void> setBiliSessdata(String sessdata) async {
@@ -1854,6 +1954,257 @@ class AppStore extends ChangeNotifier {
     await db.writeSetting(lossProtectKey, '$enabled');
     _safeNotify();
     debugPrint('done, 远端丢失保护更新, lossProtect: $enabled');
+  }
+
+  List<String> feedKeywords(int serverId) =>
+      feedFilterKeywords['$serverId'] ?? const [];
+
+  Future<void> setFilterKeywords(String raw) async {
+    final keywords = parseKeywords(raw);
+    if (listEquals(keywords, filterKeywords)) return;
+    final at = DateTime.now().millisecondsSinceEpoch;
+    filterKeywords = keywords;
+    filterKeywordsAt = at;
+    await db.writeSetting(filterKeywordsKey, jsonEncode(keywords));
+    await db.writeSetting(filterKeywordsAtKey, '$at');
+    _safeNotify();
+    debugPrint('done, 全局标题黑名单更新, count: ${keywords.length}, at: $at');
+    unawaited(sweepFilteredArticles());
+  }
+
+  Future<void> setFeedKeywords(int serverId, String raw) async {
+    final keywords = parseKeywords(raw);
+    final key = '$serverId';
+    if (listEquals(keywords, feedKeywords(serverId))) return;
+    final at = DateTime.now().millisecondsSinceEpoch;
+    feedFilterKeywords[key] = keywords;
+    feedFilterKeywordsAt[key] = at;
+    await db.writeSetting(
+      filterFeedKeywordsKey,
+      jsonEncode(feedFilterKeywords),
+    );
+    await db.writeSetting(
+      filterFeedKeywordsAtKey,
+      jsonEncode(feedFilterKeywordsAt),
+    );
+    _safeNotify();
+    debugPrint(
+        'done, 订阅标题黑名单更新, serverId: $serverId, count: ${keywords.length}, at: $at');
+    unawaited(sweepFilteredArticles());
+  }
+
+  Future<void> applySyncedFilters(
+    List<String> global,
+    Map<String, List<String>> byFeed,
+  ) async {
+    filterKeywords = global;
+    feedFilterKeywords = byFeed;
+    filterKeywordsAt =
+        int.tryParse(await db.readSetting(filterKeywordsAtKey) ?? '') ?? 0;
+    feedFilterKeywordsAt = FilterSync.decodeStamps(
+      await db.readSetting(filterFeedKeywordsAtKey),
+    );
+    _safeNotify();
+    unawaited(sweepFilteredArticles());
+  }
+
+  Future<int> sweepFilteredArticles() async {
+    if (_sweeping) {
+      _sweepPending = true;
+      debugPrint('skip, 黑名单本地清理已在进行中, 排队本轮结束后再跑');
+      return 0;
+    }
+    _sweeping = true;
+    var removed = 0;
+    try {
+      final filter = await ArticleFilter.load(db);
+      if (filter.isEmpty) {
+        debugPrint('skip, 黑名单为空不做本地清理');
+      } else {
+        final doomed = <String>[];
+        int? cursor;
+        var pages = 0;
+        while (true) {
+          final page = await db.articlesPage(before: cursor);
+          if (page.isEmpty) break;
+          for (final row in page) {
+            if (row.article.starred) continue;
+            if (filter.hit(row.article.title, row.feed.serverId) != null) {
+              doomed.add(row.article.id);
+            }
+          }
+          if (page.length < articlePageLength) break;
+          cursor = page.last.article.publishedAt;
+          pages++;
+          if (pages >= MinifluxPuller.maxScopePages) {
+            debugPrint(
+                'skip, 黑名单本地清理翻页超上限, 剩余下次名单变更再清, pages: $pages');
+            break;
+          }
+        }
+        if (doomed.isNotEmpty) {
+          removed = await db.deleteArticles(doomed);
+          sweptArticleIds.addAll(doomed);
+          _unreadReadStay.removeAll(doomed);
+          if (selectedArticleId != null &&
+              doomed.contains(selectedArticleId)) {
+            selected = null;
+            selectedArticleId = null;
+          }
+          await reloadArticles();
+          _safeNotify();
+        }
+        debugPrint(
+            'done, 黑名单本地清理完成, removed: $removed, 判定: 标题命中关键字, 收藏豁免');
+      }
+    } catch (e) {
+      debugPrint('fail, 黑名单本地清理失败, err: $e');
+    } finally {
+      _sweeping = false;
+    }
+    if (_sweepPending) {
+      _sweepPending = false;
+      return sweepFilteredArticles();
+    }
+    return removed;
+  }
+
+  void _listenStarredCount() {
+    _starredSub?.cancel();
+    _starredSub = db.watchStarredCount(dedup: dedupEnabled).listen((n) {
+      starredCount = n;
+      _safeNotify();
+      if (scope.kind == ScopeKind.starred) {
+        unawaited(reloadArticles().then((_) => _safeNotify()));
+      }
+    });
+  }
+
+  Future<void> setDedupEnabled(bool enabled) async {
+    if (dedupEnabled == enabled) return;
+    dedupEnabled = enabled;
+    await db.writeSetting(dedupEnabledKey, '$enabled');
+    _listenStarredCount();
+    if (enabled) await sweepDuplicateArticles();
+    await reloadArticles();
+    _safeNotify();
+    debugPrint('done, 相同文章去重更新, dedup: $enabled');
+  }
+
+  Future<int> sweepDuplicateArticles() async {
+    if (!dedupEnabled) return 0;
+    if (_dupSweeping) {
+      _dupSweepPending = true;
+      debugPrint('skip, 去重清理已在进行中, 排队本轮结束后再跑');
+      return 0;
+    }
+    _dupSweeping = true;
+    var marked = 0;
+    try {
+      final ids = await db.duplicateUnreadIds();
+      if (ids.isNotEmpty) {
+        await db.setReadBulk(ids, true);
+        marked = ids.length;
+        _unreadReadStay.removeAll(ids);
+        await _pushEntriesStatus(
+          [for (final id in ids) int.parse(id.substring(3))],
+          'read',
+        );
+        debugPrint(
+            'done, 去重清理标记已读, count: $marked, 判定: 同标题留最早入库、收藏副本优先且豁免');
+      }
+    } catch (e) {
+      debugPrint('fail, 去重清理失败, err: $e');
+    } finally {
+      _dupSweeping = false;
+    }
+    if (_dupSweepPending) {
+      _dupSweepPending = false;
+      return sweepDuplicateArticles();
+    }
+    return marked;
+  }
+
+  Future<void> _pushEntriesStatus(List<int> entryIds, String status) async {
+    if (entryIds.isEmpty) return;
+    final ops = [for (final id in entryIds) ReadOp.entry(id, status)];
+    await db.appendReadOps(ops);
+    unawaited(_serialized(() async {
+      var remaining = ops.length;
+      try {
+        final client = minifluxClient();
+        for (var i = 0; i < ops.length; i += MinifluxPuller.statusBatchLimit) {
+          final chunk =
+              ops.skip(i).take(MinifluxPuller.statusBatchLimit).toList();
+          await client.setEntriesStatus(
+            [for (final op in chunk) op.id],
+            status,
+          );
+          await db.removeReadOps(chunk);
+          remaining -= chunk.length;
+        }
+      } catch (e) {
+        debugPrint(
+            'skip, 已读批量推送失败留离线队列, status: $status, count: $remaining, err: $e');
+      }
+    }));
+  }
+
+  Future<void> _propagateDedupRead(String id, bool target) async {
+    if (!dedupEnabled) return;
+    final states = await db.sameTitleStates(id);
+    final changed = [
+      for (final s in states)
+        if (s.isRead != target) s.id,
+    ];
+    if (changed.isEmpty) return;
+    await db.setReadBulk(changed, target);
+    for (final cid in changed) {
+      _patchItemRead(cid, target);
+    }
+    await _pushEntriesStatus(
+      [for (final cid in changed) int.parse(cid.substring(3))],
+      target ? 'read' : 'unread',
+    );
+    debugPrint('done, 去重联动已读, count: ${changed.length}, target: $target');
+  }
+
+  Future<void> _propagateDedupStar(String id, bool target, int nowMs) async {
+    if (!dedupEnabled) return;
+    final states = await db.sameTitleStates(id);
+    final changed = [
+      for (final s in states)
+        if (s.starred != target) s.id,
+    ];
+    if (changed.isEmpty) return;
+    await db.setStarredBulk(changed, target, nowMs);
+    for (final cid in changed) {
+      _patchItemStarred(cid, target, target ? nowMs : 0);
+    }
+    final ops = [
+      for (final cid in changed)
+        ReadOp.star(int.parse(cid.substring(3)), target ? 'star' : 'unstar'),
+    ];
+    await db.appendReadOps(ops);
+    unawaited(_serialized(() async {
+      var remaining = ops.length;
+      try {
+        final client = minifluxClient();
+        for (var i = 0; i < ops.length; i += MinifluxPuller.statusBatchLimit) {
+          final chunk =
+              ops.skip(i).take(MinifluxPuller.statusBatchLimit).toList();
+          await client.setEntriesStarred(
+            [for (final op in chunk) op.id],
+            target,
+          );
+          await db.removeReadOps(chunk);
+          remaining -= chunk.length;
+        }
+      } catch (e) {
+        debugPrint('skip, 收藏联动推送失败留离线队列, count: $remaining, err: $e');
+      }
+    }));
+    debugPrint('done, 去重联动收藏, count: ${changed.length}, target: $target');
   }
 
   Future<void> setStarRetentionDays(int days) async {

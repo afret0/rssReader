@@ -153,7 +153,7 @@ void main() {
             of: find.byType(SettingsPage),
             matching: find.byType(Scrollable),
           )
-          .first,
+          .last,
     );
     await tester.tap(tile);
     await tester.pump();
@@ -181,7 +181,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final urlField = find.widgetWithText(TextField, 'Miniflux 地址（如 http://121.40.66.234:18080）');
     await tester.scrollUntilVisible(urlField, 200, scrollable: scrollable);
     await tester.enterText(urlField, 'http://draft');
@@ -243,7 +243,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     expect(find.text('图片'), findsOneWidget);
     expect(find.text('视频'), findsOneWidget);
     expect(find.text('手机流量也下载'), findsNothing);
@@ -319,6 +319,47 @@ void main() {
     await db.close();
   });
 
+  testWidgets('短视频循环开关默认开, 关掉落库且重启保留', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    videoCacheOverride = _FakeVideoCache();
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    expect(store.videoShortLoop, isTrue);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: ListenableBuilder(
+        listenable: store,
+        builder: (_, _) => SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+      ),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .last;
+    final tile = find.widgetWithText(SwitchListTile, '短视频循环');
+    await tester.scrollUntilVisible(tile, 200, scrollable: scrollable);
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    await tester.tap(tile);
+    await tester.pump();
+    expect(store.videoShortLoop, isFalse);
+    expect(await db.readSetting(AppStore.videoShortLoopKey), 'false');
+    videoCacheOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    final reopened = AppStore(db);
+    await reopened.init();
+    expect(reopened.videoShortLoop, isFalse);
+    reopened.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
   testWidgets('登录失效显示已失效, 检测按钮重新验证', (tester) async {
     tester.view.physicalSize = const Size(1400, 1600);
     tester.view.devicePixelRatio = 1.0;
@@ -357,7 +398,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final biliTitle = find.text('B站登录');
     await tester.scrollUntilVisible(biliTitle, 200, scrollable: scrollable);
     await tester.pump();
@@ -405,7 +446,7 @@ void main() {
           of: find.byType(SettingsPage),
           matching: find.byType(Scrollable),
         )
-        .first;
+        .last;
     final check = find.widgetWithText(TextButton, '检测');
     await tester.scrollUntilVisible(check, 200, scrollable: scrollable);
     await tester.pump();
@@ -419,6 +460,85 @@ void main() {
     expect(attempts, 2);
     expect(find.text('验证失败（网络错误）'), findsOneWidget);
     videoCacheOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('settings content filter card autosaves the global title blacklist',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .last;
+    final field = find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔）');
+    await tester.scrollUntilVisible(field, 200, scrollable: scrollable);
+    expect(find.byKey(const ValueKey('filter-keywords-save')), findsNothing);
+    await tester.enterText(field, ' 广告 ，推广, ad，AD,');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(store.filterKeywords, isEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+
+    expect(store.filterKeywords, ['广告', '推广', 'ad']);
+    expect(
+      jsonDecode((await db.readSetting(AppStore.filterKeywordsKey))!),
+      ['广告', '推广', 'ad'],
+    );
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('pending filter keywords edit is flushed when settings closes',
+      (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+    ));
+    await tester.pump();
+
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .last;
+    final field = find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔）');
+    await tester.scrollUntilVisible(field, 200, scrollable: scrollable);
+    await tester.enterText(field, '促销');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(store.filterKeywords, isEmpty);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(store.filterKeywords, ['促销']);
+    expect(
+      jsonDecode((await db.readSetting(AppStore.filterKeywordsKey))!),
+      ['促销'],
+    );
+
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();

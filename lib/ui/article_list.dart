@@ -11,6 +11,7 @@ class ArticleListPane extends StatelessWidget {
   final ScrollController scrollController;
   final void Function(String articleId) onOpen;
   final Widget? leading;
+  final VoidCallback? onHide;
 
   const ArticleListPane({
     super.key,
@@ -20,6 +21,7 @@ class ArticleListPane extends StatelessWidget {
     required this.scrollController,
     required this.onOpen,
     this.leading,
+    this.onHide,
   });
 
   @override
@@ -55,6 +57,22 @@ class ArticleListPane extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (store.scope.kind != ScopeKind.history)
+                  RssIconButton(
+                    key: const Key('article-list-sort'),
+                    icon: store.listAscending
+                        ? Icons.arrow_upward
+                        : Icons.arrow_downward,
+                    label: store.listAscending
+                        ? '排序：早的在前，点击改为新的在前'
+                        : '排序：新的在前，点击改为早的在前',
+                    onPressed: () async {
+                      await store.setListAscending(!store.listAscending);
+                      if (scrollController.hasClients) {
+                        scrollController.jumpTo(0);
+                      }
+                    },
+                  ),
                 if (store.refreshing)
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: RssSpacing.sm),
@@ -101,6 +119,13 @@ class ArticleListPane extends StatelessWidget {
                               SnackBar(content: Text('已标记 $n 篇为已读')),
                             );
                           },
+                  ),
+                if (onHide != null)
+                  RssIconButton(
+                    key: const Key('article-list-hide'),
+                    icon: Icons.menu_open,
+                    label: '收起文章列表',
+                    onPressed: onHide,
                   ),
               ],
             ),

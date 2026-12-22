@@ -39,7 +39,7 @@ Future<void> _seed(AppStore store) async {
         feedId: 'f1',
         title: 'T$i',
         contentHtml: Value('<p>body $i</p>'),
-        publishedAt: 1000 - i,
+        publishedAt: 1000 + i,
         fetchedAt: 1,
       ),
   ]);
@@ -436,7 +436,7 @@ void main() {
           '<img src="https://x.example/b.jpg"/>'
           '${List.generate(30, (i) => '<p>body $i</p>').join()}',
         ),
-        publishedAt: 999,
+        publishedAt: 998,
         fetchedAt: 1,
       ),
       ArticlesCompanion.insert(
@@ -444,7 +444,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>body 2</p>'),
-        publishedAt: 998,
+        publishedAt: 999,
         fetchedAt: 1,
       ),
     ]);
@@ -725,5 +725,64 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
+  });
+
+  testWidgets('mouse back button pops, other buttons and android do not', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final store = await _store();
+    await pushSettings(tester, store);
+    final center = tester.getCenter(find.byType(SettingsPage));
+
+    for (final buttons in [
+      kPrimaryMouseButton,
+      kSecondaryMouseButton,
+      kMiddleMouseButton,
+      kForwardMouseButton,
+    ]) {
+      final gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+        buttons: buttons,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+    }
+
+    var touch = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.touch,
+      buttons: kBackMouseButton,
+    );
+    await touch.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+
+    var gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsNothing);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    await pushSettings(tester, store);
+    gesture = await tester.startGesture(
+      tester.getCenter(find.byType(SettingsPage)),
+      kind: PointerDeviceKind.mouse,
+      buttons: kBackMouseButton,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+
+    debugDefaultTargetPlatformOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 }

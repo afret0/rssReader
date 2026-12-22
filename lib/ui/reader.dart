@@ -18,6 +18,7 @@ import 'feed_manage_page.dart';
 import 'image_fallback.dart';
 import 'image_viewer.dart';
 import 'reader_boundary.dart';
+import 'rss_icons.dart';
 import 'rss_image.dart';
 import 'rss_widgets.dart';
 import 'theme.dart';
@@ -797,7 +798,32 @@ List<RssBlock> parseHtmlBlocks(
     }
     i++;
   }
+  if (_isBbcLink(articleLink)) _stripBbcSkipNav(blocks);
   return blocks;
+}
+
+bool _isBbcLink(String link) {
+  final host = Uri.tryParse(link)?.host.toLowerCase() ?? '';
+  return host == 'bbc.com' ||
+      host.endsWith('.bbc.com') ||
+      host == 'bbc.co.uk' ||
+      host.endsWith('.bbc.co.uk');
+}
+
+void _stripBbcSkipNav(List<RssBlock> blocks) {
+  const startMark = 'Skip content and continue reading';
+  const endMark = 'End of content';
+  var start = -1;
+  for (var i = 0; i < blocks.length; i++) {
+    final text = blocks[i].plainText.trim();
+    if (start < 0) {
+      if (text == startMark) start = i;
+    } else if (text == endMark) {
+      blocks.removeRange(start, i + 1);
+      i = start - 1;
+      start = -1;
+    }
+  }
 }
 
 class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
@@ -822,10 +848,11 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 }
 
 class ReaderPane extends StatefulWidget {
-  static const double endSwipeFraction = 1 / 3;
+  static const double endSwipeFraction = 1 / 4;
 
   final AppStore store;
   final bool showBack;
+  final Widget? leading;
   final ArticleWithFeed? item;
   final ScrollController? scrollController;
   final bool pagerMode;
@@ -839,6 +866,7 @@ class ReaderPane extends StatefulWidget {
     super.key,
     required this.store,
     this.showBack = false,
+    this.leading,
     this.item,
     this.scrollController,
     this.pagerMode = false,
@@ -888,6 +916,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   bool _readFired = false;
   double _centerSpacer = 0;
   final ValueNotifier<int> _galleryIndex = ValueNotifier<int>(-1);
+  final Map<int, Size> _imageNatural = {};
   List<Widget>? _bodyCache;
   ({String articleId, String query, double cap, RssTokens tokens})?
   _bodyCacheKey;
@@ -1034,6 +1063,7 @@ class _ReaderPaneState extends State<ReaderPane> {
       _parsedContentHtml = null;
       _bodyCache = null;
       _bodyCacheKey = null;
+      _imageNatural.clear();
       return;
     }
     if (selected.article.id == _parsedArticleId &&
@@ -1044,6 +1074,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     _parsedContentHtml = selected.article.contentHtml;
     _bodyCache = null;
     _bodyCacheKey = null;
+    _imageNatural.clear();
     _centerSpacer = 0;
     _blocks = parseHtmlBlocks(
       selected.article.contentHtml,
@@ -1281,12 +1312,33 @@ class _ReaderPaneState extends State<ReaderPane> {
     final t = inkOf(context);
     final selected = _effectiveItem;
     if (selected == null) {
+      final empty = Text(
+        '选择一篇文章开始阅读',
+        style: TextStyle(fontSize: 13, color: t.inkFaint),
+      );
+      if (widget.leading == null) {
+        return Container(
+          color: Colors.transparent,
+          alignment: Alignment.center,
+          child: empty,
+        );
+      }
       return Container(
         color: Colors.transparent,
-        alignment: Alignment.center,
-        child: Text(
-          '选择一篇文章开始阅读',
-          style: TextStyle(fontSize: 13, color: t.inkFaint),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                RssSpacing.xl,
+                RssSpacing.lg,
+                RssSpacing.xl,
+                RssSpacing.sm,
+              ),
+              child: Row(children: [widget.leading!]),
+            ),
+            Expanded(child: Center(child: empty)),
+          ],
         ),
       );
     }
@@ -1309,6 +1361,10 @@ class _ReaderPaneState extends State<ReaderPane> {
             ),
             child: Row(
               children: [
+                if (widget.leading != null) ...[
+                  widget.leading!,
+                  const SizedBox(width: RssSpacing.sm),
+                ],
                 if (widget.showBack) ...[
                   RssIconButton(
                     icon: Icons.arrow_back,
@@ -1326,7 +1382,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-copy-link'),
-                  icon: Icons.link,
+                  iconWidget: const RssGlyphIcon(
+                    RssGlyph.link,
+                    size: _toolbarIconSize,
+                  ),
                   label: '复制文章链接',
                   size: _toolbarIconSize,
                   minHit: _toolbarHit,
@@ -1337,9 +1396,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-toggle-read'),
-                  icon: article.isRead
-                      ? Icons.circle_outlined
-                      : Icons.check_circle_outline,
+                  iconWidget: RssGlyphIcon(
+                    article.isRead ? RssGlyph.circleDot : RssGlyph.circleCheck,
+                    size: _toolbarIconSize,
+                  ),
                   label: article.isRead ? '标为未读' : '标为已读',
                   size: _toolbarIconSize,
                   minHit: _toolbarHit,
@@ -1348,7 +1408,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                 ),
                 RssIconButton(
                   key: const Key('reader-toggle-star'),
-                  icon: article.starred ? Icons.star : Icons.star_outline,
+                  iconWidget: RssGlyphIcon(
+                    article.starred ? RssGlyph.starFilled : RssGlyph.star,
+                    size: _toolbarIconSize,
+                  ),
                   label: article.starred ? '取消收藏' : '收藏',
                   selected: article.starred,
                   size: _toolbarIconSize,
@@ -1539,16 +1602,25 @@ class _ReaderPaneState extends State<ReaderPane> {
   Widget _maybeScrollbar(Widget child) =>
       widget.pagerMode ? child : Scrollbar(controller: _scroll, child: child);
 
-  List<RssImageRef> _imageRefs(String articleId) => [
-    for (final b in _blocks)
-      if (b.kind == BlockKind.image)
+  List<RssImageRef> _imageRefs(String articleId) {
+    final refs = <RssImageRef>[];
+    var idx = 0;
+    for (final b in _blocks) {
+      if (b.kind != BlockKind.image) continue;
+      final n = _imageNatural[idx];
+      refs.add(
         RssImageRef(
           url: b.imageUrl,
           fullUrl: b.imageFullUrl,
           thumbUrl: b.imageThumbUrl,
           tag: '$articleId:${b.ordinal}',
+          aspect: n == null || n.height <= 0 ? null : n.width / n.height,
         ),
-  ];
+      );
+      idx++;
+    }
+    return refs;
+  }
 
   Future<void> _openViewer(String articleId, int index) async {
     final landed = await Navigator.of(context).push<int>(
@@ -1573,6 +1645,11 @@ class _ReaderPaneState extends State<ReaderPane> {
     return _bodyCache = _bodyChildren(t, articleId);
   }
 
+  static bool _isCaptionBlock(RssBlock b) =>
+      b.kind == BlockKind.paragraph ||
+      b.kind == BlockKind.heading ||
+      b.kind == BlockKind.caption;
+
   bool get _mediaOnlyArticle {
     var media = 0;
     for (final b in _blocks) {
@@ -1581,7 +1658,8 @@ class _ReaderPaneState extends State<ReaderPane> {
         continue;
       }
       if (b.kind == BlockKind.hr) continue;
-      if (b.plainText.trim().isNotEmpty) return false;
+      if (b.plainText.trim().isEmpty) continue;
+      if (media > 0 || !_isCaptionBlock(b)) return false;
     }
     return media >= 2;
   }
@@ -1603,6 +1681,12 @@ class _ReaderPaneState extends State<ReaderPane> {
       if (videos.isNotEmpty) (image: false, at: videos),
     ]..sort((a, b) => a.at.first.compareTo(b.at.first));
     final widgets = <Widget>[];
+    for (var i = 0; i < _blocks.length; i++) {
+      final b = _blocks[i];
+      if (b.kind == BlockKind.image || b.kind == BlockKind.video) break;
+      if (b.kind == BlockKind.hr || b.plainText.trim().isEmpty) continue;
+      widgets.add(_measureText(_blockWidget(t, b, i)));
+    }
     for (final g in groups) {
       final first = g.at.first;
       if (g.image) {
@@ -1620,6 +1704,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   onLoaded: _onImageLoaded,
                   onOpen: (url) => _openLink(url),
                   onView: () => _openViewer(articleId, 0),
+                  onNatural: (s) => _imageNatural[0] = s,
                 ),
               ),
             ),
@@ -1639,6 +1724,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   onLoaded: _onImageLoaded,
                   onOpen: (url) => _openLink(url),
                   onView: (g) => _openViewer(articleId, g),
+                  onNatural: (i, s) => _imageNatural[i] = s,
                 ),
               ),
             ),
@@ -1661,6 +1747,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 videos: [for (final k in g.at) _blocks[k].video!],
                 capHeight: cap,
                 author: _effectiveItem?.article.author ?? '',
+                feedServerId: _effectiveItem?.feed.serverId ?? 0,
               ),
             ),
           ),
@@ -1701,6 +1788,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   videos: [for (var k = i; k < j; k++) _blocks[k].video!],
                   capHeight: cap,
                   author: _effectiveItem?.article.author ?? '',
+                  feedServerId: _effectiveItem?.feed.serverId ?? 0,
                 ),
               ),
             ),
@@ -1739,6 +1827,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
                 onView: () => _openViewer(articleId, startGlobal),
+                onNatural: (s) => _imageNatural[startGlobal] = s,
               ),
             ),
           ),
@@ -1757,6 +1846,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
                 onView: (g) => _openViewer(articleId, g),
+                onNatural: (i, s) => _imageNatural[startGlobal + i] = s,
               ),
             ),
           ),
@@ -1815,6 +1905,7 @@ class _ReaderPaneState extends State<ReaderPane> {
             ref: video,
             capHeight: MediaQuery.sizeOf(context).height * 0.8,
             author: _effectiveItem?.article.author ?? '',
+            feedServerId: _effectiveItem?.feed.serverId ?? 0,
           ),
         );
       case BlockKind.pre:
@@ -2090,6 +2181,7 @@ class _ImageBlock extends StatefulWidget {
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
   final VoidCallback onView;
+  final void Function(Size natural)? onNatural;
   const _ImageBlock({
     required this.url,
     required this.fullUrl,
@@ -2098,6 +2190,7 @@ class _ImageBlock extends StatefulWidget {
     required this.onLoaded,
     required this.onOpen,
     required this.onView,
+    this.onNatural,
   });
 
   @override
@@ -2154,6 +2247,7 @@ class _ImageBlockState extends State<_ImageBlock> {
             fit: BoxFit.contain,
             onNatural: (s) {
               if (!mounted) return;
+              widget.onNatural?.call(s);
               if (_natural == null ||
                   _natural!.width != s.width ||
                   _natural!.height != s.height) {
@@ -2227,6 +2321,7 @@ class _ImageCarousel extends StatefulWidget {
   final VoidCallback onLoaded;
   final void Function(String url) onOpen;
   final void Function(int globalIndex) onView;
+  final void Function(int localIndex, Size natural)? onNatural;
   const _ImageCarousel({
     super.key,
     required this.images,
@@ -2236,6 +2331,7 @@ class _ImageCarousel extends StatefulWidget {
     required this.onLoaded,
     required this.onOpen,
     required this.onView,
+    this.onNatural,
   });
 
   @override
@@ -2571,6 +2667,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                           fit: BoxFit.contain,
                                           onNatural: (s) {
                                             if (!mounted) return;
+                                            widget.onNatural?.call(i, s);
                                             final old = _natural[i];
                                             if (old == null ||
                                                 old.width != s.width ||
@@ -2743,6 +2840,7 @@ class _VideoCarousel extends StatefulWidget {
   final List<RssVideoRef> videos;
   final double capHeight;
   final String author;
+  final int feedServerId;
   const _VideoCarousel({
     super.key,
     required this.store,
@@ -2750,6 +2848,7 @@ class _VideoCarousel extends StatefulWidget {
     required this.videos,
     required this.capHeight,
     this.author = '',
+    this.feedServerId = 0,
   });
 
   @override
@@ -2956,6 +3055,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   active: i == _index,
                                   resizable: false,
                                   author: widget.author,
+                                  feedServerId: widget.feedServerId,
                                   onNatural: (s) {
                                     if (!mounted) return;
                                     final old = _natural[i];

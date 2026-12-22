@@ -17,6 +17,7 @@ import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/image_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/image_fallback.dart';
 import 'package:rss_reader/ui/image_viewer.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_image.dart';
@@ -65,8 +66,10 @@ Future<void> _seed(
 Future<void> _warm(WidgetTester tester, String url) async {
   await tester.pumpWidget(const SizedBox());
   await tester.runAsync(
-    () =>
-        precacheImage(NetworkImage(url), tester.element(find.byType(SizedBox))),
+    () => precacheImage(
+      NetworkImage(url, headers: imageRequestHeaders(url)),
+      tester.element(find.byType(SizedBox)),
+    ),
   );
 }
 
@@ -340,6 +343,26 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
+    await _teardown(tester, store);
+  });
+
+  testWidgets('inline natural aspect flows into the gallery ref', (tester) async {
+    final png = await _png(tester, 800, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(store, '<img src="https://x.example/hero-flow.png"/>');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.tap(find.byType(RssFallbackImage));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final page = tester.widget<ImageViewerPage>(find.byType(ImageViewerPage));
+    expect(page.images.single.aspect, closeTo(2, 0.01));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    debugNetworkImageHttpClientProvider = null;
     await _teardown(tester, store);
   });
 
@@ -1044,6 +1067,34 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('gallery reserves window-fit box from aspect before original lands', (
+    tester,
+  ) async {
+    const full = 'https://x.example/hero-aspect-full.png';
+    final big = await _png(tester, 1200, 600);
+    final gated = _GatedClient(big);
+    debugNetworkImageHttpClientProvider = () => gated;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [RssImageRef(url: full, tag: 'hero', aspect: 2)],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(tester.getSize(find.byType(RssFallbackImage)), const Size(800, 400));
+    await tester.runAsync(() async {
+      gated.gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    });
+    await tester.pump();
+    expect(tester.getSize(find.byType(RssFallbackImage)), const Size(800, 400));
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery original is disk-cached and reopens without network', (
     tester,
   ) async {
@@ -1479,6 +1530,53 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('gallery single image swipe both directions closes', (tester) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/single-probe.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ImageViewerPage(
+                      images: [
+                        RssImageRef(
+                          url: 'https://x.example/single-probe.png',
+                          tag: 'sp',
+                        ),
+                      ],
+                      initialIndex: 0,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing, reason: 'right swipe');
+
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(PageView), const Offset(-500, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewerPage), findsNothing, reason: 'left swipe');
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('gallery return syncs the reader carousel to the last image', (
     tester,
   ) async {
@@ -1651,6 +1749,48 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('leading caption still merges media into two carousels', (
+    tester,
+  ) async {
+    const video =
+        '<video poster="https://example.com/p.jpg">'
+        '<source src="https://f.video.weibocdn.com/v1.mp4"/></video>';
+    final store = await _store();
+    await _seed(
+      store,
+      '<p>你可能是爱上我了</p><br/><br/><img src="https://x.example/a.jpg"/>'
+      '$video<img src="https://x.example/b.jpg"/>',
+      link: 'https://weibo.com/1835110811/Ru4TwcDrj',
+    );
+    await _pumpReader(tester, store);
+    final images = find.byKey(const ValueKey('image-carousel:mf-11:merged'));
+    expect(images, findsOneWidget);
+    expect(find.byType(VideoBlock), findsOneWidget);
+    expect(find.text('1/2'), findsOneWidget);
+    final caption = find.text('你可能是爱上我了');
+    expect(caption, findsOneWidget);
+    expect(
+      tester.getTopLeft(caption).dy,
+      lessThan(tester.getTopLeft(images).dy),
+    );
+    await _teardown(tester, store);
+  });
+
+  testWidgets('caption between media keeps article unmerged', (tester) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<p>开头文案</p><img src="https://x.example/a.jpg"/><p>中间文案</p>'
+      '<img src="https://x.example/b.jpg"/>',
+    );
+    await _pumpReader(tester, store);
+    expect(
+      find.byKey(const ValueKey('image-carousel:mf-11:merged')),
+      findsNothing,
+    );
+    await _teardown(tester, store);
+  });
+
   testWidgets('carousel boundary arrow absorbs tap instead of opening viewer', (
     tester,
   ) async {
@@ -1792,7 +1932,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop video ending gets a third-viewport blank', (
+  testWidgets('desktop video ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1820,7 +1960,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop video carousel ending gets a third-viewport blank', (
+  testWidgets('desktop video carousel ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final store = await _store();
@@ -1878,7 +2018,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('desktop image ending gets a third-viewport blank', (
+  testWidgets('desktop image ending gets a quarter-viewport blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);
@@ -1907,7 +2047,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('vertical image ending gets a third-viewport swipe blank', (
+  testWidgets('vertical image ending gets a quarter-viewport swipe blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);
@@ -2046,7 +2186,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>next article</p>'),
-        publishedAt: 0,
+        publishedAt: 2,
         fetchedAt: 1,
       ),
     ]);
@@ -2095,7 +2235,7 @@ void main() {
         feedId: 'f1',
         title: 'T0',
         contentHtml: const Value('<p>previous article</p>'),
-        publishedAt: 2,
+        publishedAt: 0,
         fetchedAt: 1,
       ),
     ]);
@@ -2139,7 +2279,7 @@ void main() {
         feedId: 'f1',
         title: 'T2',
         contentHtml: const Value('<p>next article</p>'),
-        publishedAt: 0,
+        publishedAt: 2,
         fetchedAt: 1,
       ),
     ]);
@@ -2412,6 +2552,76 @@ void main() {
 
     debugNetworkImageHttpClientProvider = null;
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('gallery paging arrows page images and gray out at the edges', (
+    tester,
+  ) async {
+    final png = await _png(tester, 200, 100);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    await _warm(tester, 'https://x.example/garrow.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: ImageViewerPage(
+          images: [
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga0'),
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga1'),
+            RssImageRef(url: 'https://x.example/garrow.png', tag: 'ga2'),
+          ],
+          initialIndex: 0,
+          onOpen: (_) {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1/3'), findsOneWidget);
+    final left = find.byIcon(Icons.chevron_left);
+    final right = find.byIcon(Icons.chevron_right);
+    expect(left, findsOneWidget);
+    expect(right, findsOneWidget);
+    final leftHit = find
+        .ancestor(of: left, matching: find.byType(GestureDetector))
+        .first;
+    expect(tester.getSize(leftHit), const Size(56, 56));
+    expect(
+      tester
+          .widget<Opacity>(
+            find.ancestor(of: left, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      0.35,
+    );
+    await tester.tapAt(tester.getCenter(left));
+    await tester.pumpAndSettle();
+    expect(find.text('1/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+
+    final rightSpot = tester.getCenter(right);
+    await tester.tapAt(rightSpot + const Offset(25, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(rightSpot);
+    await tester.pumpAndSettle();
+    expect(find.text('3/3'), findsOneWidget);
+    expect(
+      tester
+          .widget<Opacity>(
+            find.ancestor(of: right, matching: find.byType(Opacity)).first,
+          )
+          .opacity,
+      0.35,
+    );
+    await tester.tapAt(rightSpot);
+    await tester.pumpAndSettle();
+    expect(find.text('3/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    await tester.tapAt(tester.getCenter(left));
+    await tester.pumpAndSettle();
+    expect(find.text('2/3'), findsOneWidget);
+    expect(find.byType(ImageViewerPage), findsOneWidget);
+    debugNetworkImageHttpClientProvider = null;
   });
 
   testWidgets('gallery trackpad pinch does not page or close', (tester) async {
@@ -2755,7 +2965,10 @@ void main() {
     await _warm(tester, 'https://x.example/hover-a.png');
     await tester.runAsync(
       () => precacheImage(
-        NetworkImage('https://x.example/hover-b.png'),
+        NetworkImage(
+          'https://x.example/hover-b.png',
+          headers: imageRequestHeaders('https://x.example/hover-b.png'),
+        ),
         tester.element(find.byType(SizedBox)),
       ),
     );

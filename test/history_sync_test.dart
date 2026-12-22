@@ -7,11 +7,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/author_volume_sync.dart';
+import 'package:rss_reader/data/article_filter.dart';
 import 'package:rss_reader/data/credential_sync.dart';
+import 'package:rss_reader/data/filter_sync.dart';
 import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/history_sync_state.dart';
+import 'package:rss_reader/video_gain.dart';
 
 import 'fake_miniflux_server.dart';
 
@@ -51,7 +54,7 @@ class FakeBucket {
       final body = objects[key];
       return body == null
           ? http.Response('<Error><Message>no</Message></Error>', 404)
-          : http.Response(body, 200);
+          : http.Response.bytes(utf8.encode(body), 200);
     }
     if (req.method == 'PUT') {
       objects[key] = req.body;
@@ -1143,16 +1146,16 @@ void main() {
     bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
         jsonEncode({
       'v': 1,
-      'a': {'A': {'g': 2.5, 't': now + 1}},
+      'a': {'A': {'g': 1.5, 't': now + 1}},
       'device': 'dev-b',
     });
     await state.syncNow(httpClient: bucket.s3Client());
-    expect(appliedV, {'A': 2.5});
+    expect(appliedV, {'A': 1.5});
     expect(
       AuthorVolumeSync.decodeVolumes(
         await db.readSetting(AuthorVolumeSync.volumesKey),
       ),
-      {'A': 2.5},
+      {'A': 1.5},
     );
     state.dispose();
     await db.close();
@@ -1165,9 +1168,9 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store.init();
-    await store.setVideoVolume(2.5, author: 'A');
+    await store.setVideoVolume(1.5, author: 'A');
     await store.setVideoVolume(0, author: 'A');
-    expect(store.authorVolume('A'), 2.5);
+    expect(store.authorVolume('A'), 1.5);
     await store.setVideoVolume(1.5);
     expect(store.authorVolumes.keys, ['A']);
     expect(store.authorVolume(''), isNull);
@@ -1176,12 +1179,297 @@ void main() {
       httpClient: MockClient((_) async => http.Response('', 404)),
     );
     await store2.init();
-    expect(store2.authorVolume('A'), 2.5);
+    expect(store2.authorVolume('A'), 1.5);
     expect(store2.authorVolumesAt['A'], isNotNull);
     await store2.applySyncedAuthorVolumes({'A': 9.0}, {'A': now});
-    expect(store2.authorVolume('A'), 3.0);
+    expect(store2.authorVolume('A'), videoVolumeMax);
     store.dispose();
     store2.dispose();
+    await db.close();
+  });
+
+  test('feed volume sync: local records upload beside remote authors', () async {
+    final db = await volDb({'A': 0.5}, {'A': now - 1000});
+    await db.writeSetting(
+      AuthorVolumeSync.feedVolumesKey,
+      jsonEncode({'7': 1.4}),
+    );
+    await db.writeSetting(
+      AuthorVolumeSync.feedStampsKey,
+      jsonEncode({'7': now - 500}),
+    );
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {'B': {'g': 0.8, 't': now - 2000}},
+      'device': 'dev-b',
+    });
+    await AuthorVolumeSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final register = volRegister(bucket);
+    expect((register['a'] as Map).keys.toSet(), {'A', 'B'});
+    expect((register['f'] as Map)['7'], {'g': 1.4, 't': now - 500});
+    await db.close();
+  });
+
+  test('feed volume sync: newer remote applies with callback', () async {
+    final db = await volDb({}, {});
+    await db.writeSetting(
+      AuthorVolumeSync.feedVolumesKey,
+      jsonEncode({'7': 1.2}),
+    );
+    await db.writeSetting(
+      AuthorVolumeSync.feedStampsKey,
+      jsonEncode({'7': now - 5000}),
+    );
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${AuthorVolumeSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'f': {'7': {'g': 2.2, 't': now}},
+      'device': 'dev-b',
+    });
+    Map<String, double>? appliedV;
+    Map<String, int>? appliedT;
+    await AuthorVolumeSync(db, onFeedApplied: (v, t) async {
+      appliedV = v;
+      appliedT = t;
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      AuthorVolumeSync.decodeVolumes(
+        await db.readSetting(AuthorVolumeSync.feedVolumesKey),
+        label: '源',
+      ),
+      {'7': 2.2},
+    );
+    expect(appliedV, {'7': 2.2});
+    expect(appliedT, {'7': now});
+    await db.close();
+  });
+
+  test('feed volume store records survive restart, clamp, author wins', () async {
+    final db = await newDb();
+    final store = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store.init();
+    await store.setVideoVolume(1.5, feedServerId: 7);
+    await store.setVideoVolume(0, feedServerId: 7);
+    expect(store.feedVolume(7), 1.5);
+    expect(store.rememberedVolume(feedServerId: 7), 1.5);
+    await store.setVideoVolume(1.4, author: 'A');
+    expect(store.rememberedVolume(author: 'A', feedServerId: 7), 1.4);
+    expect(store.rememberedVolume(feedServerId: 7), 1.5);
+    expect(store.rememberedVolume(author: 'Z', feedServerId: 9), isNull);
+    expect(store.feedVolume(0), isNull);
+    final store2 = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store2.init();
+    expect(store2.feedVolume(7), 1.5);
+    expect(store2.feedVolumesAt['7'], isNotNull);
+    await store2.applySyncedFeedVolumes({'7': 9.0}, {'7': now});
+    expect(store2.feedVolume(7), videoVolumeMax);
+    store.dispose();
+    store2.dispose();
+    await db.close();
+  });
+
+  Future<AppDb> filterDb({
+    List<String> global = const [],
+    int globalAt = 0,
+    Map<String, List<String>> feeds = const {},
+    Map<String, int> feedStamps = const {},
+  }) async {
+    final db = await newDb();
+    if (global.isNotEmpty || globalAt > 0) {
+      await db.writeSetting(FilterSync.keywordsKey, jsonEncode(global));
+      await db.writeSetting(FilterSync.keywordsAtKey, '$globalAt');
+    }
+    if (feeds.isNotEmpty) {
+      await db.writeSetting(FilterSync.feedKeywordsKey, jsonEncode(feeds));
+      await db.writeSetting(
+        FilterSync.feedKeywordsAtKey,
+        jsonEncode(feedStamps),
+      );
+    }
+    return db;
+  }
+
+  Map<String, dynamic> filterRegister(FakeBucket bucket) =>
+      jsonDecode(
+        bucket.objects['$syncRootDirName/${FilterSync.objectName}']!,
+      ) as Map<String, dynamic>;
+
+  void putRemoteFilters(FakeBucket bucket, Object payload) {
+    bucket.objects['$syncRootDirName/${FilterSync.objectName}'] =
+        jsonEncode(payload);
+  }
+
+  test('filter sync: local global and feed rules upload', () async {
+    final db = await filterDb(
+      global: ['广告'],
+      globalAt: now - 1000,
+      feeds: {'7': ['恰饭']},
+      feedStamps: {'7': now - 500},
+    );
+    final bucket = FakeBucket();
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final reg = filterRegister(bucket);
+    expect((reg['g'] as Map)['k'], ['广告']);
+    expect((reg['g'] as Map)['t'], now - 1000);
+    expect(((reg['f'] as Map)['7'] as Map)['k'], ['恰饭']);
+    expect(reg['device'], 'dev-a');
+    await db.close();
+  });
+
+  test('filter sync: newer remote applies with callback', () async {
+    final db = await filterDb(global: ['广告'], globalAt: now - 5000);
+    final bucket = FakeBucket();
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'g': {'k': ['推广'], 't': now},
+      'f': {'9': {'k': ['软广'], 't': now}},
+      'device': 'dev-b',
+    });
+    List<String>? appliedGlobal;
+    Map<String, List<String>>? appliedFeeds;
+    await FilterSync(db, onApplied: (g, f) async {
+      appliedGlobal = g;
+      appliedFeeds = f;
+    }).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      decodeKeywords(await db.readSetting(FilterSync.keywordsKey)),
+      ['推广'],
+    );
+    expect(appliedGlobal, ['推广']);
+    expect(appliedFeeds, {'9': ['软广']});
+    expect(
+      FilterSync.decodeStamps(await db.readSetting(FilterSync.feedKeywordsAtKey)),
+      {'9': now},
+    );
+    await db.close();
+  });
+
+  test('filter sync: upload preserves remote-only feed rules', () async {
+    final db = await filterDb(feeds: {'7': ['恰饭']}, feedStamps: {'7': now});
+    final bucket = FakeBucket();
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'f': {'9': {'k': ['软广'], 't': now - 1000}},
+      'device': 'dev-b',
+    });
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final f = filterRegister(bucket)['f'] as Map;
+    expect(f.keys.toSet(), {'7', '9'});
+    expect(
+      decodeFeedKeywords(await db.readSetting(FilterSync.feedKeywordsKey)),
+      {'7': ['恰饭'], '9': ['软广']},
+    );
+    await db.close();
+  });
+
+  test('filter sync: same-ms tie breaks lexicographically', () async {
+    final db = await filterDb(global: ['a'], globalAt: now);
+    final bucket = FakeBucket();
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'g': {'k': ['b'], 't': now},
+      'device': 'dev-b',
+    });
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(decodeKeywords(await db.readSetting(FilterSync.keywordsKey)), ['b']);
+
+    final db2 = await filterDb(global: ['b'], globalAt: now);
+    final bucket2 = FakeBucket();
+    putRemoteFilters(bucket2, {
+      'v': 1,
+      'g': {'k': ['a'], 't': now},
+      'device': 'dev-b',
+    });
+    await FilterSync(db2).sync(s3(bucket2), device: 'dev-a', nowMs: now);
+    expect(decodeKeywords(await db2.readSetting(FilterSync.keywordsKey)), ['b']);
+    expect((filterRegister(bucket2)['g'] as Map)['k'], ['b']);
+    await db.close();
+    await db2.close();
+  });
+
+  test('filter sync: cleared list propagates to the other device', () async {
+    final db = await filterDb(global: [], globalAt: now);
+    final bucket = FakeBucket();
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'g': {'k': ['广告'], 't': now - 1000},
+      'device': 'dev-b',
+    });
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((filterRegister(bucket)['g'] as Map)['k'], isEmpty);
+
+    final db2 = await filterDb(global: ['广告'], globalAt: now - 1000);
+    await FilterSync(db2).sync(s3(bucket), device: 'dev-b', nowMs: now);
+    expect(decodeKeywords(await db2.readSetting(FilterSync.keywordsKey)), isEmpty);
+    await db.close();
+    await db2.close();
+  });
+
+  test('filter sync: existing rules migrate a stamp on first sync', () async {
+    final db = await filterDb(global: ['广告']);
+    final bucket = FakeBucket();
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(await db.readSetting(FilterSync.keywordsAtKey), '$now');
+    expect((filterRegister(bucket)['g'] as Map)['t'], now);
+    await db.close();
+  });
+
+  test('filter sync: malformed remote rule is ignored', () async {
+    final db = await filterDb(global: ['广告'], globalAt: now);
+    final bucket = FakeBucket();
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'g': {'k': 'not-a-list', 't': now + 1000},
+      'device': 'dev-b',
+    });
+    await FilterSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      decodeKeywords(await db.readSetting(FilterSync.keywordsKey)),
+      ['广告'],
+    );
+    await db.close();
+  });
+
+  test('filter sync rides the history sync cycle', () async {
+    final db = await filterDb(global: ['广告'], globalAt: now - 1000);
+    final bucket = FakeBucket();
+    final state = HistorySyncState(db);
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    List<String>? applied;
+    state.onFilters = (g, f) async => applied = g;
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(state.lastError, '');
+    expect((filterRegister(bucket)['g'] as Map)['k'], ['广告']);
+    expect(applied, isNull);
+
+    putRemoteFilters(bucket, {
+      'v': 1,
+      'g': {'k': ['推广', '软广'], 't': now + 1},
+      'device': 'dev-b',
+    });
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(applied, ['推广', '软广']);
+    expect(
+      decodeKeywords(await db.readSetting(FilterSync.keywordsKey)),
+      ['推广', '软广'],
+    );
+    state.dispose();
     await db.close();
   });
 }

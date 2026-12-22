@@ -59,23 +59,23 @@ void main() {
     );
     await store.refreshAll(manual: true);
     await store.setScope(ViewScope.unread);
-    expect(ids(), ['mf-$a', 'mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b', 'mf-$a']);
 
     await store.openArticle('mf-$b');
     await store.openArticle('mf-$c', markRead: false);
     await store.markRead('mf-$c');
     await store.refreshAll(manual: true);
 
-    expect(ids(), ['mf-$a', 'mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b', 'mf-$a']);
     expect(
       store.items.where((e) => e.article.id == 'mf-$b').first.article.isRead,
       isTrue,
     );
     expect(store.selectedArticleId, 'mf-$c');
-    expect(ids().indexOf('mf-$c'), 2);
+    expect(ids().indexOf('mf-$c'), 0);
 
     await store.refreshAll(manual: true);
-    expect(ids(), ['mf-$a', 'mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b', 'mf-$a']);
   });
 
   test('selected article survives refresh when read on another device', () async {
@@ -114,7 +114,7 @@ void main() {
     await store.setScope(ViewScope.unread);
     await store.openArticle('mf-$a', markRead: false);
     await store.openArticle('mf-$b');
-    expect(ids(), ['mf-$a', 'mf-$b']);
+    expect(ids(), ['mf-$b', 'mf-$a']);
 
     store.dispose();
     store = AppStore(db, httpClient: MockClient(server.handle));
@@ -132,7 +132,7 @@ void main() {
 
     await store.openArticle('mf-$b');
     await store.refreshAll(manual: true);
-    expect(ids(), ['mf-$a', 'mf-$b']);
+    expect(ids(), ['mf-$b', 'mf-$a']);
   });
 
   test('restored selection read on another device drops after pull', () async {
@@ -177,7 +177,7 @@ void main() {
     await store.setScope(ViewScope.unread);
     await store.openArticle('mf-$b');
     await store.openArticle('mf-$a');
-    expect(ids(), ['mf-$a', 'mf-$b']);
+    expect(ids(), ['mf-$b', 'mf-$a']);
 
     final backBefore = store.canGoBackScope;
     await store.setScope(ViewScope.unread);
@@ -231,7 +231,7 @@ void main() {
     expect(has(a), isFalse);
   });
 
-  test('loadMore cursor is not hijacked by older read-stay articles', () async {
+  test('loadMore cursor is not hijacked by newer read-stay articles', () async {
     for (var i = 1; i <= 450; i++) {
       server.addEntry(
         feedId: fid,
@@ -242,41 +242,47 @@ void main() {
     await store.refreshAll(manual: true);
     await store.setScope(ViewScope.unread);
     expect(store.items.length, 200);
+    expect(store.items.first.article.title, 't450');
     await store.loadMore();
     await store.loadMore();
     expect(store.items.length, 450);
     expect(store.hasMore, isFalse);
 
-    final t440 = store.items[439].article;
-    expect(t440.title, 't440');
-    await store.openArticle(t440.id);
-
+    final newer = <int>[];
     for (var j = 1; j <= 200; j++) {
-      server.addEntry(
-        feedId: fid,
-        title: 'n$j',
-        publishedAtMs: base + j * 60000,
+      newer.add(
+        server.addEntry(
+          feedId: fid,
+          title: 'n$j',
+          publishedAtMs: base + j * 60000,
+        ),
       );
     }
     await store.refreshAll(manual: true);
     expect(store.hasMore, isTrue);
-    expect(store.items.last.article.id, t440.id);
+    expect(store.items.length, 600);
+    expect(store.items.last.article.title, 'n150');
+
+    final n200 = 'mf-${newer.last}';
+    await store.openArticle(n200);
+    await store.refreshAll(manual: true);
+    expect(store.items.last.article.id, n200);
     expect(store.items.length, 601);
 
     await store.loadMore();
     expect(store.hasMore, isFalse);
     final titles = {for (final e in store.items) e.article.title};
-    for (var i = 401; i <= 439; i++) {
-      expect(titles.contains('t$i'), isTrue, reason: 't$i skipped by cursor');
+    for (var j = 151; j <= 199; j++) {
+      expect(titles.contains('n$j'), isTrue, reason: 'n$j skipped by cursor');
     }
-    for (var i = 441; i <= 450; i++) {
+    for (var i = 1; i <= 450; i++) {
       expect(titles.contains('t$i'), isTrue);
     }
     expect(store.items.length, 650);
     expect(ids().toSet().length, 650);
     final times = [for (final e in store.items) e.article.publishedAt];
     for (var i = 1; i < times.length; i++) {
-      expect(times[i - 1] >= times[i], isTrue);
+      expect(times[i - 1] <= times[i], isTrue);
     }
   });
 
@@ -366,13 +372,13 @@ void main() {
     await store.setUnreadStayLimit(0);
 
     await store.openArticle('mf-$a');
-    expect(ids(), ['mf-$a', 'mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b', 'mf-$a']);
 
     await store.openArticle('mf-$b');
-    expect(ids(), ['mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b']);
 
     await store.refreshAll(manual: true);
-    expect(ids(), ['mf-$b', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$b']);
   });
 
   test('the article being read is never evicted', () async {
@@ -395,7 +401,7 @@ void main() {
     await store.markRead('mf-$b');
 
     expect(store.selectedArticleId, 'mf-$a');
-    expect(ids(), ['mf-$a', 'mf-$c']);
+    expect(ids(), ['mf-$c', 'mf-$a']);
   });
 
   test('setUnreadStayLimit clamps, persists and trims immediately', () async {
@@ -415,7 +421,7 @@ void main() {
     expect(store.items.length, 4);
 
     await store.setUnreadStayLimit(1);
-    expect(ids(), ['mf-${eids[3]}', 'mf-${eids[4]}']);
+    expect(ids(), ['mf-${eids[4]}', 'mf-${eids[3]}']);
     expect(await db.readSetting(AppStore.unreadStayLimitKey), '1');
 
     await store.setUnreadStayLimit(99);

@@ -41,7 +41,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
-  static const int _flipProtectMs = 500;
+  static const int _flipProtectMs = 300;
   static const int _wheelBurstGapMs = 150;
   static const double _wheelFlipAccumPx = 480;
 
@@ -410,10 +410,12 @@ class _HomeShellState extends State<HomeShell> {
     Widget body;
     if (wide) {
       final hidden = store.sidebarHidden;
+      final listHidden = store.listHidden;
       var sidebar = store.sidebarWidth;
       var list = store.listWidth;
       final overflow =
-          RssLayout.readerMin - (width - (hidden ? 0 : sidebar) - list);
+          RssLayout.readerMin -
+          (width - (hidden ? 0 : sidebar) - (listHidden ? 0 : list));
       if (overflow > 0) {
         final cutList = overflow.clamp(0.0, list - RssLayout.listMin);
         list -= cutList;
@@ -444,27 +446,30 @@ class _HomeShellState extends State<HomeShell> {
                   onEnd: store.persistPaneWidths,
                 ),
               ],
-              SizedBox(
-                width: list,
-                child: _articleList(
-                  leading: hidden
-                      ? RssIconButton(
-                          icon: Icons.menu,
-                          label: '显示订阅栏',
-                          onPressed: _toggleSidebar,
-                        )
-                      : null,
-                ),
-              ),
-              _PaneHandle(
-                onDelta: (dx) => setState(
-                  () => store.listWidth = (store.listWidth + dx).clamp(
-                    RssLayout.listMin,
-                    RssLayout.listMax,
+              if (!listHidden) ...[
+                SizedBox(
+                  width: list,
+                  child: _articleList(
+                    leading: hidden
+                        ? RssIconButton(
+                            icon: Icons.menu,
+                            label: '显示订阅栏',
+                            onPressed: _toggleSidebar,
+                          )
+                        : null,
+                    onHide: _toggleList,
                   ),
                 ),
-                onEnd: store.persistPaneWidths,
-              ),
+                _PaneHandle(
+                  onDelta: (dx) => setState(
+                    () => store.listWidth = (store.listWidth + dx).clamp(
+                      RssLayout.listMin,
+                      RssLayout.listMax,
+                    ),
+                  ),
+                  onEnd: store.persistPaneWidths,
+                ),
+              ],
               Expanded(
                 child: Stack(
                   children: [
@@ -476,6 +481,14 @@ class _HomeShellState extends State<HomeShell> {
                         onPointerPanZoomEnd: _onReaderPanEnd,
                         child: DesktopReaderPager(
                           store: store,
+                          leading: listHidden
+                              ? RssIconButton(
+                                  key: const Key('reader-show-panes'),
+                                  icon: Icons.menu,
+                                  label: '显示订阅栏与文章列表',
+                                  onPressed: _showPanes,
+                                )
+                              : null,
                           onScrollController: (c) => _readerScroll = c,
                           onFlipReady: (f) => _readerFlip = f,
                           isFlipProtected: () => _flipProtected,
@@ -587,7 +600,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _articleList({Widget? leading}) {
+  Widget _articleList({Widget? leading, VoidCallback? onHide}) {
     return ArticleListPane(
       store: store,
       queryController: _queryController,
@@ -595,12 +608,23 @@ class _HomeShellState extends State<HomeShell> {
       scrollController: _listScroll,
       onOpen: _openArticle,
       leading: leading,
+      onHide: onHide,
     );
   }
 
   void _toggleSidebar() {
     if (_queryFocus.hasFocus) _globalFocus.requestFocus();
     unawaited(store.setSidebarHidden(!store.sidebarHidden));
+  }
+
+  void _toggleList() {
+    if (_queryFocus.hasFocus) _globalFocus.requestFocus();
+    unawaited(store.setListHidden(!store.listHidden));
+  }
+
+  void _showPanes() {
+    if (store.sidebarHidden) unawaited(store.setSidebarHidden(false));
+    if (store.listHidden) unawaited(store.setListHidden(false));
   }
 
   Future<void> _feedDialog({Feed? feed}) {

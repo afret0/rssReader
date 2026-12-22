@@ -222,6 +222,8 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         // 否则主指横移 18px 就抢走竞技场，捏合缩小变成翻页。
                         physics: pageZoomed || _contacts >= 2
                             ? const NeverScrollableScrollPhysics()
+                            : widget.images.length == 1
+                            ? const AlwaysScrollableScrollPhysics()
                             : null,
                         itemCount: widget.images.length,
                         onPageChanged: _onPage,
@@ -270,6 +272,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                                     fit: BoxFit.contain,
                                     fitToWindow: true,
                                     previewUrl: ref.url,
+                                    windowAspect: ref.aspect,
                                     loadingBuilder: (context, child, progress) {
                                       if (progress == null) return child;
                                       return Stack(
@@ -355,6 +358,32 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                   ],
                 ),
               ),
+              if (widget.images.length > 1) ...[
+                Positioned(
+                  left: RssSpacing.sm,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _carouselArrow(
+                      icon: Icons.chevron_left,
+                      enabled: _index > 0,
+                      onTap: () => _go(-1),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: RssSpacing.sm,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _carouselArrow(
+                      icon: Icons.chevron_right,
+                      enabled: _index < widget.images.length - 1,
+                      onTap: () => _go(1),
+                    ),
+                  ),
+                ),
+              ],
               if (widget.images.length > 1)
                 Positioned(
                   left: RssSpacing.sm,
@@ -372,6 +401,38 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _carouselArrow({
+    required IconData icon,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: enabled ? onTap : null,
+        child: SizedBox(
+          width: 56,
+          height: 56,
+          child: Center(
+            child: Opacity(
+              opacity: enabled ? 1 : 0.35,
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: Colors.white, size: 28),
+              ),
+            ),
           ),
         ),
       ),

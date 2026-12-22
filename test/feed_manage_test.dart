@@ -185,7 +185,7 @@ void main() {
             of: find.byType(SettingsPage),
             matching: find.byType(Scrollable),
           )
-          .first,
+          .last,
     );
     await tester.tap(manageButton);
     await tester.pumpAndSettle();
@@ -523,6 +523,48 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byType(FeedManagePage), findsNothing);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('feed edit dialog saves a comma blacklist blocking new articles',
+      (tester) async {
+    final (db, server, store) = fresh();
+    await ready(store);
+    final fid = server.addFeed(url: 'https://e.com/feed', title: '源');
+    await store.refreshAll(manual: true);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: FeedManagePage(store: store),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.widgetWithText(TextField, '标题关键字黑名单（逗号分隔，随云同步）'),
+      '广告,推广',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    expect(store.feedKeywords(fid), ['广告', '推广']);
+    expect(
+      jsonDecode((await db.readSetting(AppStore.filterFeedKeywordsKey))!),
+      {'$fid': ['广告', '推广']},
+    );
+
+    final blockedId = server.addEntry(feedId: fid, title: '广告投放说明');
+    final keptId = server.addEntry(feedId: fid, title: '正常更新');
+    await store.refreshAll(manual: true);
+    await tester.pump();
+
+    expect(await db.articleById('mf-$blockedId'), isNull);
+    expect(await db.articleById('mf-$keptId'), isNotNull);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

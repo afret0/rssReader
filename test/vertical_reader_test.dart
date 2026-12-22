@@ -12,6 +12,7 @@ import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/floating_pager.dart';
 import 'package:rss_reader/ui/reader.dart';
+import 'package:rss_reader/ui/rss_icons.dart';
 import 'package:rss_reader/ui/settings.dart';
 import 'package:rss_reader/ui/theme.dart';
 import 'package:rss_reader/ui/vertical_reader.dart';
@@ -66,7 +67,7 @@ Future<void> _seed(
                   : '<p>body $i</p>') +
               (i == 1 ? firstSuffix : ''),
         ),
-        publishedAt: 1000 - i,
+        publishedAt: 1000 + i,
         fetchedAt: 1,
       ),
   ]);
@@ -190,7 +191,7 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
     await tester.drag(
       find.byType(PageView),
-      const Offset(0, -100),
+      const Offset(0, -80),
       touchSlopY: 0,
       warnIfMissed: false,
     );
@@ -549,11 +550,11 @@ void main() {
     inner().jumpTo(inner().position.maxScrollExtent);
     await tester.pump();
 
-    await tester.fling(find.byType(PageView), const Offset(0, -100), 1000);
+    await tester.fling(find.byType(PageView), const Offset(0, -80), 1000);
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-1');
 
-    await tester.fling(find.byType(PageView), const Offset(0, -100), 1300);
+    await tester.fling(find.byType(PageView), const Offset(0, -80), 1300);
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-2');
 
@@ -718,7 +719,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('text ending swipes end marker up a third of viewport', (
+  testWidgets('text ending swipes end marker up a quarter of viewport', (
     tester,
   ) async {
     final store = await _store();
@@ -787,7 +788,7 @@ void main() {
     await shortStore.db.close();
   });
 
-  testWidgets('video ending swipes up a third of viewport, fresh swipe flips', (
+  testWidgets('video ending swipes up a quarter of viewport, fresh swipe flips', (
     tester,
   ) async {
     final store = await _store();
@@ -1693,19 +1694,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.byType(VerticalReaderPage), findsOneWidget);
 
-    expect(find.byIcon(Icons.star_outline), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.star_outline));
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star), findsOneWidget);
+    await tester.tap(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star));
     await tester.pump();
     await tester.pump();
 
-    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled), findsOneWidget);
     expect((await store.db.articleById('mf-1'))!.starred, true);
     expect(store.items.first.article.starred, true);
 
-    await tester.tap(find.byIcon(Icons.star));
+    await tester.tap(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.starFilled));
     await tester.pump();
     await tester.pump();
-    expect(find.byIcon(Icons.star_outline), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is RssGlyphIcon && w.glyph == RssGlyph.star), findsOneWidget);
     expect((await store.db.articleById('mf-1'))!.starred, false);
 
     store.dispose();
@@ -1769,8 +1770,8 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(PageView)),
     );
+    await gesture.moveBy(const Offset(-50, 0));
     await gesture.moveBy(const Offset(-60, 0));
-    await gesture.moveBy(const Offset(-90, 0));
     await tester.pump();
     expect(
       tester.widget<PageView>(find.byType(PageView)).scrollDirection,
@@ -1778,7 +1779,7 @@ void main() {
     );
     expect(
       tester.widget<PageView>(find.byType(PageView)).controller!.position.pixels,
-      moreOrLessEquals(150, epsilon: 0.5),
+      moreOrLessEquals(110, epsilon: 0.5),
     );
     await gesture.up();
     await tester.pump();
@@ -2060,12 +2061,15 @@ void main() {
     expect(store.selectedArticleId, 'mf-$a1');
 
     Finder page(String id) => find.byKey(ValueKey(id), skipOffstage: false);
-    Finder toggle(String id, IconData icon) => find.descendant(
+    Finder toggle(String id, RssGlyph glyph) => find.descendant(
       of: page(id),
-      matching: find.byIcon(icon, skipOffstage: false),
+      matching: find.byWidgetPredicate(
+        (w) => w is RssGlyphIcon && w.glyph == glyph,
+        skipOffstage: false,
+      ),
       skipOffstage: false,
     );
-    expect(toggle('mf-$a2', Icons.check_circle_outline), findsOneWidget);
+    expect(toggle('mf-$a2', RssGlyph.circleCheck), findsOneWidget);
 
     server.entries[a2]!['status'] = 'read';
     server.entries[a2]!['changed_at'] =
@@ -2084,8 +2088,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(toggle('mf-$a2', Icons.check_circle_outline), findsNothing);
-    expect(toggle('mf-$a2', Icons.circle_outlined), findsOneWidget);
+    expect(toggle('mf-$a2', RssGlyph.circleCheck), findsNothing);
+    expect(toggle('mf-$a2', RssGlyph.circleDot), findsOneWidget);
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

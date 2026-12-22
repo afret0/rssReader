@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -252,11 +253,86 @@ String? youtubeVideoIdFromUrl(String url) {
 
 String youtubeWatchUrl(String id) => 'https://www.youtube.com/watch?v=$id';
 
+(int, int)? _mp4TopBox(Uint8List buf, String type) {
+  var i = 0;
+  while (i + 8 <= buf.length) {
+    final view = ByteData.sublistView(buf, i, i + 8);
+    var size = view.getUint32(0);
+    final tag = String.fromCharCodes(buf.sublist(i + 4, i + 8));
+    if (size == 0) size = buf.length - i;
+    if (size < 8) return null;
+    if (tag == type) return (i, size);
+    i += size;
+  }
+  return null;
+}
+
+const _mp4VideoEntryTags = {
+  'avc1',
+  'avc3',
+  'hvc1',
+  'hev1',
+  'vp08',
+  'vp09',
+  'av01',
+  'mp4v',
+};
+
+((int, int)?, bool) _mp4VideoDims(Uint8List buf, int trakOff, int trakSize) {
+  final end = trakOff + trakSize < buf.length ? trakOff + trakSize : buf.length;
+  var parsed = false;
+  (int, int)? walk(int start, int stop, int depth) {
+    if (depth > 6) return null;
+    var i = start;
+    while (i + 8 <= stop) {
+      final view = ByteData.sublistView(buf, i, i + 8);
+      var size = view.getUint32(0);
+      final tag = String.fromCharCodes(buf.sublist(i + 4, i + 8));
+      if (size == 0) size = stop - i;
+      if (size < 8) return null;
+      if (tag == 'trak' || tag == 'mdia' || tag == 'minf' || tag == 'stbl') {
+        final r = walk(i + 8, i + size < stop ? i + size : stop, depth + 1);
+        if (r != null) return r;
+      } else if (tag == 'stsd') {
+        if (i + 16 > stop) return null;
+        final n = ByteData.sublistView(buf, i + 12, i + 16).getUint32(0);
+        var p = i + 16;
+        for (var k = 0; k < n; k++) {
+          if (p + 8 > stop) return null;
+          final esize = ByteData.sublistView(buf, p, p + 4).getUint32(0);
+          final fmt = String.fromCharCodes(buf.sublist(p + 4, p + 8));
+          if (esize < 8 || p + esize > stop) return null;
+          if (_mp4VideoEntryTags.contains(fmt) && p + 36 <= stop) {
+            final d = ByteData.sublistView(buf, p, p + 36);
+            final w = d.getUint16(32);
+            final h = d.getUint16(34);
+            if (w > 0 && h > 0) {
+              parsed = true;
+              return (w, h);
+            }
+          }
+          p += esize;
+        }
+        parsed = true;
+        return null;
+      }
+      i += size;
+    }
+    return null;
+  }
+
+  return (walk(trakOff + 8, end, 0), parsed);
+}
+
 class VideoResolver {
   final http.Client client;
   static const requestTimeout = Duration(seconds: 15);
   static const douyinProbeTimeout = Duration(seconds: 5);
   static const douyinProbeMaxHops = 5;
+  static const douyinProbePasses = 2;
+  static const douyinProbeGrace = Duration(milliseconds: 300);
+  static const douyinTierPasses = 2;
+  static const douyinTierTrakWindow = 256 * 1024;
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -267,13 +343,13 @@ class VideoResolver {
   }) => switch (ref.provider) {
     VideoProvider.weibo => _resolveWeibo(ref.id, quality, weiboCookie),
     VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
-    VideoProvider.douyin => _resolveDouyin(ref),
+    VideoProvider.douyin => _resolveDouyin(ref, quality),
     VideoProvider.youtube => throw VideoResolveException(
       'youtube playback unsupported',
     ),
   };
 
-  Future<VideoStream> _resolveDouyin(RssVideoRef ref) async {
+  Future<VideoStream> _resolveDouyin(RssVideoRef ref, int? quality) async {
     final all = <String>{
       if (ref.streamUrl.isNotEmpty) ref.streamUrl,
       ...ref.streamUrlL,
@@ -290,27 +366,85 @@ class VideoResolver {
     }
     const headers = <String, String>{'User-Agent': _desktopUa};
     final sw = Stopwatch()..start();
-    final probes = [
-      for (final url in lines) _probeDouyinLine(url, headers),
-    ];
     final failures = <String>[];
     var goneCount = 0;
-    for (var i = 0; i < lines.length; i++) {
-      final r = await probes[i];
-      if (r.err == 'play 404') goneCount++;
-      final verified = r.url;
-      if (verified != null) {
+    for (var pass = 0; pass < douyinProbePasses; pass++) {
+      goneCount = 0;
+      failures.clear();
+      final results =
+          List<({String? url, String? err, int? size})?>.filled(lines.length, null);
+      final settled = [for (var i = 0; i < lines.length; i++) Completer<void>()];
+      final anySuccess = Completer<void>();
+      final allDone = Completer<void>();
+      var firstSuccessIndex = -1;
+      var settledCount = 0;
+      final probes = [
+        for (var i = 0; i < lines.length; i++)
+          _probeDouyinLine(lines[i], headers).then((r) {
+            results[i] = r;
+            settledCount++;
+            settled[i].complete();
+            if (r.url != null && !anySuccess.isCompleted) {
+              firstSuccessIndex = i;
+              anySuccess.complete();
+            }
+            if (settledCount == lines.length && !allDone.isCompleted) {
+              allDone.complete();
+            }
+            return r;
+          }),
+      ];
+      Future.wait(probes);
+      final requested = quality != null && quality >= 0 && quality < lines.length
+          ? quality
+          : null;
+      if (requested != null) {
+        await settled[requested].future;
+      } else {
+        await Future.any<void>([anySuccess.future, allDone.future]);
+      }
+      var pick = -1;
+      if (requested != null) {
+        if (results[requested]?.url != null) pick = requested;
+      } else if (anySuccess.isCompleted) {
+        final earlier = [
+          for (var j = 0; j < firstSuccessIndex; j++)
+            if (results[j] == null) settled[j].future,
+        ];
+        if (earlier.isNotEmpty) {
+          await Future.any<void>([
+            Future.wait(earlier),
+            Future<void>.delayed(douyinProbeGrace),
+          ]);
+        }
+        for (var j = 0; j < lines.length; j++) {
+          if (results[j]?.url != null) {
+            pick = j;
+            break;
+          }
+        }
+      }
+      if (pick >= 0) {
+        final r = results[pick]!;
+        for (var j = 0; j < pick; j++) {
+          final e = results[j];
+          failures.add(e == null ? 'line$j 宽限内未就绪' : 'line$j ${e.err}');
+        }
+        final verified = r.url!;
         debugPrint(
-          'done, 抖音探测选中线路, line: $i, count: ${lines.length}, '
-          'cdn: ${Uri.parse(verified).host}, '
+          'done, 抖音探测选中线路, line: $pick, count: ${lines.length}, '
+          'pass: $pass, cdn: ${Uri.parse(verified).host}, '
           'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
         );
+        final tiers = await _douyinTiers(ref.id, lines, results, headers);
         return VideoStream(
           url: verified,
           headers: headers,
+          qualities: tiers,
+          quality: pick,
           cache: VideoCacheSpec(
             videoKey: '${ref.provider.name}:${ref.id}',
-            quality: 0,
+            quality: pick,
             parts: [
               VideoCachePart(
                 role: videoCacheRoleMedia,
@@ -322,7 +456,12 @@ class VideoResolver {
           ),
         );
       }
-      failures.add('line$i ${r.err}');
+      for (var i = 0; i < lines.length; i++) {
+        final r = results[i]!;
+        if (r.err == 'play 404') goneCount++;
+        failures.add('line$i ${r.err}');
+      }
+      if (goneCount == lines.length) break;
     }
     final gone = goneCount == lines.length;
     debugPrint(
@@ -335,17 +474,164 @@ class VideoResolver {
     );
   }
 
+  Future<List<VideoQuality>> _douyinTiers(
+    String id,
+    List<String> lines,
+    List<({String? url, String? err, int? size})?> results,
+    Map<String, String> headers,
+  ) async {
+    final labels = List<String?>.filled(lines.length, null);
+    final misses = <String>[];
+    var dead = 0;
+    await Future.wait([
+      for (var i = 0; i < lines.length; i++)
+        () async {
+          final url = results[i]?.url;
+          if (url == null) {
+            dead++;
+            return;
+          }
+          final (dims, why) = await _douyinLineDims(url, headers);
+          if (dims == null) {
+            misses.add('line$i $why');
+            return;
+          }
+          labels[i] = '${dims.$1 < dims.$2 ? dims.$1 : dims.$2}P';
+        }(),
+    ]);
+    final tiers = <VideoQuality>[];
+    for (var i = 0; i < lines.length; i++) {
+      final label = labels[i];
+      if (label == null) continue;
+      final same = tiers.where((t) => t.label == label).toList();
+      if (same.isEmpty) {
+        tiers.add(VideoQuality(id: i, label: label));
+      } else if (!same.any((t) => t.id == i)) {
+        tiers.add(VideoQuality(id: i, label: '$label·${same.length + 1}'));
+      }
+    }
+    debugPrint(
+      'done, 抖音画质档, id: $id, tiers: ${tiers.length}, '
+      'labels: ${labels.join(',')}, dead: $dead, '
+      'miss: ${misses.join('; ')}',
+    );
+    return tiers;
+  }
+
+  Future<((int, int)?, String?)> _douyinLineDims(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    var reason = 'probe failed';
+    for (var attempt = 0; attempt < douyinTierPasses; attempt++) {
+      try {
+        final head = await _douyinFetchRange(url, headers, 256 * 1024);
+        if (head == null) {
+          reason = 'head fetch failed';
+          continue;
+        }
+        final moov = _mp4TopBox(head, 'moov');
+        if (moov == null) return (null, 'moov not in head 256KB');
+        final traks = await _douyinTraks(url, headers, head, moov.$1, moov.$2);
+        if (traks == null) {
+          reason = 'trak header fetch failed';
+          continue;
+        }
+        if (traks.isEmpty) return (null, 'no trak in moov');
+        var networkFail = false;
+        for (final (off, size) in traks) {
+          final (inHead, parsed) = _mp4VideoDims(head, off, size);
+          if (inHead != null) return (inHead, null);
+          if (parsed || off + size <= head.length) continue;
+          final win = await _douyinFetchWindow(
+            url,
+            headers,
+            off,
+            off + (size < douyinTierTrakWindow ? size : douyinTierTrakWindow),
+          );
+          if (win == null) {
+            networkFail = true;
+            break;
+          }
+          final (dims, done) = _mp4VideoDims(win, 0, size);
+          if (dims != null) return (dims, null);
+          if (!done) reason = 'stsd beyond trak window $douyinTierTrakWindow';
+        }
+        if (networkFail) {
+          reason = 'trak window fetch failed';
+          continue;
+        }
+        return (null, reason == 'probe failed' ? 'no video trak' : reason);
+      } catch (_) {}
+    }
+    return (null, reason);
+  }
+
+  Future<Uint8List?> _douyinFetchRange(
+    String url,
+    Map<String, String> headers,
+    int end,
+  ) async {
+    final r = await _douyinWalk(url, headers, 'bytes=0-${end - 1}');
+    return r.bytes;
+  }
+
+  Future<Uint8List?> _douyinFetchWindow(
+    String url,
+    Map<String, String> headers,
+    int start,
+    int end,
+  ) async {
+    final r = await _douyinWalk(url, headers, 'bytes=$start-${end - 1}');
+    return r.bytes;
+  }
+
+  Future<List<(int, int)>?> _douyinTraks(
+    String url,
+    Map<String, String> headers,
+    Uint8List head,
+    int moovOff,
+    int moovSize,
+  ) async {
+    final out = <(int, int)>[];
+    var i = moovOff + 8;
+    final end = moovOff + moovSize;
+    while (i + 8 <= end) {
+      Uint8List h;
+      if (i + 8 <= head.length) {
+        h = Uint8List.sublistView(head, i, i + 8);
+      } else {
+        final w = await _douyinFetchWindow(url, headers, i, i + 8);
+        if (w == null || w.length < 8) return null;
+        h = w;
+      }
+      var size = ByteData.sublistView(h, 0, 4).getUint32(0);
+      final tag = String.fromCharCodes(h.sublist(4, 8));
+      if (size == 0) size = end - i;
+      if (size < 8) return null;
+      if (tag == 'trak') out.add((i, size));
+      i += size;
+    }
+    return out;
+  }
+
   Future<({String? url, String? err, int? size})> _probeDouyinLine(
     String url,
     Map<String, String> headers,
   ) async {
+    final r = await _douyinWalk(url, headers, 'bytes=0-1');
+    return (url: r.url, err: r.err, size: r.size);
+  }
+
+  Future<({String? url, String? err, int? size, Uint8List? bytes})>
+  _douyinWalk(String url, Map<String, String> headers, String range) async {
     var current = Uri.parse(url);
     var hop = 0;
     try {
       while (true) {
         final req = http.Request('GET', current)
           ..headers.addAll(headers)
-          ..headers['Range'] = 'bytes=0-1'
+          ..headers['Range'] = range
           ..followRedirects = false;
         final resp = await client.send(req).timeout(douyinProbeTimeout);
         if (resp.statusCode >= 300 && resp.statusCode < 400) {
@@ -357,6 +643,7 @@ class VideoResolver {
               url: null,
               err: '$stage ${resp.statusCode} no location',
               size: null,
+              bytes: null,
             );
           }
           hop++;
@@ -365,6 +652,7 @@ class VideoResolver {
               url: null,
               err: 'too many redirects @${current.host}',
               size: null,
+              bytes: null,
             );
           }
           current = current.resolve(loc);
@@ -372,16 +660,28 @@ class VideoResolver {
         }
         final ok = resp.statusCode == 200 || resp.statusCode == 206;
         final total = _totalOfContentRange(resp.headers['content-range']);
-        await resp.stream.drain<void>();
+        final bytes = ok
+            ? (await resp.stream.fold<BytesBuilder>(
+                BytesBuilder(),
+                (b, chunk) => b..add(chunk),
+              )).takeBytes()
+            : null;
+        if (!ok) await resp.stream.drain<void>();
         if (ok) {
-          return (url: current.toString(), err: null, size: total);
+          return (
+            url: current.toString(),
+            err: null,
+            size: total,
+            bytes: bytes != null && bytes.isEmpty ? null : bytes,
+          );
         }
         return hop == 0
-            ? (url: null, err: 'play ${resp.statusCode}', size: null)
+            ? (url: null, err: 'play ${resp.statusCode}', size: null, bytes: null)
             : (
                 url: null,
                 err: 'cdn ${resp.statusCode} @${current.host}',
                 size: null,
+                bytes: null,
               );
       }
     } on TimeoutException {
@@ -389,12 +689,14 @@ class VideoResolver {
         url: null,
         err: hop == 0 ? 'play timeout' : 'cdn timeout @${current.host}',
         size: null,
+        bytes: null,
       );
     } catch (e) {
       return (
         url: null,
         err: hop == 0 ? 'play $e' : 'cdn @${current.host} $e',
         size: null,
+        bytes: null,
       );
     }
   }
@@ -518,15 +820,23 @@ class VideoResolver {
     final bvid = (viewData?['bvid'] as String?) ?? (isBvid ? id : '');
     final aid = viewData?['aid']?.toString() ?? (isBvid ? '' : id);
     if (cid == null) throw VideoResolveException('bilibili no cid');
+    final videoKey = '${VideoProvider.bilibili.name}:$id';
+    final epId = _pgcEpId(viewData);
+    if (epId != null) {
+      return _resolveBilibiliPgc(epId, cid, quality, headers, videoKey);
+    }
     final playQuery = bvid.isNotEmpty ? 'bvid=$bvid' : 'aid=$aid';
     if ((biliCookie ?? '').isNotEmpty) {
       final dash = await _resolveBilibiliDash(
-        playQuery,
+        Uri.parse(
+          'https://api.bilibili.com/x/player/playurl'
+          '?$playQuery&cid=$cid&qn=${quality ?? 120}&fnval=16&fourk=1',
+        ),
         cid,
         quality,
         headers,
         bvid.isNotEmpty ? bvid : 'av$aid',
-        '${VideoProvider.bilibili.name}:$id',
+        videoKey,
       );
       if (dash != null) return dash;
     }
@@ -541,7 +851,51 @@ class VideoResolver {
     if (play['code'] != 0) {
       throw VideoResolveException('bilibili playurl ${play['message']}');
     }
-    final playData = play['data'] as Map?;
+    return _biliProgressive(play['data'] as Map?, headers, videoKey, quality);
+  }
+
+  int? _pgcEpId(Map? viewData) {
+    final redirect = viewData?['redirect_url'];
+    if (redirect is! String) return null;
+    final m = RegExp(r'/ep(\d+)').firstMatch(redirect);
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  Future<VideoStream> _resolveBilibiliPgc(
+    int epId,
+    int cid,
+    int? quality,
+    Map<String, String> headers,
+    String videoKey,
+  ) async {
+    final base =
+        'https://api.bilibili.com/pgc/player/web/playurl?ep_id=$epId'
+        '&qn=${quality ?? 120}';
+    if ((headers['Cookie'] ?? '').isNotEmpty) {
+      final dash = await _resolveBilibiliDash(
+        Uri.parse('$base&fnval=16&fourk=1'),
+        cid,
+        quality,
+        headers,
+        'ep$epId',
+        videoKey,
+        payloadKey: 'result',
+      );
+      if (dash != null) return dash;
+    }
+    final play = await _getJson(Uri.parse('$base&fnval=1'), headers);
+    if (play['code'] != 0) {
+      throw VideoResolveException('bilibili pgc playurl ${play['message']}');
+    }
+    return _biliProgressive(play['result'] as Map?, headers, videoKey, quality);
+  }
+
+  VideoStream _biliProgressive(
+    Map? playData,
+    Map<String, String> headers,
+    String videoKey,
+    int? quality,
+  ) {
     final durl = playData?['durl'] as List?;
     final url = (durl?.firstOrNull as Map?)?['url'] as String? ?? '';
     if (url.isEmpty) throw VideoResolveException('bilibili no stream url');
@@ -568,7 +922,7 @@ class VideoResolver {
       qualities: displayQualities,
       quality: picked,
       cache: VideoCacheSpec(
-        videoKey: '${VideoProvider.bilibili.name}:$id',
+        videoKey: videoKey,
         quality: picked,
         parts: [
           VideoCachePart(role: videoCacheRoleMedia, urls: [url]),
@@ -585,22 +939,17 @@ class VideoResolver {
   }
 
   Future<VideoStream?> _resolveBilibiliDash(
-    String playQuery,
+    Uri url,
     int cid,
     int? quality,
     Map<String, String> headers,
     String nameKey,
-    String videoKey,
-  ) async {
-    final play = await _getJson(
-      Uri.parse(
-        'https://api.bilibili.com/x/player/playurl'
-        '?$playQuery&cid=$cid&qn=${quality ?? 120}&fnval=16&fourk=1',
-      ),
-      headers,
-    );
+    String videoKey, {
+    String payloadKey = 'data',
+  }) async {
+    final play = await _getJson(url, headers);
     if (play['code'] != 0) return null;
-    final playData = play['data'] as Map?;
+    final playData = play[payloadKey] as Map?;
     final dash = playData?['dash'] as Map?;
     if (dash == null) return null;
     final byId = <int, Map>{};

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 
 import 'app_db.dart';
+import 'article_filter.dart';
 import 'html_plain.dart';
 import 'miniflux_client.dart';
 
@@ -79,6 +80,7 @@ class MinifluxPuller {
   static const maxEntryPages = 500;
   static const maxScopePages = 100;
   static const statusBatchLimit = 100;
+  static const blockedLogLimit = 20;
 
   MinifluxPuller(this.db);
 
@@ -133,6 +135,9 @@ class MinifluxPuller {
     var offset = 0;
     var pages = 0;
     var shield = _PendingShield(await db.pendingReadOps());
+    final filter = await ArticleFilter.load(db);
+    var blocked = 0;
+    final blockedHits = <String>[];
     while (true) {
       final page = await client.entriesPage(
         offset: offset,
@@ -153,6 +158,16 @@ class MinifluxPuller {
         }
         final id = 'mf-${e.id}';
         final existing = await db.articleById(id);
+        if (existing == null && !e.starred) {
+          final keyword = filter.hit(e.title, e.feedId);
+          if (keyword != null) {
+            blocked++;
+            if (blockedHits.length < blockedLogLimit) {
+              blockedHits.add('${e.id}:$keyword');
+            }
+            continue;
+          }
+        }
         var isRead = e.isRead;
         var starred = e.starred;
         if (existing != null &&
@@ -201,6 +216,12 @@ class MinifluxPuller {
       }
     }
 
+    if (blocked > 0) {
+      debugPrint('skip, 标题黑名单拦下新文章不入库, 判定: 标题含关键字(大小写不敏感子串), '
+          'blocked: $blocked, globalKeywords: ${filter.global.length}, '
+          'feedRules: ${filter.byFeed.length}, hits: $blockedHits');
+    }
+
     if (feedId == null) {
       final watermark =
           maxChanged > boundSkewMs ? maxChanged - boundSkewMs : maxChanged;
@@ -212,7 +233,7 @@ class MinifluxPuller {
         await db.cleanupExpired(DateTime.now().millisecondsSinceEpoch);
     final failed = serverFeeds.where((f) => f.parsingErrorCount > 0).length;
     debugPrint(
-        'done, 拉取完成, new: $fresh, updated: $updated, serverFeeds: ${serverFeeds.length}, failedFeeds: $failed, cleaned: $cleaned, cursor: $cursor');
+        'done, 拉取完成, new: $fresh, updated: $updated, blocked: $blocked, serverFeeds: ${serverFeeds.length}, failedFeeds: $failed, cleaned: $cleaned, cursor: $cursor');
     return PullSummary(
       newArticles: fresh,
       updatedArticles: updated,

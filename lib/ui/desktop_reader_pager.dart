@@ -26,6 +26,7 @@ class DesktopReaderPager extends StatefulWidget {
   final void Function(DesktopArticleFlip? flip)? onFlipReady;
   final bool Function() isFlipProtected;
   final VoidCallback onFlipCommitted;
+  final Widget? leading;
   const DesktopReaderPager({
     super.key,
     required this.store,
@@ -33,6 +34,7 @@ class DesktopReaderPager extends StatefulWidget {
     this.onFlipReady,
     required this.isFlipProtected,
     required this.onFlipCommitted,
+    this.leading,
   });
 
   @override
@@ -41,7 +43,7 @@ class DesktopReaderPager extends StatefulWidget {
 
 class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   static const int _snapFullPageMs = 300;
-  static const double _commitFraction = 0.25;
+  static const double _commitFraction = 1 / 6;
   static const double _startSlop = 18;
   static const double _dominance = 2;
 
@@ -421,6 +423,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
       widget.onFlipReady?.call(null);
       return ReaderPane(
         store: store,
+        leading: widget.leading,
         onScrollController: (c) => widget.onScrollController?.call(c),
       );
     }
@@ -445,6 +448,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
               key: ValueKey(item.article.id),
               store: store,
               item: item,
+              leading: widget.leading,
               scrollable: !_hActive && !_flipping,
               scrollController: _controllerFor(item.article.id),
             );
