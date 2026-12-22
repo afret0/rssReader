@@ -74,6 +74,7 @@ class AppStore extends ChangeNotifier {
   static const importedFontsKey = 'ui.importedFonts';
   static const sidebarWidthKey = 'pane.sidebar';
   static const sidebarHiddenKey = 'pane.sidebarHidden';
+  static const listHiddenKey = 'pane.listHidden';
   static const collapsedGroupsKey = 'pane.collapsedGroups';
   static const groupOrderKey = 'pane.groupOrder';
   static const listWidthKey = 'pane.list';
@@ -130,6 +131,7 @@ class AppStore extends ChangeNotifier {
   List<String> importedFonts = [];
   double sidebarWidth = 248;
   bool sidebarHidden = false;
+  bool listHidden = false;
   Set<String> collapsedGroups = {};
   List<String> groupOrder = [];
   double listWidth = 380;
@@ -324,6 +326,7 @@ class AppStore extends ChangeNotifier {
       248,
     );
     sidebarHidden = (await db.readSetting(sidebarHiddenKey)) == 'true';
+    listHidden = (await db.readSetting(listHiddenKey)) == 'true';
     collapsedGroups = _decodeGroups(await db.readSetting(collapsedGroupsKey));
     groupOrder = _decodeGroupOrder(await db.readSetting(groupOrderKey));
     listWidth = _clampScale(
@@ -1674,6 +1677,12 @@ class AppStore extends ChangeNotifier {
   Future<void> setSidebarHidden(bool hidden) async {
     sidebarHidden = hidden;
     await db.writeSetting(sidebarHiddenKey, '$hidden');
+    _safeNotify();
+  }
+
+  Future<void> setListHidden(bool hidden) async {
+    listHidden = hidden;
+    await db.writeSetting(listHiddenKey, '$hidden');
     _safeNotify();
   }
 

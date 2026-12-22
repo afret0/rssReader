@@ -680,7 +680,12 @@ void main() {
     expect(find.text('rssReader'), findsOneWidget);
     expect(find.byIcon(Icons.menu), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.menu_open));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SidebarPane),
+        matching: find.byIcon(Icons.menu_open),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 20));
     expect(find.text('rssReader'), findsNothing);
@@ -716,6 +721,112 @@ void main() {
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();
+  });
+
+  testWidgets('wide home article list hides via header button, menu restores', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(find.byKey(const Key('reader-show-panes')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('article-list-hide')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(store.listHidden, isTrue);
+    expect(store.sidebarHidden, isFalse);
+    expect(await store.db.readSetting(AppStore.listHiddenKey), 'true');
+    expect(find.text('选择一篇文章开始阅读'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('reader-show-panes')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(store.listHidden, isFalse);
+    expect(await store.db.readSetting(AppStore.listHiddenKey), 'false');
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('reader menu restores both hidden panes at once', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store();
+    await _seedArticle(store);
+    await store.openArticle('mf-11');
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SidebarPane),
+        matching: find.byIcon(Icons.menu_open),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.tap(find.byKey(const Key('article-list-hide')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsNothing);
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.byKey(const Key('reader-show-panes')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('reader-show-panes')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(find.text('rssReader'), findsOneWidget);
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(store.sidebarHidden, isFalse);
+    expect(store.listHidden, isFalse);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('hidden article list stays hidden on next launch', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final db = AppDb(NativeDatabase.memory());
+    await db.writeSetting(AppStore.listHiddenKey, 'true');
+    final store = AppStore(db);
+    await store.init();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(store.listHidden, isTrue);
+    expect(find.byType(ArticleListPane), findsNothing);
+    expect(find.byKey(const Key('reader-show-panes')), findsOneWidget);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
+  testWidgets('narrow home has no article list collapse button', (tester) async {
+    final store = await _store();
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.byType(ArticleListPane), findsOneWidget);
+    expect(find.byKey(const Key('article-list-hide')), findsNothing);
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
   });
 
   testWidgets('sidebar collapse toggle hides feeds, expands back, persists', (

@@ -852,6 +852,7 @@ class ReaderPane extends StatefulWidget {
 
   final AppStore store;
   final bool showBack;
+  final Widget? leading;
   final ArticleWithFeed? item;
   final ScrollController? scrollController;
   final bool pagerMode;
@@ -865,6 +866,7 @@ class ReaderPane extends StatefulWidget {
     super.key,
     required this.store,
     this.showBack = false,
+    this.leading,
     this.item,
     this.scrollController,
     this.pagerMode = false,
@@ -1310,12 +1312,33 @@ class _ReaderPaneState extends State<ReaderPane> {
     final t = inkOf(context);
     final selected = _effectiveItem;
     if (selected == null) {
+      final empty = Text(
+        '选择一篇文章开始阅读',
+        style: TextStyle(fontSize: 13, color: t.inkFaint),
+      );
+      if (widget.leading == null) {
+        return Container(
+          color: Colors.transparent,
+          alignment: Alignment.center,
+          child: empty,
+        );
+      }
       return Container(
         color: Colors.transparent,
-        alignment: Alignment.center,
-        child: Text(
-          '选择一篇文章开始阅读',
-          style: TextStyle(fontSize: 13, color: t.inkFaint),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                RssSpacing.xl,
+                RssSpacing.lg,
+                RssSpacing.xl,
+                RssSpacing.sm,
+              ),
+              child: Row(children: [widget.leading!]),
+            ),
+            Expanded(child: Center(child: empty)),
+          ],
         ),
       );
     }
@@ -1338,6 +1361,10 @@ class _ReaderPaneState extends State<ReaderPane> {
             ),
             child: Row(
               children: [
+                if (widget.leading != null) ...[
+                  widget.leading!,
+                  const SizedBox(width: RssSpacing.sm),
+                ],
                 if (widget.showBack) ...[
                   RssIconButton(
                     icon: Icons.arrow_back,
