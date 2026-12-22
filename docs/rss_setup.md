@@ -56,9 +56,10 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `imgcache.conf` | nginx 前置缓存配置（`/proxy/` 磁盘缓存，`/feeds/` 静态 feed，其余透传） |
 | `img_warm.py` / `img_warm.cron` | 新文章图片预热脚本与 crontab（每 10 分钟） |
 | `img_warm.state` / `img_warm.log` | 预热游标（unix 秒）与运行日志 |
-| `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
+| `bili_doc_new.py` / `bili_doc_new.log` | b站纪录片上新 feed 生成脚本与日志（222 号源；2026-12-22 起由 feedgen 按需触发，*/10 cron 已删） |
 | `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
-| `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.cron` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本、crontab（每 10 分钟，238 号源）与运行日志 |
+| `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本与日志（238 号源；2026-12-22 起由 feedgen 按需触发，*/10 cron 已删） |
+| `feedgen_server.py` | 自制 feed 按需生成服务（compose `feedgen`，127.0.0.1:8090）：Miniflux 轮询时现场跑 bbc/bili 生成脚本，TTL 300s 防抖+并发锁+失败回旧文件（见「自制 feed 按需生成」节） |
 | `bbc_trim.sh` / `bbc_trim_content.py` / `bbc_trim.log` | BBC 摘要安全网（每小时 :20）：只扫纯文本 <300 条目，fetch-content 重写+抬 changed_at；稳态零写入（2026-12-22 重写，见「BBC 中文简体」节） |
 | `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
 | `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
@@ -239,13 +240,22 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 
 用户要订 `https://www.bbc.com/zhongwen/simp`，但 BBC 官方已停发简体 RSS：`feeds.bbci.co.uk/zhongwen/simp/rss.xml` 301 → trad（`?variant=simp`/`?edition=simp`/`www.bbc.com/zhongwen/simp/index.xml` 全试过，同样落到 trad），简体网页版仍在（文章 URL 把 `/trad` 换 `/simp` 即 200）。用户拍板：**服务器脚本转简**（沿用 bili_doc_new 脚本+cron 先例）。
 
-- 链路：cron */10 `flock + docker run python:3-alpine` 跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 写 `feeds/bbc_zhongwen_simp.xml` → nginx `/feeds/` 静态出服 → Miniflux 订阅 `http://127.0.0.1:8080/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）。首跑 38 条 1.8s。
+- 链路（2026-12-22 改按需生成，删 */10 cron）：Miniflux 每小时轮询 `http://127.0.0.1:8090/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）→ **feedgen 按需生成服务**（见「自制 feed 按需生成」节）现场跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 原子写 `feeds/bbc_zhongwen_simp.xml` → 服务回读返回。旧 */10 cron + nginx `/feeds/` 静态出服已废（静态文件仍留作 feedgen 挂掉时的兜底可读）。首跑 38 条 1.8s。
 - 依赖：服务器无 pip，OpenCC 用纯 Python 的 `opencc-python-reimplemented`（mac 上 `pip3 download --no-deps` 拿 wheel → tar 传服务器解包到 `/opt/rss/vendor/opencc`，脚本 `sys.path.insert` 引用；含词典全量 ~1MB，docker 容器无需装任何东西）。
 - 去重键 = `urn:bbc:zhongwen:simp:<articleId>`：从 guid 提取 `/articles/<id>`，**剥掉 `#N` 版本后缀**（BBC 修订文章会抬 guid 的 `#0`→`#1`，不剥会当新文章重复入库）。生成 feed 正文 = 缩略图 `<img>` + 摘要段，但**入库即全文**（2026-12-22 用户拍板「一开始抓取的时候就是正常、不要靠定时任务补」）：238 开 `crawler:true` + `scraper_rules` 确定性选块（见下），Miniflux 入库时抓原页替换摘要，所有设备首拉即全文。
 - **scraper_rules（2026-12-22 实测落地）**：`main img, p[class*="Paragraph_paragraph__"], h2[class*="legacy_subheading__"], h3[class*="legacy_subheading__"], blockquote`。新版 BBC 页**无 `<article>` 标签**（旧规则 `article` 恒刮空→全源回退摘要，是「内容不全」根因）；正文段语义类 `Paragraph_paragraph__`（404 页用 `ErrorMain_paragraph__` 天然排除）、小标题 `legacy_subheading__`、主图 = main 内 img（推荐位图都在 main 外）。**三个选择器坑（goquery/cascadia 实测）**：① `[class^=]` 匹配整个属性值开头，BBC class 串以 `Text_text__` 开头，前缀匹配 Paragraph 恒 0，必须 `*=` 子串；② `ul[role="list"]` 会命中导航/推荐/页脚列表（它们也带 role），正文段落是裸 p 不在列表里，列表选择器一律不用；③ 裸 `figure` 会选到页尾推荐卡（59 张图），用 `main img` 限定。class 后缀是构建 hash，子串匹配只认语义前缀防漂移。
 - **bbc_trim 安全网（2026-12-22 重写，`.bak-event`/`.bak-nest` 备份）**：每小时 :20 只扫「去标签纯文本 <300」的条目（与全文兜底同口径，视频页/短评等真短页面不会反复入选），命中才 fetch-content 重写 + 抬 changed_at；稳态零写入。旧版按 `len(content)<2000` 选条 + 全源 API 读，曾撞嵌套膨胀毒源整轮崩溃（2.4GB IncompleteRead），且 SQL 不抬 changed_at 设备看不见——两坑都已修。 ingestion 偶发刮空（BBC 页面版本抽签）最长 1 小时内被它补上。
 - 无 state：上游 feed 窗口 38 条 ≈ 一个月，cron 10 分钟 ≪ 窗口，不需要 bili_doc_new 式首见状态；上游 0 条/抓取失败时不覆盖旧文件。脚本失败只影响新文章入库，Miniflux 侧照常读旧静态文件。
 - 换源坑：先按官方 simp URL 直接订阅（236 号）落成繁体 feed，转简版就绪后**删 236 重订 238**——若原地 PUT 改 feed_url，新 guid（urn 形态）与旧条目（trad URL 形态）不同会产生 38 条重复（sspai 坑①同族）；删除时入库仅几分钟且全未读，无损失。
+
+### 自制 feed 按需生成：feedgen 服务（2026-12-22，222/238 号源，删两条 */10 cron）
+
+用户拍板「特别讨厌定时任务、要在抓取的时候触发」。RSSHub 无对应现成路由（`bbc-topic-zhongwen` 只按 topic ID、主 bbc 路由只到官方繁体 RSS；bili 纪录片是 `pgc/season/index` 上新接口无路由），新写路由要塞 OpenCC + 改造 bili 首见状态，重且动生产链路风险高 → 改用**按需生成服务**复用现脚本：
+
+- `feedgen_server.py`（compose `feedgen` 服务，python:3-alpine、host 网络、监听 127.0.0.1:8090、`restart: unless-stopped`、挂 `/opt/rss`）：GET `/feeds/<name>.xml` 时现场跑对应生成脚本再回读文件。映射 `/feeds/bbc_zhongwen_simp.xml`→`bbc_zhongwen_simp.py`、`/feeds/bili_doc_new.xml`→`bili_doc_new.py`。**TTL 300s 防抖**（窗内重复 GET 直接回缓存文件不重跑）、**每路径 threading.Lock 防并发重跑**、脚本失败/超时仍回旧文件（不空手）、无文件回 503。非常驻定时器：只有 Miniflux 轮询（每小时）才触发生成 = 抓取时触发。
+- 222/238 的 `feed_url` 改指 `http://127.0.0.1:8090/feeds/<name>.xml`（Miniflux `NO_PROXY` 含 127.0.0.1 直连、`FETCHER_ALLOW_PRIVATE_NETWORKS=1` 放行）；force refresh 零解析错误、guid 不变无重复条目。**两条 */10 cron 已删**（crontab 备份 `/tmp/cron.bak-feedgen`、compose 备份 `compose.yaml.bak-feedgen`）。
+- 生成脚本本身零改动（仍原子写 tmp+replace、unchanged 跳过、bili 首见状态文件照旧），只是从「cron 推」变「轮询拉」。静态 `feeds/*.xml` 保留：feedgen 挂时 nginx `/feeds/` 旧文件仍可读（降级不丢源）。
+- 保留的 cron（用户拍板）：`img_warm` */10（首开体验）、`update_mirror` */10（交付自愈兜底+KEEP=3）、`webdav_standby` 每天 04:10（灾备）、`fulltext_fallback` */30 与 `bbc_trim` 每小时 :20（零写入安全网；改 App 打开触发会丢 a8c/跨域硬站的 wp-json/extract 兜底，故保留）、`logrotate` 每小时（29G 撑爆教训）。Miniflux 内置每小时轮询 + 每天 180 天清理属产品核心 timer，不算 cron。
 
 ### YouTube 频道：必须关 embed（2026-12-08，167 号源先例）
 
