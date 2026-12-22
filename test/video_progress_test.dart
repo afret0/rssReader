@@ -167,7 +167,7 @@ void main() {
 
     await gesture.moveBy(const Offset(20, 0));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(fake.seeks.last.$2, const Duration(seconds: 10));
     expect(tester.getSize(find.byKey(_playedKey)).width, 38);
     expect(tester.getSize(find.byKey(_barKey)).height, 8);
@@ -178,6 +178,7 @@ void main() {
     expect(fake.seeks.last.$2, const Duration(seconds: 50));
     expect(tester.getSize(find.byKey(_playedKey)).width, 190);
 
+    await tester.pump(const Duration(milliseconds: 200));
     await gesture.moveBy(const Offset(400, 0));
     await tester.pump();
     expect(fake.seeks.last.$2, const Duration(seconds: 100));
@@ -188,6 +189,48 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(tester.getSize(find.byKey(_barKey)).height, 4);
     expect(find.byKey(_thumbKey), findsNothing);
+
+    await fake.closeAll();
+    await tester.pump(const Duration(milliseconds: 20));
+  });
+
+  testWidgets('drag throttles seeks and commits the final position on release', (
+    tester,
+  ) async {
+    final fake = _FakePlatform();
+    VideoPlayerPlatform.instance = fake;
+    await _boot(tester);
+
+    final tl = tester.getTopLeft(find.byType(RssVideoProgress));
+    final gesture = await tester.startGesture(tl + const Offset(48, 14));
+    await tester.pump();
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(fake.seeks.length, 1);
+    expect(fake.seeks.last.$2, const Duration(seconds: 10));
+
+    for (var i = 0; i < 8; i++) {
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(fake.seeks.length, 1);
+    expect(tester.getSize(find.byKey(_playedKey)).width, closeTo(218, 1));
+
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.moveBy(const Offset(20, 0));
+    await tester.pump();
+    expect(fake.seeks.length, 2);
+
+    await gesture.moveBy(const Offset(40, 0));
+    await tester.pump();
+    expect(fake.seeks.length, 2);
+    await gesture.up();
+    await tester.pump();
+    expect(fake.seeks.length, 3);
+    expect(
+      fake.seeks.last.$2.inMilliseconds,
+      closeTo(278 / 380 * 100000, 2),
+    );
 
     await fake.closeAll();
     await tester.pump(const Duration(milliseconds: 20));
@@ -324,11 +367,13 @@ void main() {
     expect(tester.getSize(find.byKey(_playedKey)).width, 190);
     expect(find.byKey(_bubbleKey), findsOneWidget);
 
+    await tester.pump(const Duration(milliseconds: 200));
     await gesture.moveBy(const Offset(95, 0));
     await tester.pump();
     expect(fake.seeks.last.$2, const Duration(seconds: 75));
     expect(tester.getSize(find.byKey(_playedKey)).width, 285);
 
+    await tester.pump(const Duration(milliseconds: 200));
     await gesture.moveBy(const Offset(400, 0));
     await tester.pump();
     expect(fake.seeks.last.$2, const Duration(seconds: 100));

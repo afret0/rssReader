@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
@@ -36,6 +37,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   static const _bubblePadH = 10.0;
   static const _bubblePadV = 5.0;
   static const _bubbleFontSize = 13.0;
+  static const dragSeekGap = Duration(milliseconds: 200);
 
   final _link = LayerLink();
   final _bubble = OverlayPortalController();
@@ -44,6 +46,8 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   double _dragFraction = 0;
   double _layoutWidth = 0;
   Offset? _downLocal;
+  DateTime? _lastDragSeekAt;
+  double? _lastSeekFraction;
 
   VideoPlayerController get _c => widget.controller;
 
@@ -60,6 +64,8 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
       old.controller.removeListener(_onValue);
       _c.addListener(_onValue);
       _dragging = false;
+      _lastDragSeekAt = null;
+      _lastSeekFraction = null;
       if (_bubble.isShowing) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && !_dragging && _bubble.isShowing) _bubble.hide();
@@ -118,6 +124,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   void _seekTo(double fraction) {
     final v = _c.value;
     if (!v.isInitialized) return;
+    _lastSeekFraction = fraction;
     unawaited(seekVideoNow(_c, v.duration * fraction));
   }
 
@@ -130,6 +137,7 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
       _dragging = true;
       _dragFraction = _fractionAt(local);
     });
+    _lastDragSeekAt = clock.now();
     _seekTo(_dragFraction);
     _syncBubble();
   }
@@ -141,10 +149,19 @@ class _RssVideoProgressState extends State<RssVideoProgress> {
   void _dragUpdateAt(Offset local) {
     if (!_dragging) return;
     setState(() => _dragFraction = _fractionAt(local));
-    _seekTo(_dragFraction);
+    final now = clock.now();
+    if (_lastDragSeekAt == null ||
+        now.difference(_lastDragSeekAt!) >= dragSeekGap) {
+      _lastDragSeekAt = now;
+      _seekTo(_dragFraction);
+    }
   }
 
   void _dragEnd() {
+    if (_dragging && _lastSeekFraction != _dragFraction) {
+      _seekTo(_dragFraction);
+    }
+    _lastDragSeekAt = null;
     setState(() => _dragging = false);
     _syncBubble();
   }

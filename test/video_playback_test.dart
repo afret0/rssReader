@@ -3000,6 +3000,52 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('failed manual retry on an errored video shows a snackbar', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var broken = false;
+      final store = await seedStore(
+        MockClient((req) async => _json(broken ? {'ok': 0} : _weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.fail(1);
+      await tester.pump();
+      broken = true;
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      await tester.tapAt(
+        Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('视频加载失败'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 400));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('long press right plays at 2x and release restores speed', (
       tester,
     ) async {
@@ -5952,6 +5998,57 @@ void main() {
       expect(fakePlatform.playedIds, isEmpty);
       expect(session.controller, isNull);
       session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('dispose mid-load', () {
+    const dyRef = RssVideoRef(
+      provider: VideoProvider.douyin,
+      id: '1',
+      pageUrl: 'https://www.douyin.com/video/1',
+      streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+    );
+
+    testWidgets('release during resolve never plays or notifies', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final gate = Completer<void>();
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async {
+          await gate.future;
+          return http.Response('', 206);
+        }),
+      );
+      await store.init();
+      final session = VideoSession(store, dyRef);
+      Object? bootErr;
+      final booting = session.boot().then<void>(
+        (_) {},
+        onError: (Object e) {
+          bootErr = e;
+        },
+      );
+      await tester.pump();
+      session.release();
+      gate.complete();
+      await tester.pump();
+      await tester.pump();
+      await booting;
+      expect(bootErr, isNull);
+      expect(fakePlatform.createdSources, isEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(session.controller, isNull);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await db.close();

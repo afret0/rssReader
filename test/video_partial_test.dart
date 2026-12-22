@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -221,6 +222,150 @@ void main() {
     expect(dataFile('bilibili:BV3', 80).existsSync(), isFalse);
     await waitRow('video|bilibili|evict', [0, 0, 0, _head, 0, 0]);
     expect(today()['video|bilibili|evict']![3], greaterThanOrEqualTo(_head));
+  });
+
+  test('relay streams the first slice before the whole window is cached', () async {
+    const bigTotal = 2000000;
+    final bigBody = List<int>.generate(bigTotal, (i) => i % 251);
+    final gate = Completer<void>();
+    final cache0 = VideoCache()
+      ..dirOverride = tmp.path
+      ..client = MockClient((req) async {
+        final range = req.headers['range'] ?? '';
+        ranges.add(range);
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+        if (m == null) return http.Response.bytes(List.filled(2048, 7), 200);
+        final start = int.parse(m[1]!);
+        final end = int.parse(m[2]!);
+        if (start <= 262144 && end >= 524287) await gate.future;
+        return http.Response.bytes(
+          bigBody.sublist(start, end + 1),
+          206,
+          headers: {'content-range': 'bytes $start-$end/$bigTotal'},
+        );
+      });
+    final spec = VideoCacheSpec(
+      videoKey: 'bilibili:BVttfb',
+      quality: 80,
+      parts: const [
+        VideoCachePart(role: videoCacheRoleMedia, urls: ['https://upos.example/v.mp4']),
+      ],
+      durationMs: _durationMs,
+      sizeBytes: bigTotal,
+      trigger: 'play',
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url!));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1048575');
+      HttpClientResponse? early;
+      final pending = req.close().then((r) => early = r);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(early, isNotNull, reason: '响应头必须先于整窗下载到达');
+      expect(early!.statusCode, 206);
+      expect(
+        early!.headers.value(HttpHeaders.contentRangeHeader),
+        'bytes 0-1048575/$bigTotal',
+      );
+      final it = StreamIterator(early!);
+      expect(
+        await it.moveNext().timeout(const Duration(seconds: 2)),
+        isTrue,
+      );
+      final firstChunk = it.current;
+      expect(firstChunk, isNotEmpty);
+      gate.complete();
+      final rest = <int>[];
+      while (await it.moveNext()) {
+        rest.addAll(it.current);
+      }
+      await it.cancel();
+      await pending;
+      expect(firstChunk.length + rest.length, 1048576);
+      expect(
+        [...firstChunk, ...rest],
+        bigBody.sublist(0, 1048576),
+      );
+      await _waitBytes(VideoCache.hashOf('bilibili:BVttfb', 80), 1648576);
+    } finally {
+      client.close(force: true);
+      if (!gate.isCompleted) gate.complete();
+    }
+  });
+
+  test('read ahead yields the lane to a waiting playback request', () async {
+    const bigTotal = 2000000;
+    final bigBody = List<int>.generate(bigTotal, (i) => i % 251);
+    final gate = Completer<void>();
+    final cache0 = VideoCache()
+      ..dirOverride = tmp.path
+      ..client = MockClient((req) async {
+        final range = req.headers['range'] ?? '';
+        ranges.add(range);
+        final m = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range);
+        if (m == null) return http.Response.bytes(List.filled(2048, 7), 200);
+        final start = int.parse(m[1]!);
+        final end = int.parse(m[2]!);
+        if (start >= 1024 && start <= 263168 && end >= 525311) {
+          await gate.future;
+        }
+        return http.Response.bytes(
+          bigBody.sublist(start, end + 1),
+          206,
+          headers: {'content-range': 'bytes $start-$end/$bigTotal'},
+        );
+      });
+    final spec = VideoCacheSpec(
+      videoKey: 'bilibili:BVyield',
+      quality: 80,
+      parts: const [
+        VideoCachePart(role: videoCacheRoleMedia, urls: ['https://upos.example/v.mp4']),
+      ],
+      durationMs: _durationMs,
+      sizeBytes: bigTotal,
+      trigger: 'play',
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+
+    final head = await get(url!, 'bytes=0-1023');
+    expect(head.status, 206);
+    for (var i = 0; i < 100; i++) {
+      if (ranges.contains('bytes=263168-525311')) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(ranges, contains('bytes=263168-525311'));
+
+    HttpClientResponse? seekResp;
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=1500000-1500099');
+      unawaited(req.close().then((r) => seekResp = r));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(seekResp, isNull);
+      gate.complete();
+      for (var i = 0; i < 200; i++) {
+        if (seekResp != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(seekResp, isNotNull, reason: '播放请求不必等整段提前缓存下完');
+      final out = <int>[];
+      await for (final chunk in seekResp!) {
+        out.addAll(chunk);
+      }
+      expect(out, bigBody.sublist(1500000, 1500100));
+      expect(ranges, contains('bytes=1500000-1500099'));
+      expect(ranges, isNot(contains('bytes=1024-601023')));
+      expect(ranges, isNot(contains('bytes=525312-601023')));
+      await _waitBytes(VideoCache.hashOf('bilibili:BVyield', 80), 1025312);
+    } finally {
+      client.close(force: true);
+      if (!gate.isCompleted) gate.complete();
+    }
   });
 
   test('watched partial video is not counted as wasted traffic', () async {

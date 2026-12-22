@@ -282,6 +282,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> boot() async {
+    if (_released) return;
     _adoptVolume();
     final live = controller;
     if (live != null && live.value.isInitialized && !hasError) {
@@ -312,16 +313,17 @@ class VideoSession extends ChangeNotifier {
     return _load(null, _resumeAt, autoplay: true);
   }
 
-  Future<void> recover() {
+  Future<void> recover({bool surfaceFailure = false}) {
+    if (_released) return Future.value();
     _playingIntent = true;
     userPaused = false;
     autoPaused = false;
     ended = false;
-    return _load(null, _resumeAt, autoplay: true);
+    return _load(null, _resumeAt, autoplay: true, surfaceFailure: surfaceFailure);
   }
 
   Future<void> preload() async {
-    if (preloading || controller != null) return;
+    if (_released || preloading || controller != null) return;
     preloading = true;
     final run = _load(
       null,
@@ -341,12 +343,18 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> switchQuality(int q) async {
+    if (_released) return;
     final c = controller;
     final at = c?.value.position ?? Duration.zero;
     final atEnd = c != null && c.value.isInitialized && at >= c.value.duration;
     switching = true;
     notifyListeners();
-    await _load(q, at, autoplay: _playingIntent && !atEnd && !ended);
+    await _load(
+      q,
+      at,
+      autoplay: _playingIntent && !atEnd && !ended,
+      surfaceFailure: false,
+    );
     switching = false;
     notifyListeners();
   }
@@ -365,14 +373,14 @@ class VideoSession extends ChangeNotifier {
     final cacheKey = '${ref.provider.name}:${ref.id}';
     for (var attempt = 1; ; attempt++) {
       var stream = await _resolveStream(quality, cacheKey);
-      if (gen != _gen) {
+      if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
       }
       final spec = stream.cache;
       if (spec != null) {
         final hit = await videoCache.lookup(cacheKey, quality: stream.quality);
-        if (gen != _gen) {
+        if (_released || gen != _gen) {
           deleteBiliManifest(stream.manifestPath);
           return null;
         }
@@ -381,7 +389,7 @@ class VideoSession extends ChangeNotifier {
           stream = _cachedStream(hit);
         } else {
           final relay = await videoCache.streamUrl(spec);
-          if (gen != _gen) {
+          if (_released || gen != _gen) {
             deleteBiliManifest(stream.manifestPath);
             return null;
           }
@@ -418,7 +426,7 @@ class VideoSession extends ChangeNotifier {
         );
         unawaited(next.dispose());
         deleteBiliManifest(stream.manifestPath);
-        if (gen != _gen) return null;
+        if (_released || gen != _gen) return null;
         if (attempt >= initAttempts) {
           throw VideoResolveException('video init timeout');
         }
@@ -463,7 +471,9 @@ class VideoSession extends ChangeNotifier {
     required bool autoplay,
     bool claim = true,
     String stage = '起播',
+    bool surfaceFailure = true,
   }) async {
+    if (_released) return;
     final gen = ++_gen;
     VideoPlayerController? next;
     VideoStream? stream;
@@ -475,7 +485,7 @@ class VideoSession extends ChangeNotifier {
       next = ready.controller;
       stream = ready.stream;
       resolveMs = ready.resolveMs;
-      if (gen != _gen) {
+      if (_released || gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
         return;
@@ -483,7 +493,7 @@ class VideoSession extends ChangeNotifier {
       final gain = _startVolume;
       await applyVideoGain(next, gain);
       if (_speed != 1.0) await setVideoSpeedNow(next, _speed);
-      if (gen != _gen) {
+      if (_released || gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
         return;
@@ -493,7 +503,7 @@ class VideoSession extends ChangeNotifier {
           next,
           startAt > next.value.duration ? next.value.duration : startAt,
         );
-        if (gen != _gen) {
+        if (_released || gen != _gen) {
           await next.dispose();
           deleteBiliManifest(stream.manifestPath);
           return;
@@ -539,7 +549,8 @@ class VideoSession extends ChangeNotifier {
       );
       starting = false;
       switching = false;
-      if (controller == null) {
+      if (_released) return;
+      if (controller == null || surfaceFailure) {
         notifyListeners();
         rethrow;
       }
@@ -639,6 +650,7 @@ class VideoSession extends ChangeNotifier {
 
   void release() {
     _released = true;
+    _gen++;
     _sessions.remove(this);
     _stallTimer?.cancel();
     _stallTimer = null;
@@ -876,7 +888,7 @@ class _VideoBlockState extends State<VideoBlock>
   Future<void> _boot({bool recover = false, bool silent = false}) async {
     try {
       if (recover) {
-        await _session.recover();
+        await _session.recover(surfaceFailure: true);
       } else {
         await _session.boot();
       }

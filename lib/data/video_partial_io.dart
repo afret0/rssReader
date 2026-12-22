@@ -35,11 +35,14 @@ class _PartialEntry {
   bool readAheadRunning = false;
   String trigger = 'play';
   bool served = false;
+  int serving = 0;
 }
 
 class VideoPartialCache {
   static const windowBytes = 4 * 1024 * 1024;
   static const chunkBytes = 256 * 1024;
+  static const serveSliceBytes = 256 * 1024;
+  static const readAheadSliceBytes = 256 * 1024;
   static const upstreamTimeout = Duration(seconds: 20);
   static const rangeAttempts = 3;
   static const rangeRetryGap = Duration(milliseconds: 250);
@@ -360,42 +363,61 @@ class VideoPartialCache {
       }
       start = start.clamp(0, e.total - 1);
       end = min(min(end, e.total - 1), start + windowBytes - 1);
-      await _serial(e, () => _ensureRange(e, start, end));
-      out.statusCode = HttpStatus.partialContent;
-      out.bufferOutput = false;
-      out.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
-      out.headers.set(HttpHeaders.contentTypeHeader, 'video/mp4');
-      out.headers.set(
-        HttpHeaders.contentRangeHeader,
-        'bytes $start-$end/${e.total}',
-      );
-      out.contentLength = end - start + 1;
-      final raf = await _dataFile(e.hash).open();
+      e.serving++;
+      var clientGone = false;
+      unawaited(out.done.then((_) {}, onError: (Object _) {}).whenComplete(() {
+        clientGone = true;
+      }));
       var served = 0;
       try {
-        var pos = start;
-        while (pos <= end) {
-          final n = min(chunkBytes, end - pos + 1);
-          await raf.setPosition(pos);
-          final bytes = await raf.read(n);
-          if (bytes.isEmpty) break;
-          out.add(bytes);
-          pos += bytes.length;
-          served += bytes.length;
+        final firstSliceEnd = min(start + serveSliceBytes - 1, end);
+        await _serial(e, () => _ensureRange(e, start, firstSliceEnd));
+        if (clientGone) return;
+        out.statusCode = HttpStatus.partialContent;
+        out.bufferOutput = false;
+        out.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        out.headers.set(HttpHeaders.contentTypeHeader, 'video/mp4');
+        out.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-$end/${e.total}',
+        );
+        out.contentLength = end - start + 1;
+        final raf = await _dataFile(e.hash).open();
+        try {
+          var pos = start;
+          while (pos <= end && !clientGone) {
+            final sliceEnd = min(pos + serveSliceBytes - 1, end);
+            if (pos > firstSliceEnd) {
+              await _serial(e, () => _ensureRange(e, pos, sliceEnd));
+              if (clientGone) break;
+            }
+            final target = min(pos + chunkBytes - 1, sliceEnd);
+            final n = target - pos + 1;
+            await raf.setPosition(pos);
+            final bytes = await raf.read(n);
+            if (bytes.isEmpty) break;
+            out.add(bytes);
+            pos += bytes.length;
+            served += bytes.length;
+          }
+        } finally {
+          await raf.close();
         }
+        if (served > 0) {
+          final source = videoSourceOf(e.videoKey);
+          if (!e.served) {
+            e.served = true;
+            trafficLog.hit(source: source, kind: 'video', trigger: 'play');
+          }
+          trafficLog.played(source: source, bytes: served);
+        }
+        try {
+          await out.close();
+        } catch (_) {}
       } finally {
-        await raf.close();
+        e.serving--;
       }
-      if (served > 0) {
-        final source = videoSourceOf(e.videoKey);
-        if (!e.served) {
-          e.served = true;
-          trafficLog.hit(source: source, kind: 'video', trigger: 'play');
-        }
-        trafficLog.played(source: source, bytes: served);
-      }
-      await out.close();
-      _readAhead(e, end + 1);
+      if (served == end - start + 1) _readAhead(e, end + 1);
     } catch (err) {
       debugPrint('fail, 视频分段中继失败, err: $err');
       try {
@@ -408,7 +430,7 @@ class VideoPartialCache {
   }
 
   void _readAhead(_PartialEntry e, int from) {
-    if (e.readAheadRunning || from >= e.total) return;
+    if (e.readAheadRunning || e.serving > 0 || from >= e.total) return;
     final span = videoReadAheadBytes(
       totalBytes: e.total,
       durationMs: e.durationMs,
@@ -417,22 +439,40 @@ class VideoPartialCache {
     final end = min(from + span - 1, e.total - 1);
     if (_covers(e, from, end)) return;
     e.readAheadRunning = true;
-    unawaited(
-      _serial(e, () async {
-        e.trigger = 'readahead';
-        try {
-          await _ensureRange(e, from, end);
-        } finally {
-          e.trigger = 'play';
+    unawaited(() async {
+      var pos = from;
+      var fetched = 0;
+      try {
+        while (pos <= end) {
+          if (e.serving > 0) {
+            debugPrint(
+              'skip, 大视频提前缓存让路播放, key: ${e.videoKey}, '
+              'pos: $pos, end: $end, fetched: $fetched',
+            );
+            return;
+          }
+          final sliceEnd = min(pos + readAheadSliceBytes - 1, end);
+          await _serial(e, () async {
+            if (e.serving > 0) return;
+            e.trigger = 'readahead';
+            try {
+              await _ensureRange(e, pos, sliceEnd);
+            } finally {
+              e.trigger = 'play';
+            }
+          });
+          pos = sliceEnd + 1;
+          fetched++;
         }
-      }).then((_) {
         debugPrint(
           'done, 大视频提前缓存, key: ${e.videoKey}, from: $from, end: $end',
         );
-      }, onError: (Object err) {
+      } catch (err) {
         debugPrint('skip, 大视频提前缓存失败, key: ${e.videoKey}, err: $err');
-      }).whenComplete(() => e.readAheadRunning = false),
-    );
+      } finally {
+        e.readAheadRunning = false;
+      }
+    }());
   }
 
   bool servedOf(String hash) => _entries[hash]?.served ?? false;
