@@ -2390,6 +2390,27 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('fullscreen window inherits the inline volume', (tester) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.setVideoVolume(0.3, feedServerId: 7);
+      await tester.pump();
+      final gains = <double>[];
+      videoGainApplierOverride = (c, gain) async {
+        gains.add(gain);
+        await c.setVolume(gain.clamp(0.0, 1.0));
+      };
+      videoVolumeNotifier.value = 1.0;
+      await _openVideoWindowSurface(tester, store, windowStore: true);
+      expect(videoVolumeNotifier.value, 0.3);
+      expect(gains, contains(0.3));
+      videoGainApplierOverride = null;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen trackpad swipe right pops, left and short do not', (
       tester,
     ) async {

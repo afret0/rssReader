@@ -148,6 +148,9 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     store.biliSessdata = args.biliCookie;
     store.weiboCookie = args.weiboCookie;
     store.videoVolume = args.volume;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && gen == _gen) videoVolumeNotifier.value = args.volume;
+    });
     store.videoShortLoop = args.shortLoop;
     store.linkOpenMode = args.linkOpenMode;
     if (args.author.isNotEmpty) {
