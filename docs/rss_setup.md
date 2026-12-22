@@ -59,6 +59,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `bili_doc_new.py` / `bili_doc_new.cron` | b站纪录片上新 feed 生成脚本与 crontab（每 10 分钟，222 号源） |
 | `bili_doc_new.state` / `bili_doc_new.log` | 上新去重状态（ss 链接→首见 unix 秒，保 500 条）与运行日志 |
 | `bbc_zhongwen_simp.py` / `bbc_zhongwen_simp.cron` / `bbc_zhongwen_simp.log` | BBC 中文繁转简 feed 生成脚本、crontab（每 10 分钟，238 号源）与运行日志 |
+| `bbc_trim.sh` / `bbc_trim_content.py` / `bbc_trim.log` | BBC 摘要安全网（每小时 :20）：只扫纯文本 <300 条目，fetch-content 重写+抬 changed_at；稳态零写入（2026-12-22 重写，见「BBC 中文简体」节） |
 | `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
 | `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
 | `rfi_backfill.py` / `rfi_backfill.log` / `rfi_backfill_ids.txt` | RFI 239 号源存量全文回填脚本、日志与已更新 id 清单（2026-12-09 一次性跑完：66/66 更新，ids 供抬 changed_at 用） |
@@ -240,7 +241,9 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 
 - 链路：cron */10 `flock + docker run python:3-alpine` 跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 写 `feeds/bbc_zhongwen_simp.xml` → nginx `/feeds/` 静态出服 → Miniflux 订阅 `http://127.0.0.1:8080/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）。首跑 38 条 1.8s。
 - 依赖：服务器无 pip，OpenCC 用纯 Python 的 `opencc-python-reimplemented`（mac 上 `pip3 download --no-deps` 拿 wheel → tar 传服务器解包到 `/opt/rss/vendor/opencc`，脚本 `sys.path.insert` 引用；含词典全量 ~1MB，docker 容器无需装任何东西）。
-- 去重键 = `urn:bbc:zhongwen:simp:<articleId>`：从 guid 提取 `/articles/<id>`，**剥掉 `#N` 版本后缀**（BBC 修订文章会抬 guid 的 `#0`→`#1`，不剥会当新文章重复入库）。正文 = 缩略图 `<img>` + 摘要段（`MEDIA_PROXY_MODE=all` 自动改写 proxy URL，进磁盘缓存与预热链路）。
+- 去重键 = `urn:bbc:zhongwen:simp:<articleId>`：从 guid 提取 `/articles/<id>`，**剥掉 `#N` 版本后缀**（BBC 修订文章会抬 guid 的 `#0`→`#1`，不剥会当新文章重复入库）。生成 feed 正文 = 缩略图 `<img>` + 摘要段，但**入库即全文**（2026-12-22 用户拍板「一开始抓取的时候就是正常、不要靠定时任务补」）：238 开 `crawler:true` + `scraper_rules` 确定性选块（见下），Miniflux 入库时抓原页替换摘要，所有设备首拉即全文。
+- **scraper_rules（2026-12-22 实测落地）**：`main img, p[class*="Paragraph_paragraph__"], h2[class*="legacy_subheading__"], h3[class*="legacy_subheading__"], blockquote`。新版 BBC 页**无 `<article>` 标签**（旧规则 `article` 恒刮空→全源回退摘要，是「内容不全」根因）；正文段语义类 `Paragraph_paragraph__`（404 页用 `ErrorMain_paragraph__` 天然排除）、小标题 `legacy_subheading__`、主图 = main 内 img（推荐位图都在 main 外）。**三个选择器坑（goquery/cascadia 实测）**：① `[class^=]` 匹配整个属性值开头，BBC class 串以 `Text_text__` 开头，前缀匹配 Paragraph 恒 0，必须 `*=` 子串；② `ul[role="list"]` 会命中导航/推荐/页脚列表（它们也带 role），正文段落是裸 p 不在列表里，列表选择器一律不用；③ 裸 `figure` 会选到页尾推荐卡（59 张图），用 `main img` 限定。class 后缀是构建 hash，子串匹配只认语义前缀防漂移。
+- **bbc_trim 安全网（2026-12-22 重写，`.bak-event`/`.bak-nest` 备份）**：每小时 :20 只扫「去标签纯文本 <300」的条目（与全文兜底同口径，视频页/短评等真短页面不会反复入选），命中才 fetch-content 重写 + 抬 changed_at；稳态零写入。旧版按 `len(content)<2000` 选条 + 全源 API 读，曾撞嵌套膨胀毒源整轮崩溃（2.4GB IncompleteRead），且 SQL 不抬 changed_at 设备看不见——两坑都已修。 ingestion 偶发刮空（BBC 页面版本抽签）最长 1 小时内被它补上。
 - 无 state：上游 feed 窗口 38 条 ≈ 一个月，cron 10 分钟 ≪ 窗口，不需要 bili_doc_new 式首见状态；上游 0 条/抓取失败时不覆盖旧文件。脚本失败只影响新文章入库，Miniflux 侧照常读旧静态文件。
 - 换源坑：先按官方 simp URL 直接订阅（236 号）落成繁体 feed，转简版就绪后**删 236 重订 238**——若原地 PUT 改 feed_url，新 guid（urn 形态）与旧条目（trad URL 形态）不同会产生 38 条重复（sspai 坑①同族）；删除时入库仅几分钟且全未读，无损失。
 
@@ -284,7 +287,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - **a8c/WordPress.com CDN 的 JS 挑战是 IP 闸不是 UA 闸**（实测：服务器 Clash 出口全 UA 403 + `Checking your browser` hashcash 挑战页，mac 住宅 IP 200；`/feed/` 同样 403 不豁免）。**但 `/wp-json/wp/v2/posts?slug=<末段>` REST API 豁免挑战返回 200 全文**——`fulltext_fallback.py` 对这类站走 REST 取 `content.rendered` 落库（截图「新西蘭續篇」即此路修好）。非 WP 站直接 GET 原页本地 extract（article 标签→最大 div→body 兜底）。
 - **兜底选条必须窄**：只认「编辑推荐」特征 + 首轮回填失败清单 + 极短纯文本；曾按 URL 特征（/go?、/jump?）宽选误伤已修好的全文（本地 extract 质量低于 readability，3043→3801 降级），发现即停并用 readability 重刷误伤条。**教训：兜底脚本不得触碰已成功条目**。2026-12-20 起「极短纯文本」判定改 `len(去标签纯文本) < 300`（旧 `len(c)<400 and "<" not in c` 会漏掉 `<p></p>` 这种带标签的空壳）。
 - **跨域 302 使 scraper_rules 失效（2026-12-20 实锤，2.3.6 源码）**：scraper 仅当 `Domain(入口URL) == Domain(302后URL)`（sameSite）才用 per-feed `scraper_rules`，否则回退 readability。聚合源条目入口=foreverblog/blogsclub 域、302 后=成员博客域 → **跨域，scraper_rules 永远不生效**；readability 对部分主题（Typecho handsome，`div.entry-content#md_handsome_origin`）选块选空 → 落库 `<p></p>`（阅读页「没内容」）。修法不走 rules：`fulltext_fallback.py` 的 `extract` 增加内容容器优先（`#md_handsome_origin` / `entry-content` / `post-content|article-content|markdown-body|post-body` / `#post-content`，按 div 深度配对取整块，纯文本 ≥300 才认），命中失败再回退 article→最大 div→body。另一可选单条修法是 SQL 把 `entries.url` 改写成 302 终址（变 sameSite）再 fetch-content 即吃 rules，但周期脚本仍靠本地 extract 覆盖多主题。
-- cron `*/30` 跑 `fulltext_fallback.sh`（flock + docker python + psql 应用 `.sql`，done 守卫防空跑落库）；`.state` 记死链/不可修条目 id 防每轮重试；SQL 用 `$tag$...$tag$` dollar-quoting 防正文单引号炸。落库同时抬 changed_at，设备增量自动带回。
+- cron `*/30` 跑 `fulltext_fallback.sh`（flock + docker python + psql 应用 `.sql`，done 守卫防空跑落库）；`.state` 记死链/不可修条目 id 防每轮重试；SQL 用 `$tag$...$tag$` dollar-quoting 防正文单引号炸。落库同时抬 changed_at，设备增量自动带回。**FEEDS 只含 240/241/242（2026-12-22 起 238 移除）**：BBC 全文由 crawler 入库承载 + bbc_trim 安全网；旧版把 238 留在 FEEDS 里按 `len<2000` 选条，真短页面每轮重写 +13 字节空转、反复抬 changed_at 毒化设备增量。
 - 公式重文（KaTeX）全文可达 244KB（4900 号条目），是公式标记非模板噪音，属正常。
 
 ### 成员博客防盗链图：直连/下载统一带同源 Referer（2026-12-20，App 1.0.173）
