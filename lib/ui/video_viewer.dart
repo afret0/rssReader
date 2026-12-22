@@ -713,6 +713,21 @@ class VideoSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> playFromHandoff(Duration position) async {
+    autoPaused = false;
+    final c = controller;
+    if (c != null && c.value.isInitialized) {
+      final target = position > c.value.duration ? c.value.duration : position;
+      await seekVideoNow(c, target);
+      _playingIntent = true;
+      userPaused = false;
+      ended = false;
+      claimPlayback();
+      unawaited(playVideoNow(c));
+    }
+    notifyListeners();
+  }
+
   void release() {
     if (_released) return;
     _released = true;
@@ -1314,7 +1329,6 @@ class _VideoBlockState extends State<VideoBlock>
     if (isDesktopWindow) {
       final at = c.value.position;
       final playing = _session.displayPlaying;
-      _session.pauseForWindow();
       final result = await videoWindowHost.open(
         store: store,
         session: _session,

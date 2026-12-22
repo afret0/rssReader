@@ -112,6 +112,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   Timer? _heartbeat;
   Timer? _resizeSave;
   int _gen = 0;
+  bool _readySent = false;
   String _error = '';
 
   @override
@@ -132,6 +133,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
 
   void _start(VideoWindowArgs args) {
     final gen = ++_gen;
+    _readySent = false;
     _heartbeat?.cancel();
     final oldStore = _store;
     final oldSession = _session;
@@ -168,8 +170,9 @@ class _VideoWindowAppState extends State<VideoWindowApp>
         await session.bootFromStream(
           args.stream,
           startAt: args.position,
-          autoplay: args.playing,
+          autoplay: false,
         );
+        if (gen == _gen && mounted) _maybeSendReady();
       } catch (e) {
         if (gen != _gen || !mounted) return;
         debugPrint('fail, 视频窗口起播失败, id: ${args.ref.id}, err: $e');
@@ -185,12 +188,30 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       if (args != null && mounted) _start(args);
     } else if (call.method == 'rss-video-close') {
       _close(_session?.progressPosition ?? _args?.position ?? Duration.zero);
+    } else if (call.method == 'rss-video-play') {
+      final ms = int.tryParse(call.arguments as String? ?? '') ?? 0;
+      final session = _session;
+      if (session != null && mounted) {
+        unawaited(session.playFromHandoff(Duration(milliseconds: ms)));
+      }
     }
     return null;
   }
 
+  void _maybeSendReady() {
+    if (_readySent || !mounted) return;
+    final c = _session?.controller;
+    if (c == null || !c.value.isInitialized || c.value.size.width <= 0) return;
+    _readySent = true;
+    unawaited(
+      videoWindowCall('ready', const {}).catchError((Object _) => null),
+    );
+  }
+
   void _onSession() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _maybeSendReady();
+    setState(() {});
   }
 
   @override

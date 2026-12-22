@@ -203,6 +203,8 @@ abstract class VideoWindowTransport {
   bool get isOpen;
   Future<void> open(String argsJson, {required Size size, required String title});
   Future<void> replace(String argsJson);
+  Future<void> show();
+  Future<void> sendPlay(Duration position);
   Future<void> sendClose();
   Future<void> close();
   Stream<void> get onVanished;
@@ -228,7 +230,7 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     required String title,
   }) async {
     final created = await WindowController.create(
-      WindowConfiguration(arguments: argsJson),
+      WindowConfiguration(arguments: argsJson, hiddenAtLaunch: true),
     );
     _controller = created;
     _vanishSub ??= onWindowsChanged.listen((_) => _checkAlive());
@@ -241,7 +243,6 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     } catch (e) {
       debugPrint('skip, 视频窗口原生配置不可用, err: $e');
     }
-    await created.show();
   }
 
   @override
@@ -249,7 +250,21 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     final c = _controller;
     if (c == null) return;
     await c.invokeMethod('rss-video-open', argsJson);
-    await c.show();
+    await c.hide();
+  }
+
+  @override
+  Future<void> show() async {
+    await _controller?.show();
+  }
+
+  @override
+  Future<void> sendPlay(Duration position) async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-play', position.inMilliseconds.toString());
+    } catch (_) {}
   }
 
   @override
@@ -312,6 +327,8 @@ class VideoWindowHost {
   Duration _lastPosition = Duration.zero;
   bool _lastPlaying = false;
   bool _lastEnded = false;
+  bool _handoffPlaying = false;
+  bool _readyShown = false;
   Size? _openedSize;
   String? _ownerArticleId;
   VoidCallback? _storeListener;
@@ -338,6 +355,8 @@ class VideoWindowHost {
     _openedAt = null;
     _lastBeat = null;
     _ownerArticleId = null;
+    _readyShown = false;
+    _handoffPlaying = false;
   }
 
   void _attachStoreListener(AppStore store) {
@@ -391,6 +410,8 @@ class VideoWindowHost {
     final stream = session.stream;
     final c = session.controller;
     final handoffPlaying = playing ?? session.displayPlaying;
+    _handoffPlaying = handoffPlaying;
+    _readyShown = false;
     final args = VideoWindowArgs(
       ref: ref,
       url: stream?.url ?? c?.dataSource ?? '',
@@ -408,7 +429,7 @@ class VideoWindowHost {
       linkOpenMode: store.linkOpenMode,
     );
     if (args.url.isEmpty) {
-      return VideoWindowResult(position: args.position, playing: false);
+      return VideoWindowResult(position: args.position, playing: handoffPlaying);
     }
     final done = Completer<VideoWindowResult>();
     _done = done;
@@ -432,7 +453,7 @@ class VideoWindowHost {
     } catch (e) {
       debugPrint('fail, 视频窗口打开失败, id: ${ref.id}, err: $e');
       _transport = null;
-      _finish(VideoWindowResult(position: args.position, playing: false));
+      _finish(VideoWindowResult(position: args.position, playing: handoffPlaying));
       return done.future;
     }
     _watchdog?.cancel();
@@ -472,17 +493,39 @@ class VideoWindowHost {
         _lastPlaying = args['playing'] as bool? ?? false;
         _lastEnded = args['ended'] as bool? ?? false;
         return null;
+      case 'ready':
+        if (_readyShown) return null;
+        _readyShown = true;
+        _lastBeat = clock.now();
+        final inline = _session;
+        inline?.pauseForWindow();
+        final t = _transport;
+        if (_handoffPlaying && t != null) {
+          final pos = inline?.controller?.value.position ?? _lastPosition;
+          unawaited(t.sendPlay(pos));
+        }
+        unawaited(t?.show());
+        return null;
       case 'closed':
         if (_done != null && !_done!.isCompleted) {
-          _finish(
-            VideoWindowResult(
-              position: Duration(
-                milliseconds: args['positionMs'] as int? ?? 0,
+          if (!_readyShown) {
+            _finish(
+              VideoWindowResult(
+                position: _lastPosition,
+                playing: _handoffPlaying,
               ),
-              playing: args['playing'] as bool? ?? false,
-              ended: args['ended'] as bool? ?? false,
-            ),
-          );
+            );
+          } else {
+            _finish(
+              VideoWindowResult(
+                position: Duration(
+                  milliseconds: args['positionMs'] as int? ?? 0,
+                ),
+                playing: args['playing'] as bool? ?? false,
+                ended: args['ended'] as bool? ?? false,
+              ),
+            );
+          }
         }
         return null;
       case 'resized':
@@ -571,8 +614,8 @@ class VideoWindowHost {
     _finish(
       VideoWindowResult(
         position: _lastPosition,
-        playing: _lastPlaying,
-        ended: _lastEnded,
+        playing: _readyShown ? _lastPlaying : _handoffPlaying,
+        ended: _readyShown ? _lastEnded : false,
       ),
     );
     _stopWindowAudio();

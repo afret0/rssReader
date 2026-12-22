@@ -135,6 +135,8 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   final titles = <String>[];
   int closeSignals = 0;
   int closes = 0;
+  int shows = 0;
+  final playPositions = <Duration>[];
   bool open_ = false;
   static Object? openError;
   final _vanished = StreamController<void>.broadcast();
@@ -174,6 +176,20 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   @override
   Future<void> replace(String argsJson) async {
     replaced.add(argsJson);
+  }
+
+  @override
+  Future<void> show() async {
+    shows++;
+  }
+
+  @override
+  Future<void> sendPlay(Duration position) async {
+    playPositions.add(position);
+    final self = _FakeVideoWindowSelf.current;
+    await self?.handler?.call(
+      MethodCall('rss-video-play', position.inMilliseconds.toString()),
+    );
   }
 
   @override
@@ -1902,6 +1918,8 @@ void main() {
       expect(windowArgs.playing, isFalse);
       expect(fakePlatform.createdSources, hasLength(1));
       expect(fakePlatform.pausedIds, contains(1));
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
       await _sendVideoWindowMessage('closed', {
         'positionMs': 3000,
         'playing': true,
@@ -1930,13 +1948,19 @@ void main() {
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
       await tester.pump();
-      final args = VideoWindowArgs.decode(
-        _FakeVideoWindowTransport.current!.opened.single,
-      )!;
+      final transport = _FakeVideoWindowTransport.current!;
+      final args = VideoWindowArgs.decode(transport.opened.single)!;
       expect(args.playing, isTrue);
       expect(args.position, const Duration(seconds: 2));
       expect(fakePlatform.createdSources, hasLength(1));
+      fakePlatform.pausedIds.clear();
+      expect(transport.shows, 0);
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
       expect(fakePlatform.pausedIds, contains(1));
+      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.shows, greaterThanOrEqualTo(1));
       await _sendVideoWindowMessage('closed', {
         'positionMs': 9000,
         'playing': true,
@@ -1950,10 +1974,28 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('fullscreen keeps inline playing and window hidden until ready', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(videoWindowHost.isOpen, isTrue);
+      expect(transport.shows, 0);
+      fakePlatform.pausedIds.clear();
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen closed paused leaves inline paused', (tester) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('ready', {});
       await tester.pump();
       final playsBefore = fakePlatform.playedIds.length;
       await _sendVideoWindowMessage('closed', {
