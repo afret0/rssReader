@@ -110,15 +110,31 @@ BOOL CALLBACK CollectVideoWindow(HWND hwnd, LPARAM lparam) {
 void ApplyVideoFrame(HWND hwnd, int width, int height) {
   RECT work{0, 0, 1280, 800};
   SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-  if (width > work.right - work.left) {
-    width = work.right - work.left;
+  DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+  DWORD ex_style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+  RECT probe{0, 0, width, height};
+  AdjustWindowRectEx(&probe, style, FALSE, ex_style);
+  int chrome_w = (probe.right - probe.left) - width;
+  int chrome_h = (probe.bottom - probe.top) - height;
+  int work_w = work.right - work.left;
+  int work_h = work.bottom - work.top;
+  if (width > work_w - chrome_w) {
+    width = work_w - chrome_w;
   }
-  if (height > work.bottom - work.top) {
-    height = work.bottom - work.top;
+  if (height > work_h - chrome_h) {
+    height = work_h - chrome_h;
   }
-  int x = work.left + ((work.right - work.left) - width) / 2;
-  int y = work.top + ((work.bottom - work.top) - height) / 2;
-  SetWindowPos(hwnd, nullptr, x, y, width, height,
+  if (width < 1) {
+    width = 1;
+  }
+  if (height < 1) {
+    height = 1;
+  }
+  int outer_w = width + chrome_w;
+  int outer_h = height + chrome_h;
+  int x = work.left + (work_w - outer_w) / 2;
+  int y = work.top + (work_h - outer_h) / 2;
+  SetWindowPos(hwnd, nullptr, x, y, outer_w, outer_h,
                SWP_NOZORDER | SWP_NOACTIVATE);
 }
 

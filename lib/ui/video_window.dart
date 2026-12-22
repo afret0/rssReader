@@ -17,6 +17,7 @@ const videoWindowControlChannelName = 'rssreader/video_window';
 const videoWindowNativeChannel = MethodChannel('rssreader/video_window_native');
 const videoWindowHeartbeatGap = Duration(seconds: 2);
 const videoWindowStaleAfter = Duration(seconds: 6);
+const videoWindowResizeSaveDelay = Duration(milliseconds: 800);
 const videoWindowMinSize = Size(320, 240);
 
 class VideoWindowResult {
@@ -284,6 +285,14 @@ Size clampVideoWindowSize(Size size, Size viewport) {
   );
 }
 
+Size videoWindowOpenSize(Size? remembered, Size viewport) {
+  if (remembered == null) return clampVideoWindowSize(viewport * 0.75, viewport);
+  return Size(
+    remembered.width.clamp(videoWindowMinSize.width, double.infinity),
+    remembered.height.clamp(videoWindowMinSize.height, double.infinity),
+  );
+}
+
 typedef VideoWindowHandler = Future<Object?> Function(String method, Object? args);
 void Function(VideoWindowHandler)? videoWindowHandlerInstallOverride;
 
@@ -301,7 +310,7 @@ class VideoWindowHost {
   Duration _lastPosition = Duration.zero;
   bool _lastPlaying = false;
   bool _lastEnded = false;
-  Size? _memory;
+  Size? _openedSize;
   String? _ownerArticleId;
   VoidCallback? _storeListener;
 
@@ -322,7 +331,7 @@ class VideoWindowHost {
     _store = null;
     _session = null;
     _openerContext = null;
-    _memory = null;
+    _openedSize = null;
     _openedAt = null;
     _lastBeat = null;
     _ownerArticleId = null;
@@ -408,11 +417,8 @@ class VideoWindowHost {
         (videoWindowTransportFactory ?? _NativeVideoWindowTransport.new)();
     unawaited(_vanishSub?.cancel());
     _vanishSub = transport.onVanished.listen((_) => _finishFromLast());
-    final size = clampVideoWindowSize(
-      _memory ?? viewport * 0.75,
-      viewport,
-    );
-    _memory = size;
+    final size = videoWindowOpenSize(store.videoWindowSize, viewport);
+    _openedSize = size;
     try {
       if (transport.isOpen) {
         await transport.replace(args.encode());
@@ -474,6 +480,23 @@ class VideoWindowHost {
             ),
           );
         }
+        return null;
+      case 'resized':
+        final w = (args['width'] as num? ?? 0).toDouble();
+        final h = (args['height'] as num? ?? 0).toDouble();
+        final size = Size(
+          w.clamp(videoWindowMinSize.width, double.infinity),
+          h.clamp(videoWindowMinSize.height, double.infinity),
+        );
+        if (!isOpen || store == null) {
+          debugPrint('skip, 视频窗口已关不记尺寸, size: $size');
+          return null;
+        }
+        if (size == _openedSize && store.videoWindowSize == null) {
+          debugPrint('skip, 视频窗口尺寸回声不记录, size: $size');
+          return null;
+        }
+        await store.setVideoWindowSize(size);
         return null;
       case 'volume':
         if (store != null) {

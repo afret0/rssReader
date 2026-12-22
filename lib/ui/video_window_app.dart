@@ -103,18 +103,21 @@ class VideoWindowApp extends StatefulWidget {
   State<VideoWindowApp> createState() => _VideoWindowAppState();
 }
 
-class _VideoWindowAppState extends State<VideoWindowApp> {
+class _VideoWindowAppState extends State<VideoWindowApp>
+    with WidgetsBindingObserver {
   VideoWindowArgs? _args;
   AppStore? _store;
   VideoSession? _session;
   VideoWindowSelf? _self;
   Timer? _heartbeat;
+  Timer? _resizeSave;
   int _gen = 0;
   String _error = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     videoCacheOverride = _WindowVideoCache();
     final args = VideoWindowArgs.decode(widget.arguments);
     if (args == null) {
@@ -190,6 +193,25 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
     if (mounted) setState(() {});
   }
 
+  @override
+  void didChangeMetrics() {
+    _resizeSave?.cancel();
+    _resizeSave = Timer(videoWindowResizeSaveDelay, _reportWindowSize);
+  }
+
+  void _reportWindowSize() {
+    if (!mounted) return;
+    final view = View.of(context);
+    final size = view.physicalSize / view.devicePixelRatio;
+    if (size.isEmpty) return;
+    unawaited(
+      videoWindowCall('resized', {
+        'width': size.width,
+        'height': size.height,
+      }).catchError((Object _) => null),
+    );
+  }
+
   void _beat() {
     final session = _session;
     if (session == null) return;
@@ -206,6 +228,9 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
     final session = _session;
     _heartbeat?.cancel();
     _heartbeat = null;
+    _resizeSave?.cancel();
+    _resizeSave = null;
+    _reportWindowSize();
     final playing = session?.displayPlaying ?? false;
     final ended = session?.showReplay ?? false;
     session?.release();
@@ -224,6 +249,8 @@ class _VideoWindowAppState extends State<VideoWindowApp> {
   @override
   void dispose() {
     _gen++;
+    WidgetsBinding.instance.removeObserver(this);
+    _resizeSave?.cancel();
     _heartbeat?.cancel();
     _session?.removeListener(_onSession);
     _session?.release();

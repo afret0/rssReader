@@ -23,6 +23,7 @@ import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
+import '../window_metrics.dart';
 import 'media_net.dart';
 import '../video_gain.dart';
 import 'history_sync_state.dart';
@@ -94,6 +95,7 @@ class AppStore extends ChangeNotifier {
   static const videoWidthsKey = 'video.widths';
   static const videoGoneKey = 'video.gone';
   static const videoVolumeKey = 'video.volume';
+  static const videoWindowSizeKey = 'video.windowSize';
   static const videoAuthorVolumesKey = AuthorVolumeSync.volumesKey;
   static const videoAuthorVolumesAtKey = AuthorVolumeSync.stampsKey;
   static const videoFeedVolumesKey = AuthorVolumeSync.feedVolumesKey;
@@ -178,6 +180,7 @@ class AppStore extends ChangeNotifier {
   bool get videoPrefetchCellular => videoPrefetchNet.cellular;
   Map<String, double> videoWidths = {};
   Set<String> videoGone = {};
+  Size? videoWindowSize;
   double videoVolume = 1;
   Map<String, double> authorVolumes = {};
   Map<String, int> authorVolumesAt = {};
@@ -375,6 +378,7 @@ class AppStore extends ChangeNotifier {
     unawaited(trafficLog.init());
     videoWidths = _decodeVideoWidths(await db.readSetting(videoWidthsKey));
     videoGone = _decodeVideoGone(await db.readSetting(videoGoneKey));
+    videoWindowSize = parseWindowSize(await db.readSetting(videoWindowSizeKey));
     videoVolume = _clampScale(
       double.tryParse(await db.readSetting(videoVolumeKey) ?? ''),
       0,
@@ -1721,6 +1725,12 @@ class AppStore extends ChangeNotifier {
     videoShortLoop = enabled;
     await db.writeSetting(videoShortLoopKey, '$enabled');
     _safeNotify();
+  }
+
+  Future<void> setVideoWindowSize(Size size) async {
+    if (videoWindowSize == size) return;
+    videoWindowSize = size;
+    await db.writeSetting(videoWindowSizeKey, formatWindowSize(size));
   }
 
   Future<void> setVideoPreloadNet(MediaNet mode) async {
