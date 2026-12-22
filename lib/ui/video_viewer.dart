@@ -14,6 +14,7 @@ import '../data/video_cache_engine.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import '../video_gain.dart';
+import '../window_setup.dart';
 import 'asset_resize.dart';
 import 'image_fallback.dart';
 import 'rss_image.dart';
@@ -22,6 +23,7 @@ import 'swipe_back_scope.dart';
 import 'theme.dart';
 import 'video_progress.dart';
 import 'video_volume.dart';
+import 'video_window.dart';
 
 const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
@@ -322,6 +324,24 @@ class VideoSession extends ChangeNotifier {
     return _load(null, _resumeAt, autoplay: true, surfaceFailure: surfaceFailure);
   }
 
+  VideoStream? _presetStream;
+
+  Future<void> bootFromStream(
+    VideoStream stream, {
+    Duration startAt = Duration.zero,
+    bool autoplay = true,
+  }) {
+    if (_released) return Future.value();
+    _presetStream = stream;
+    _adoptVolume();
+    _playingIntent = autoplay;
+    userPaused = false;
+    autoPaused = false;
+    starting = true;
+    notifyListeners();
+    return _load(null, startAt, autoplay: autoplay, stage: '窗口起播');
+  }
+
   Future<void> preload() async {
     if (_released || preloading || controller != null) return;
     preloading = true;
@@ -372,12 +392,14 @@ class VideoSession extends ChangeNotifier {
   _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
     final cacheKey = '${ref.provider.name}:${ref.id}';
     for (var attempt = 1; ; attempt++) {
-      var stream = await _resolveStream(quality, cacheKey);
+      final preset = _presetStream;
+      _presetStream = null;
+      var stream = preset ?? await _resolveStream(quality, cacheKey);
       if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
       }
-      final spec = stream.cache;
+      final spec = preset != null ? null : stream.cache;
       if (spec != null) {
         final hit = await videoCache.lookup(cacheKey, quality: stream.quality);
         if (_released || gen != _gen) {
@@ -654,6 +676,40 @@ class VideoSession extends ChangeNotifier {
       _appliedGain = volume;
       unawaited(applyVideoGain(c, volume));
     }
+  }
+
+  void pauseForWindow() {
+    autoPaused = true;
+    notifyListeners();
+    final c = controller;
+    if (c != null) unawaited(pauseVideoNow(c));
+  }
+
+  Future<void> resumeFromWindow(
+    VideoWindowResult result, {
+    Duration? openedAt,
+  }) async {
+    autoPaused = false;
+    final c = controller;
+    if (c != null &&
+        c.value.isInitialized &&
+        result.position != (openedAt ?? result.position)) {
+      final target = result.position > c.value.duration
+          ? c.value.duration
+          : result.position;
+      await seekVideoNow(c, target);
+    }
+    if (result.ended) {
+      ended = true;
+    } else if (result.playing && c != null && c.value.isInitialized) {
+      userPaused = false;
+      ended = false;
+      claimPlayback();
+      unawaited(playVideoNow(c));
+    } else {
+      userPaused = true;
+    }
+    notifyListeners();
   }
 
   void release() {
@@ -1253,6 +1309,27 @@ class _VideoBlockState extends State<VideoBlock>
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
     setState(() => _lent = true);
+    if (isDesktopWindow) {
+      final at = c.value.position;
+      final playing = _session.displayPlaying;
+      _session.pauseForWindow();
+      final result = await videoWindowHost.open(
+        store: store,
+        session: _session,
+        ref: ref,
+        viewport: MediaQuery.of(context).size,
+        context: context,
+        author: widget.author,
+        feedServerId: widget.feedServerId,
+        playing: playing,
+      );
+      if (!mounted) return;
+      setState(() => _lent = false);
+      await _session.resumeFromWindow(result, openedAt: at);
+      if (!mounted) return;
+      _pokeControls();
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) =>
@@ -1788,12 +1865,20 @@ class VideoViewerPage extends StatefulWidget {
   final RssVideoRef ref;
   final VideoSession? session;
   final Duration initialPosition;
+  final VideoStream? initialStream;
+  final void Function(Duration position)? onClose;
+  final Future<void> Function(String url)? onOpenLink;
+  final Future<void> Function(String url)? onCopyLink;
   const VideoViewerPage({
     super.key,
     required this.store,
     required this.ref,
     this.session,
     this.initialPosition = Duration.zero,
+    this.initialStream,
+    this.onClose,
+    this.onOpenLink,
+    this.onCopyLink,
   });
 
   @override
@@ -1832,13 +1917,22 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   Future<void> _bootOwned() async {
     try {
-      await _session.boot();
-      if (!mounted) return;
-      final at = widget.initialPosition;
-      final c = _controller;
-      if (at > Duration.zero && c != null) {
-        await seekVideoNow(c, at > c.value.duration ? c.value.duration : at);
+      final preset = widget.initialStream;
+      if (preset != null) {
+        await _session.bootFromStream(
+          preset,
+          startAt: widget.initialPosition,
+        );
+      } else {
+        await _session.boot();
+        if (!mounted) return;
+        final at = widget.initialPosition;
+        final c = _controller;
+        if (at > Duration.zero && c != null) {
+          await seekVideoNow(c, at > c.value.duration ? c.value.duration : at);
+        }
       }
+      if (!mounted) return;
       _restartHideTimer();
     } catch (e) {
       if (!mounted) return;
@@ -1856,7 +1950,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
         ),
       );
-      Navigator.of(context).maybePop();
+      if (widget.onClose != null) {
+        _close();
+      } else {
+        Navigator.of(context).maybePop();
+      }
     }
   }
 
@@ -1932,11 +2030,23 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     if (!mounted || action == null) return;
     switch (action) {
       case 'open':
-        unawaited(openRssLink(widget.store, widget.ref.pageUrl));
+        final open = widget.onOpenLink;
+        if (open != null) {
+          unawaited(open(widget.ref.pageUrl));
+        } else {
+          unawaited(openRssLink(widget.store, widget.ref.pageUrl));
+        }
       case 'copy':
-        final url = _controller?.dataSource;
+        final url = widget.onCopyLink != null
+            ? widget.ref.pageUrl
+            : _controller?.dataSource;
         if (url != null && url.isNotEmpty && mounted) {
-          await copyText(context, url);
+          final copy = widget.onCopyLink;
+          if (copy != null) {
+            await copy(url);
+          } else {
+            await copyText(context, url);
+          }
         }
     }
   }
@@ -1962,7 +2072,13 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
   }
 
   void _close() {
-    Navigator.of(context).pop(_controller?.value.position);
+    final at = _controller?.value.position ?? Duration.zero;
+    final onClose = widget.onClose;
+    if (onClose != null) {
+      onClose(at);
+      return;
+    }
+    Navigator.of(context).pop(at);
   }
 
   String _fmt(Duration d) => _fmtVideoTime(d);
@@ -2062,18 +2178,18 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     child: Row(
                     children: [
                       _barButton(icon: Icons.close, label: '关闭', onTap: _close),
-                      const Spacer(),
-                      Flexible(
-                        child: Text(
-                          widget.ref.label,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 13,
+                      Expanded(
+                        child: Center(
+                          child: Text(
+                            widget.ref.label,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 13,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      const Spacer(),
                       Builder(
                         builder: (anchor) => _barButton(
                           icon: Icons.more_horiz,

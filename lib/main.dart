@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
 
 import 'data/app_db.dart';
@@ -9,6 +10,7 @@ import 'state/bg_state.dart';
 import 'synthetic_paste.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
+import 'ui/video_window_app.dart';
 import 'update/update_checker.dart';
 import 'update/update_flow.dart';
 import 'update/update_installer.dart';
@@ -30,6 +32,13 @@ class DbUpdatePrefs implements UpdatePrefs {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   installVideoKernel();
+  if (isDesktopWindow) {
+    final windowArgs = await _subWindowArguments();
+    if (windowArgs.isNotEmpty) {
+      runApp(VideoWindowApp(arguments: windowArgs));
+      return;
+    }
+  }
   SyntheticPaste.install();
   final db = AppDb.open();
   final store = AppStore(db);
@@ -40,6 +49,15 @@ Future<void> main() async {
   await cleanupOldUpdatePackages();
   await cleanupStaleBiliManifests();
   runApp(RssApp(store: store, prefs: DbUpdatePrefs(db), bg: bg));
+}
+
+Future<String> _subWindowArguments() async {
+  try {
+    final controller = await WindowController.fromCurrentEngine();
+    return controller.arguments;
+  } catch (_) {
+    return '';
+  }
 }
 
 class RssApp extends StatefulWidget {
