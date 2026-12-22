@@ -319,6 +319,47 @@ void main() {
     await db.close();
   });
 
+  testWidgets('短视频循环开关默认开, 关掉落库且重启保留', (tester) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    videoCacheOverride = _FakeVideoCache();
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(db);
+    await store.init();
+    expect(store.videoShortLoop, isTrue);
+    await tester.pumpWidget(MaterialApp(
+      theme: buildRssTheme(Brightness.dark),
+      home: ListenableBuilder(
+        listenable: store,
+        builder: (_, _) => SettingsPage(store: store, prefs: DbUpdatePrefs(db)),
+      ),
+    ));
+    await tester.pump();
+    final scrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .last;
+    final tile = find.widgetWithText(SwitchListTile, '短视频循环');
+    await tester.scrollUntilVisible(tile, 200, scrollable: scrollable);
+    expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+    await tester.tap(tile);
+    await tester.pump();
+    expect(store.videoShortLoop, isFalse);
+    expect(await db.readSetting(AppStore.videoShortLoopKey), 'false');
+    videoCacheOverride = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    final reopened = AppStore(db);
+    await reopened.init();
+    expect(reopened.videoShortLoop, isFalse);
+    reopened.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await db.close();
+  });
+
   testWidgets('登录失效显示已失效, 检测按钮重新验证', (tester) async {
     tester.view.physicalSize = const Size(1400, 1600);
     tester.view.devicePixelRatio = 1.0;

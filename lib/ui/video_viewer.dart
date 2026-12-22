@@ -25,6 +25,7 @@ import 'video_volume.dart';
 
 const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
+const videoShortLoopMax = Duration(seconds: 15);
 
 VideoPlayerController? _activeInlineController;
 
@@ -53,6 +54,8 @@ class VideoSession extends ChangeNotifier {
   bool userPaused = false;
   bool autoPaused = false;
   bool ended = false;
+  bool? _loopApplied;
+  bool _loopRestarted = false;
   Duration lastPosition = Duration.zero;
   Duration lastDuration = Duration.zero;
   double? lastAspect;
@@ -112,12 +115,60 @@ class VideoSession extends ChangeNotifier {
 
   bool get showReplay => ended || (controller?.value.isCompleted ?? false);
 
+  bool get _shortLoopWanted {
+    final c = controller;
+    if (!store.videoShortLoop || c == null || !c.value.isInitialized) {
+      return false;
+    }
+    final d = c.value.duration;
+    return d > Duration.zero && d <= videoShortLoopMax;
+  }
+
+  void syncShortLoop() {
+    if (_released) return;
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
+    final want = _shortLoopWanted;
+    if (_loopApplied == want) return;
+    _loopApplied = want;
+    unawaited(c.setLooping(want));
+  }
+
   void _observeEnded() {
     final c = controller;
-    if (c != null && c.value.isInitialized && c.value.isCompleted && !ended) {
-      ended = true;
-      notifyListeners();
+    if (c == null || !c.value.isInitialized) return;
+    if (!c.value.isCompleted) {
+      if (c.value.position < c.value.duration) _loopRestarted = false;
+      return;
     }
+    if (_shortLoopWanted &&
+        !userPaused &&
+        !autoPaused &&
+        !starting &&
+        !switching &&
+        !preloading) {
+      if (!_loopRestarted) {
+        _loopRestarted = true;
+        unawaited(_loopFromZero(c));
+      }
+      return;
+    }
+    if (ended) return;
+    ended = true;
+    notifyListeners();
+  }
+
+  Future<void> _loopFromZero(VideoPlayerController c) async {
+    final gen = _gen;
+    ended = false;
+    await pauseVideoNow(c);
+    if (_released || gen != _gen || !identical(controller, c)) return;
+    await seekVideoNow(c, Duration.zero);
+    if (_released || gen != _gen || !identical(controller, c)) return;
+    if (userPaused || autoPaused) return;
+    await playVideoNow(c);
+    if (_released) return;
+    notifyListeners();
   }
 
   bool get hasError => controller?.value.hasError ?? false;
@@ -452,7 +503,10 @@ class VideoSession extends ChangeNotifier {
       old?.removeListener(_observeEnded);
       controller = next;
       ended = false;
+      _loopApplied = null;
+      _loopRestarted = false;
       next.addListener(_observeEnded);
+      syncShortLoop();
       _appliedGain = gain;
       _byController[next] = this;
       this.stream = stream;
@@ -850,6 +904,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _onTick() {
     if (!mounted) return;
     _rememberProgress();
+    _session.syncShortLoop();
     _session.checkStall();
     final playing = _session.mayBeAudible;
     if (playing) {
@@ -963,6 +1018,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (gone != _goneShown) {
       setState(() => _goneShown = gone);
     }
+    _session.syncShortLoop();
     _queueMediaCheck();
   }
 

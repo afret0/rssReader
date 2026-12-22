@@ -81,6 +81,7 @@ class AppStore extends ChangeNotifier {
   static const verticalPagerKey = 'pager.vertical';
   static const pagerEnabledKey = 'pager.enabled';
   static const videoAutoplayKey = 'video.autoplay';
+  static const videoShortLoopKey = 'video.shortLoop';
   static const videoPreloadKey = 'video.preload';
   static const videoPreloadLimitKey = 'video.preloadLimit';
   static const imagePrefetchKey = 'image.prefetch';
@@ -138,6 +139,7 @@ class AppStore extends ChangeNotifier {
   double verticalPagerY = 1;
   bool pagerEnabled = true;
   bool videoAutoplay = false;
+  bool videoShortLoop = true;
   MediaNet videoPreloadNet = MediaNet.wifi;
   int videoPreloadLimit = videoPreloadDefaultLimit;
   MediaNet imagePrefetchNet = MediaNet.wifi;
@@ -338,6 +340,7 @@ class AppStore extends ChangeNotifier {
     verticalPagerY = verticalPager.$2;
     pagerEnabled = (await db.readSetting(pagerEnabledKey)) != 'false';
     videoAutoplay = (await db.readSetting(videoAutoplayKey)) == 'true';
+    videoShortLoop = (await db.readSetting(videoShortLoopKey)) != 'false';
     videoPreloadNet = MediaNetX.parse(await db.readSetting(videoPreloadKey));
     videoPreloadLimit =
         (int.tryParse(await db.readSetting(videoPreloadLimitKey) ?? '') ??
@@ -1688,6 +1691,12 @@ class AppStore extends ChangeNotifier {
   Future<void> setVideoAutoplay(bool enabled) async {
     videoAutoplay = enabled;
     await db.writeSetting(videoAutoplayKey, '$enabled');
+    _safeNotify();
+  }
+
+  Future<void> setVideoShortLoop(bool enabled) async {
+    videoShortLoop = enabled;
+    await db.writeSetting(videoShortLoopKey, '$enabled');
     _safeNotify();
   }
 

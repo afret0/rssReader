@@ -84,8 +84,10 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final seeks = <(int, Duration)>[];
   final volumes = <(int, double)>[];
   final speeds = <(int, double)>[];
+  final loopCalls = <(int, bool)>[];
   final positions = <int, Duration>{};
   Size size = const Size(1280, 720);
+  Duration duration = const Duration(seconds: 42);
   int hangCreates = 0;
   int _next = 0;
 
@@ -105,7 +107,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     c.add(
       VideoEvent(
         eventType: VideoEventType.initialized,
-        duration: const Duration(seconds: 42),
+        duration: duration,
         size: size,
       ),
     );
@@ -155,7 +157,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 
   void complete(int playerId) {
-    positions[playerId] = const Duration(seconds: 42);
+    positions[playerId] = duration;
     _streams[playerId]?.add(VideoEvent(eventType: VideoEventType.completed));
   }
 
@@ -170,7 +172,9 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
       positions[playerId] ?? Duration.zero;
 
   @override
-  Future<void> setLooping(int playerId, bool looping) async {}
+  Future<void> setLooping(int playerId, bool looping) async {
+    loopCalls.add((playerId, looping));
+  }
 
   @override
   Future<void> setVolume(int playerId, double volume) async {
@@ -4997,6 +5001,125 @@ void main() {
       expect(fakePlatform.seeks, contains((1, Duration.zero)));
       expect(fakePlatform.playedIds.last, 1);
       expect(find.byIcon(Icons.pause), findsOneWidget);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('short video loops natively and restarts from zero on completion', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 15);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.loopCalls, contains((1, true)));
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump();
+      expect(fakePlatform.seeks.last, (1, Duration.zero));
+      expect(fakePlatform.playedIds.last, 1);
+      expect(fakePlatform.positions[1], Duration.zero);
+      expect(find.byIcon(Icons.replay), findsNothing);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('video just over the short limit keeps the replay button', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 16);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.loopCalls, contains((1, false)));
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.seeks, isNot(contains((1, Duration.zero))));
+      expect(find.byIcon(Icons.replay), findsWidgets);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('short loop switch off stops looping and applies again live', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoShortLoop(false).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.loopCalls, contains((1, false)));
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.seeks, isNot(contains((1, Duration.zero))));
+      expect(find.byIcon(Icons.replay), findsWidgets);
+      store.setVideoShortLoop(true).ignore();
+      await tester.pump();
+      expect(fakePlatform.loopCalls.last, (1, true));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

@@ -793,6 +793,13 @@ class _SettingsPageState extends State<SettingsPage> {
             store.setVideoAutoplay,
             note: autoplayNote,
           ),
+          _switchItem(
+            context,
+            '短视频循环',
+            store.videoShortLoop,
+            store.setVideoShortLoop,
+            note: '15 秒以内的视频播完自动从头重播、一直循环；手动暂停或滑出屏幕就停',
+          ),
           _netItem(
             context,
             '可见预加载',
