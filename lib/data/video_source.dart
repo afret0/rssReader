@@ -267,31 +267,61 @@ String youtubeWatchUrl(String id) => 'https://www.youtube.com/watch?v=$id';
   return null;
 }
 
-(int, int)? _mp4VideoDims(Uint8List buf, int moovOff, int moovSize) {
-  (int, int)? walk(int start, int end, int depth) {
+const _mp4VideoEntryTags = {
+  'avc1',
+  'avc3',
+  'hvc1',
+  'hev1',
+  'vp08',
+  'vp09',
+  'av01',
+  'mp4v',
+};
+
+((int, int)?, bool) _mp4VideoDims(Uint8List buf, int trakOff, int trakSize) {
+  final end = trakOff + trakSize < buf.length ? trakOff + trakSize : buf.length;
+  var parsed = false;
+  (int, int)? walk(int start, int stop, int depth) {
     if (depth > 6) return null;
     var i = start;
-    while (i + 8 <= end) {
+    while (i + 8 <= stop) {
       final view = ByteData.sublistView(buf, i, i + 8);
       var size = view.getUint32(0);
       final tag = String.fromCharCodes(buf.sublist(i + 4, i + 8));
-      if (size == 0) size = end - i;
+      if (size == 0) size = stop - i;
       if (size < 8) return null;
       if (tag == 'trak' || tag == 'mdia' || tag == 'minf' || tag == 'stbl') {
-        final r = walk(i + 8, i + size, depth + 1);
+        final r = walk(i + 8, i + size < stop ? i + size : stop, depth + 1);
         if (r != null) return r;
-      } else if (tag == 'stsd' && i + 16 + 86 <= end) {
-        final d = ByteData.sublistView(buf, i + 16, i + 16 + 86);
-        final w = d.getUint16(24);
-        final h = d.getUint16(26);
-        if (w > 0 && h > 0) return (w, h);
+      } else if (tag == 'stsd') {
+        if (i + 16 > stop) return null;
+        final n = ByteData.sublistView(buf, i + 12, i + 16).getUint32(0);
+        var p = i + 16;
+        for (var k = 0; k < n; k++) {
+          if (p + 8 > stop) return null;
+          final esize = ByteData.sublistView(buf, p, p + 4).getUint32(0);
+          final fmt = String.fromCharCodes(buf.sublist(p + 4, p + 8));
+          if (esize < 8 || p + esize > stop) return null;
+          if (_mp4VideoEntryTags.contains(fmt) && p + 36 <= stop) {
+            final d = ByteData.sublistView(buf, p, p + 36);
+            final w = d.getUint16(32);
+            final h = d.getUint16(34);
+            if (w > 0 && h > 0) {
+              parsed = true;
+              return (w, h);
+            }
+          }
+          p += esize;
+        }
+        parsed = true;
+        return null;
       }
       i += size;
     }
     return null;
   }
 
-  return walk(moovOff + 8, moovOff + moovSize, 0);
+  return (walk(trakOff + 8, end, 0), parsed);
 }
 
 class VideoResolver {
@@ -302,7 +332,7 @@ class VideoResolver {
   static const douyinProbePasses = 2;
   static const douyinProbeGrace = Duration(milliseconds: 300);
   static const douyinTierPasses = 2;
-  static const douyinTierMaxFetch = 1024 * 1024;
+  static const douyinTierTrakWindow = 256 * 1024;
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -451,6 +481,7 @@ class VideoResolver {
     Map<String, String> headers,
   ) async {
     final labels = List<String?>.filled(lines.length, null);
+    final misses = <String>[];
     var dead = 0;
     await Future.wait([
       for (var i = 0; i < lines.length; i++)
@@ -460,8 +491,11 @@ class VideoResolver {
             dead++;
             return;
           }
-          final dims = await _douyinLineDims(url, headers);
-          if (dims == null) return;
+          final (dims, why) = await _douyinLineDims(url, headers);
+          if (dims == null) {
+            misses.add('line$i $why');
+            return;
+          }
           labels[i] = '${dims.$1 < dims.$2 ? dims.$1 : dims.$2}P';
         }(),
     ]);
@@ -478,36 +512,59 @@ class VideoResolver {
     }
     debugPrint(
       'done, 抖音画质档, id: $id, tiers: ${tiers.length}, '
-      'labels: ${labels.join(',')}, dead: $dead',
+      'labels: ${labels.join(',')}, dead: $dead, '
+      'miss: ${misses.join('; ')}',
     );
     return tiers;
   }
 
-  Future<(int, int)?> _douyinLineDims(
+  Future<((int, int)?, String?)> _douyinLineDims(
     String url,
     Map<String, String> headers,
   ) async {
+    var reason = 'probe failed';
     for (var attempt = 0; attempt < douyinTierPasses; attempt++) {
       try {
         final head = await _douyinFetchRange(url, headers, 256 * 1024);
-        if (head == null) return null;
-        var buf = head;
-        final moov = _mp4TopBox(buf, 'moov');
-        if (moov == null) return null;
-        if (moov.$1 + moov.$2 > buf.length) {
-          if (moov.$1 + moov.$2 > douyinTierMaxFetch) return null;
-          final full = await _douyinFetchRange(
+        if (head == null) {
+          reason = 'head fetch failed';
+          continue;
+        }
+        final moov = _mp4TopBox(head, 'moov');
+        if (moov == null) return (null, 'moov not in head 256KB');
+        final traks = await _douyinTraks(url, headers, head, moov.$1, moov.$2);
+        if (traks == null) {
+          reason = 'trak header fetch failed';
+          continue;
+        }
+        if (traks.isEmpty) return (null, 'no trak in moov');
+        var networkFail = false;
+        for (final (off, size) in traks) {
+          final (inHead, parsed) = _mp4VideoDims(head, off, size);
+          if (inHead != null) return (inHead, null);
+          if (parsed || off + size <= head.length) continue;
+          final win = await _douyinFetchWindow(
             url,
             headers,
-            moov.$1 + moov.$2,
+            off,
+            off + (size < douyinTierTrakWindow ? size : douyinTierTrakWindow),
           );
-          if (full == null) return null;
-          buf = full;
+          if (win == null) {
+            networkFail = true;
+            break;
+          }
+          final (dims, done) = _mp4VideoDims(win, 0, size);
+          if (dims != null) return (dims, null);
+          if (!done) reason = 'stsd beyond trak window $douyinTierTrakWindow';
         }
-        return _mp4VideoDims(buf, moov.$1, moov.$2);
+        if (networkFail) {
+          reason = 'trak window fetch failed';
+          continue;
+        }
+        return (null, reason == 'probe failed' ? 'no video trak' : reason);
       } catch (_) {}
     }
-    return null;
+    return (null, reason);
   }
 
   Future<Uint8List?> _douyinFetchRange(
@@ -517,6 +574,45 @@ class VideoResolver {
   ) async {
     final r = await _douyinWalk(url, headers, 'bytes=0-${end - 1}');
     return r.bytes;
+  }
+
+  Future<Uint8List?> _douyinFetchWindow(
+    String url,
+    Map<String, String> headers,
+    int start,
+    int end,
+  ) async {
+    final r = await _douyinWalk(url, headers, 'bytes=$start-${end - 1}');
+    return r.bytes;
+  }
+
+  Future<List<(int, int)>?> _douyinTraks(
+    String url,
+    Map<String, String> headers,
+    Uint8List head,
+    int moovOff,
+    int moovSize,
+  ) async {
+    final out = <(int, int)>[];
+    var i = moovOff + 8;
+    final end = moovOff + moovSize;
+    while (i + 8 <= end) {
+      Uint8List h;
+      if (i + 8 <= head.length) {
+        h = Uint8List.sublistView(head, i, i + 8);
+      } else {
+        final w = await _douyinFetchWindow(url, headers, i, i + 8);
+        if (w == null || w.length < 8) return null;
+        h = w;
+      }
+      var size = ByteData.sublistView(h, 0, 4).getUint32(0);
+      final tag = String.fromCharCodes(h.sublist(4, 8));
+      if (size == 0) size = end - i;
+      if (size < 8) return null;
+      if (tag == 'trak') out.add((i, size));
+      i += size;
+    }
+    return out;
   }
 
   Future<({String? url, String? err, int? size})> _probeDouyinLine(

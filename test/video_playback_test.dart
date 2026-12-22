@@ -589,33 +589,59 @@ void main() {
       );
     });
 
-  Uint8List mp4WithDims(int w, int h, {int moovPad = 0}) {
-    Uint8List box(String type, List<int> payload) {
-      final b = BytesBuilder();
-      final head = ByteData(4)..setUint32(0, 8 + payload.length);
-      b.add(head.buffer.asUint8List());
-      for (var i = 0; i < 4; i++) {
-        b.addByte(type.codeUnitAt(i));
-      }
-      b.add(payload);
-      return b.takeBytes();
-    }
-
-    final entry = Uint8List(86);
-    final ed = ByteData.sublistView(entry);
-    ed.setUint32(0, 86);
+  Uint8List mp4Box(String type, List<int> payload) {
+    final b = BytesBuilder();
+    final head = ByteData(4)..setUint32(0, 8 + payload.length);
+    b.add(head.buffer.asUint8List());
     for (var i = 0; i < 4; i++) {
-      entry[4 + i] = 'avc1'.codeUnitAt(i);
+      b.addByte(type.codeUnitAt(i));
     }
-    ed.setUint16(24, w);
-    ed.setUint16(26, h);
-    final stsd = box('stsd', [0, 0, 0, 0, 0, 0, 0, 1, ...entry]);
-    final stbl = box('stbl', stsd);
-    final minf = box('minf', stbl);
-    final mdia = box('mdia', minf);
-    final trak = box('trak', mdia);
-    final moov = box('moov', [...trak, ...List.filled(moovPad, 0)]);
-    return Uint8List.fromList([...box('ftyp', [0, 0, 0, 0]), ...moov]);
+    b.add(payload);
+    return b.takeBytes();
+  }
+
+  Uint8List mp4Trak(String format, {int w = 0, int h = 0, int pad = 0}) {
+    final entry = Uint8List(format == 'mp4a' ? 36 : 86);
+    final ed = ByteData.sublistView(entry);
+    ed.setUint32(0, entry.length);
+    for (var i = 0; i < 4; i++) {
+      entry[4 + i] = format.codeUnitAt(i);
+    }
+    if (format == 'mp4a') {
+      ed.setUint16(24, 2);
+      ed.setUint16(26, 16);
+      ed.setUint32(32, 44100 << 16);
+    } else {
+      ed.setUint16(32, w);
+      ed.setUint16(34, h);
+    }
+    final stsd = mp4Box('stsd', [0, 0, 0, 0, 0, 0, 0, 1, ...entry]);
+    final stbl = mp4Box('stbl', [...stsd, ...List.filled(pad, 0)]);
+    final minf = mp4Box('minf', stbl);
+    final mdia = mp4Box('mdia', minf);
+    return mp4Box('trak', mdia);
+  }
+
+  Uint8List mp4WithDims(
+    int w,
+    int h, {
+    int moovPad = 0,
+    bool audioFirst = false,
+    int stblPad = 0,
+    int audioPad = 0,
+  }) {
+    final video = mp4Trak('avc1', w: w, h: h, pad: stblPad);
+    final audio = mp4Trak('mp4a', pad: audioPad);
+    final traks = [
+      if (audioFirst) audio,
+      video,
+      if (!audioFirst) audio,
+    ];
+    final moov = mp4Box('moov', [
+      for (final t in traks) ...t,
+      ...List.filled(moovPad, 0),
+    ]);
+    return Uint8List.fromList([...mp4Box('ftyp', [0, 0, 0, 0]), ...moov]);
   }
 
   group('resolver', () {
@@ -1287,10 +1313,15 @@ void main() {
       expect(switched.qualities, hasLength(2));
     });
 
-    test('douyin tier probe refetches when moov exceeds the head window',
+    test('douyin tier probe walks past a big audio trak to the video trak',
         () async {
       final ranges = <String>[];
-      final big = mp4WithDims(2160, 3840, moovPad: 300 * 1024);
+      final big = mp4WithDims(
+        2160,
+        3840,
+        audioFirst: true,
+        audioPad: 300 * 1024,
+      );
       final resolver = VideoResolver(MockClient((req) async {
         if (req.url.path.contains('/aweme/v1/play')) {
           return http.Response('', 302, headers: {
@@ -1299,9 +1330,11 @@ void main() {
         }
         final range = req.headers['Range']!;
         if (range != 'bytes=0-1') ranges.add(range);
-        final end = int.parse(range.split('-').last) + 1;
+        final parts = range.substring('bytes='.length).split('-');
+        final start = int.parse(parts[0]);
+        final end = int.parse(parts[1]) + 1;
         return http.Response.bytes(
-          big.sublist(0, end < big.length ? end : big.length),
+          big.sublist(start, end < big.length ? end : big.length),
           206,
         );
       }));
@@ -1314,7 +1347,66 @@ void main() {
         ),
       );
       expect(stream.qualities.single.label, '2160P');
-      expect(ranges, ['bytes=0-262143', 'bytes=0-307353']);
+      expect(ranges, hasLength(3));
+      expect(ranges[0], 'bytes=0-262143');
+      int span(String r) {
+        final p = r.substring('bytes='.length).split('-');
+        return int.parse(p[1]) - int.parse(p[0]) + 1;
+      }
+
+      expect(span(ranges[1]), 8);
+      expect(span(ranges[2]), greaterThan(8));
+      expect(span(ranges[2]), lessThanOrEqualTo(256 * 1024));
+      expect(
+        ranges[1].substring('bytes='.length).split('-')[0],
+        ranges[2].substring('bytes='.length).split('-')[0],
+      );
+    });
+
+    test('douyin audio-first file reads dims from the video trak', () async {
+      final body = mp4WithDims(1080, 1920, audioFirst: true);
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location': 'https://cdn.example/a.mp4',
+          });
+        }
+        return http.Response.bytes(body, 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.qualities.single.label, '1080P');
+    });
+
+    test('douyin audio-only lines produce no tiers but still play', () async {
+      final body = Uint8List.fromList([
+        ...mp4Box('ftyp', [0, 0, 0, 0]),
+        ...mp4Box('moov', mp4Trak('mp4a')),
+      ]);
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location': 'https://cdn.example/a.mp4',
+          });
+        }
+        return http.Response.bytes(body, 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.url, 'https://cdn.example/a.mp4');
+      expect(stream.qualities, isEmpty);
     });
 
     test('douyin dead lines stay out of tiers and duplicates get suffix',
