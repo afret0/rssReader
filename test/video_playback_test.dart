@@ -6735,6 +6735,82 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('paused video repaints its frame after background resume', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      fakePlatform.playedIds.clear();
+
+      void lock() {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      }
+
+      void unlock() {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+
+      fakePlatform.seeks.clear();
+      lock();
+      await tester.pump();
+      unlock();
+      await tester.pump();
+      expect(fakePlatform.seeks, isEmpty);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(fakePlatform.seeks, contains((1, Duration.zero)));
+      expect(fakePlatform.playedIds, isNot(contains(1)));
+      final firstRepaints = fakePlatform.seeks.length;
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(fakePlatform.seeks.length, greaterThan(firstRepaints));
+
+      fakePlatform.seeks.clear();
+      lock();
+      await tester.pump();
+      unlock();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 2600));
+      expect(fakePlatform.seeks, isEmpty);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('preloaded paused video keeps poster until first frame', (
       tester,
     ) async {

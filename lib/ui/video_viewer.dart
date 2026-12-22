@@ -86,6 +86,7 @@ class VideoSession extends ChangeNotifier {
 
   static void _pauseAllForBackground() {
     for (final s in _sessions.toList()) {
+      s._cancelFrameRepaint();
       final c = s.controller;
       if (c == null || !s.mayBeAudible) continue;
       s.autoPaused = true;
@@ -97,6 +98,44 @@ class VideoSession extends ChangeNotifier {
   static void _wakeAllForForeground() {
     for (final cb in _foregroundWake.toList()) {
       cb();
+    }
+    for (final s in _sessions.toList()) {
+      s._scheduleFrameRepaint();
+    }
+  }
+
+  static const frameRepaintDelays = [
+    Duration(milliseconds: 300),
+    Duration(milliseconds: 1000),
+    Duration(milliseconds: 2500),
+  ];
+  final List<Timer> _repaintTimers = [];
+
+  void _cancelFrameRepaint() {
+    for (final t in _repaintTimers) {
+      t.cancel();
+    }
+    _repaintTimers.clear();
+  }
+
+  void _scheduleFrameRepaint() {
+    _cancelFrameRepaint();
+    if (_released || displayPlaying) return;
+    final c = controller;
+    if (c == null || !c.value.isInitialized || hasError) return;
+    final gen = _gen;
+    debugPrint(
+      'done, 后台返回补画暂停帧, provider: ${ref.provider.name}, id: ${ref.id}, '
+      'position: ${c.value.position.inMilliseconds}ms',
+    );
+    for (final delay in frameRepaintDelays) {
+      _repaintTimers.add(
+        Timer(delay, () {
+          if (_released || gen != _gen || !identical(controller, c)) return;
+          if (displayPlaying || hasError || !c.value.isInitialized) return;
+          unawaited(seekVideoNow(c, c.value.position));
+        }),
+      );
     }
   }
 
@@ -733,6 +772,7 @@ class VideoSession extends ChangeNotifier {
     _released = true;
     _gen++;
     _sessions.remove(this);
+    _cancelFrameRepaint();
     _stallTimer?.cancel();
     _stallTimer = null;
     final c = controller;
