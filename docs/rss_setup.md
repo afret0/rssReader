@@ -62,7 +62,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `fulltext_backfill.py` / `fulltext_backfill.log` | 博客聚合三源（240/241/242）存量全文回填脚本与日志（2026-12-08 一次性跑完：299 更新/39 失败/19 跳过） |
 | `fulltext_fallback.py` / `.sh` / `.cron` / `.state` / `.sql` / `.log` | 聚合源全文兜底（每 30 分钟 cron）：对摘要特征条目走 wp-json REST / 原页 extract 补全文，psql 落库+抬 changed_at；state 记不可修条目防重试 |
 | `rfi_backfill.py` / `rfi_backfill.log` / `rfi_backfill_ids.txt` | RFI 239 号源存量全文回填脚本、日志与已更新 id 清单（2026-12-09 一次性跑完：66/66 更新，ids 供抬 changed_at 用） |
-| `author_fill_trigger.sql` | entries 行级触发器（2026-12-18）：入库 author 空/RSSHub 占位邮箱时就地补订阅标题，新源零窗口；restore_config.sh 导入三表后重放（见「作者兜底」小节） |
+| `author_fill_trigger.sql` | entries 行级触发器（2026-12-18，只清不填）：入库 RSSHub 占位邮箱就地清成空，显示由客户端兜底订阅标题；restore_config.sh 导入三表后重放（见「作者兜底」小节） |
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 | `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档 + 热榜树洞过滤）、bilibili-video（完整简介+空间源视频地址链接）；镜像升级 hash 变要重打 |
@@ -165,7 +165,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 | `sspai/index` | 少数派·首页推荐 | 官方 `https://sspai.com/feed` 只给 TL;DR 摘要+「查看全文」链接（2026-12-07 实测 171~318 字符），此路由同源全文（条目 10/10 重合、频道名同为「少数派」），213 号源已换此路由。坑①：官方 feed 部分文章 URL 是 `prime/story/<slug>`、RSSHub 是 `post/<id>`，无 guid 时 Miniflux 哈希回退不同 → 换源刷新产生重复条目（已在服务器合并到旧已读条目）；坑②：**Miniflux 刷新原位更新内容不抬 changed_at**（只有 status/starred 操作抬），已拉过旧内容的设备增量同步永远看不到新内容——换源后需 `UPDATE entries SET changed_at=now() WHERE feed_id=<id> AND length(content)>1000` 抬一遍（2026-12-07 已对 213 执行）；窗口外旧摘要用 App 阅读页「获取全文」按钮补 |
 | `sspai/tag/本周看什么` | 少数派·本周看什么（每周影视推荐栏目） | 该栏目在少数派**无 column/series 实体**（文章 API `article_column`/`series` 均空），官方往期入口就是标签页，走 tag 路由订阅。与 index 同款逐篇取 body 全文管线（50 条冷缓存首拉 ~19s，Miniflux 60s 超时内）；50 条里混 4 篇同标签关联文章（书单/影科普及），标签页本身含这些、无法精确剔除。2026-12-08 加为 230 号源（杂货铺）；旧 213 号首页推荐源此时已不在 feed 列表（已被删），无跨源重复顾虑 |
 | `ithome/tag/xiaomi` | IT之家·小米标签 | 2026-12-08 加为 234 号源（news）。**app「小米」tab 是多标签聚合**：只挂「小米汽车」标签的文章（如高管入职、Ultra 年度之夜）不在 xiaomi 标签页里，需配 `ithome/tag/xiaomiqiche`（235 号源）补齐，两标签实测零重叠。**部署版 RSSHub 路由参数含非 ASCII（中文标签名/空格）直接回欢迎页**（`/ithome/tag/小米汽车` 与 `%E5…` 编码都试过，本机 1200 同样），必须用官网英文 slug：`www.ithome.com/tag/<slug>` 301 到 `/tags/<中文>/` 即存在（xiaomi→小米、xiaomiqiche→小米汽车、su7→SU7，逐个探测），路由 handler 的 got 跟随 301 正常取页 |
-| `nhk/news/zh` | NHK WORLD-JAPAN·中文简体新闻 | 官网无原生 RSS（新闻页是 JS 空壳、无 alternate link），路由走 api.nhkworld.jp outline+逐篇 detail 全文（无截断标记，篇均 ~400 字是该源固有短讯风格，无需 crawler）；71 条、冷缓存首拉 ~18s（60s 超时内）。繁体用 `zt`。2026-12-08 加为 237 号源（news）。**日期行作者**（2026-12-18 用户拍板「服务器按源补 author」）：路由 item 不设 author → Miniflux 兜底 feed 级 RSSHub 默认联系邮箱 `contact@rsshub.app (RSSHub)` 被 App 原样显示；补丁 `/opt/rss/patches/nhk-news-CMVoWd7I.mjs` 在 item map 加 author 字段、值 `NHK WORLD-JAPAN`（输出 dc:creator，Miniflux 认；镜像升级后 hash 变要重打），compose 单文件挂载先例。窗口内条目 refresh 即修；窗口外旧文只抬 changed_at 设备重拉仍拿旧 author，须 SQL 直补 `UPDATE entries SET author='NHK WORLD-JAPAN', changed_at=now() WHERE feed_id=237 AND author LIKE '%rsshub.app%'`（本次 87 条）。通用「入库即有作者」由 entries 触发器承载（见「作者兜底」小节），路由补丁只负责给有意义作者名 |
+| `nhk/news/zh` | NHK WORLD-JAPAN·中文简体新闻 | 官网无原生 RSS（新闻页是 JS 空壳、无 alternate link），路由走 api.nhkworld.jp outline+逐篇 detail 全文（无截断标记，篇均 ~400 字是该源固有短讯风格，无需 crawler）；71 条、冷缓存首拉 ~18s（60s 超时内）。繁体用 `zt`。2026-12-08 加为 237 号源（news）。**日期行作者**（2026-12-18 用户拍板「服务器按源补 author」）：路由 item 不设 author → Miniflux 兜底 feed 级 RSSHub 默认联系邮箱 `contact@rsshub.app (RSSHub)` 被 App 原样显示；补丁 `/opt/rss/patches/nhk-news-CMVoWd7I.mjs` 在 item map 加 author 字段、值 `NHK WORLD-JAPAN`（输出 dc:creator，Miniflux 认；镜像升级后 hash 变要重打），compose 单文件挂载先例。窗口内条目 refresh 即修；窗口外旧文只抬 changed_at 设备重拉仍拿旧 author，须 SQL 直补 `UPDATE entries SET author='NHK WORLD-JAPAN', changed_at=now() WHERE feed_id=237 AND author LIKE '%rsshub.app%'`（本次 87 条）。通用「入库不显占位邮箱」由 entries 触发器承载（只清不填，见「作者兜底」小节），路由补丁只负责给有意义作者名 |
 
 原生 Feed（任何客户端可直接抓）：
 
@@ -294,11 +294,12 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - **修法 = 兜底脚本落库前自己补全+代理**（`fulltext_fallback.py` 的 `proxify_images`，事件驱动、不新增 cron）：以 `external()` 跟随 302 得到的最终 URL 为 base，img `src`/`srcset` 与 video `poster` 补全后**用 `MEDIA_PROXY_PRIVATE_KEY` 签名成代理 URL**（进 imgcache 磁盘缓存与 img_warm 预热）；video/audio/source 的 `src` 只补全为绝对地址**不代理**（视频不走服务器代理，直连播放）。代理 URL 格式 = `BASE_URL/proxy/<b64url(HMAC-SHA256(key,原址))>/<b64url(原址)>`，与 Miniflux `internal/mediaproxy.ProxifyRelativeURL` 一致（openssl 与 Python 双实现签名逐字相符）。key 从 `.env` 读，缺 key 时只补全不代理。
 - **存量 8 条已修**（4900/7513/7517/7524/7525/7535/5053/5077，240×6+242×2）：取现有正文按最终 URL 补全+代理后 `UPDATE entries ... changed_at=now()`，设备增量重拉即生效；7517 封面经公网代理实测 200（缓存命中 0.47s）。5077 的 blogsclub `/jump` 302 首轮偶发断连，重试即通。修完全库 `content LIKE '%src="/%'` 计数 = 0。
 
-### 作者兜底：entries 行级触发器（2026-12-18 用户拍板「新源入库即有作者、旧的先不管」）
+### 作者兜底：entries 行级触发器（2026-12-18，两轮拍板）
 
-所有源（含以后新加的）入库时 author 不得为空或 RSSHub 占位邮箱。cron 有分钟级窗口、客户端兜底只改显示不改库，都不满足「入库即有」，故选 Postgres 行级触发器 `/opt/rss/author_fill_trigger.sql`：`BEFORE INSERT OR UPDATE ON entries`，author 为 NULL/空/含 `contact@rsshub.app` 时就地替换为该源订阅标题（feeds.title，空题兜 feed_url）；真实作者（抖音昵称补丁、NHK 品牌名补丁、`obaby@mars` 这类邮箱形昵称）一字不动。Miniflux 任何写路径（轮询/refresh/标已读）都过触发器，新源新文零窗口，无需逐源补丁。
+需求 = 日期行永远有名字、不显占位邮箱，新源零窗口覆盖。首版把空/占位 author 补成订阅标题，用户指出这等于把「出版方」写进 author、凭空造出一堆假作者（IT之家·最新/十年之约/BBC/b站纪录片四源无逐篇作者）→ **二版改「只清不填」**：触发器 `/opt/rss/author_fill_trigger.sql`（`BEFORE INSERT OR UPDATE ON entries`）只把含 `contact@rsshub.app` 的 author 就地清成空；空 author 不动，真实作者（源站逐篇署名、账号昵称、抖音昵称/NHK 品牌名补丁、`obaby@mars` 这类邮箱形昵称）一字不动。显示名字由客户端既有兜底保证（空 author → 订阅标题，reader.dart metaName），零窗口、库里不造假作者。author 来源三路：源站逐篇 author/dc:creator（博客聚合/纽约时报/RFI/煎蛋等）、账号昵称（b站/微博/抖音路由或补丁）、RSSHub feed 级默认联系邮箱（占位，清除对象）。
 
-- 验证先例：事务内临时行测 INSERT/UPDATE 三形态后 ROLLBACK；端到端 = 临时用户加无 author 源（ithome/tag/su7）refresh 后 20 条 author 全为订阅标题，删用户级联清场零残留。
+- 验证先例：事务内临时行测 INSERT/UPDATE 三形态后 ROLLBACK（占位→空、空保持、真实不动）。
+- 首版触发器写下的 3 条假作者（BBC 238）按用户拍板回清为空（2026-12-18）；其 changed_at 本就被轮询抬过，设备无额外重拉负担。
 - **存量不回填**（用户拍板旧的先不管）：237 源 166 条已于同日按源修好（路由补丁 + SQL 回填）；其余源存量空/占位 author 维持现状，客户端空 author 仍兜底订阅标题显示。
 - **备份/恢复**：data-only 三表 dump 不含触发器；SQL 文件随 `/opt/rss` 全量 tar 入配置包，`restore_config.sh`（见「配置备份与迁移恢复」）导入三表后重放该 SQL（2026-12-18 已加，`restore_config.sh.bak-authorfill` 备份）。Miniflux migration 不动触发器；万一丢失重放 `docker exec -i rss-postgres-1 psql -U miniflux -d miniflux -f - < /opt/rss/author_fill_trigger.sql`。
 
