@@ -1518,10 +1518,12 @@ class _VideoBlockState extends State<VideoBlock>
       builder: (context, constraints) {
         final c = _controller;
         final poster = _posterNatural;
-        final aspect = (poster != null && poster.height > 0)
-            ? poster.width / poster.height
-            : (c != null && c.value.isInitialized
-                  ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
+        final aspect = (c != null &&
+                c.value.isInitialized &&
+                c.value.aspectRatio > 0)
+            ? c.value.aspectRatio
+            : (poster != null && poster.height > 0
+                  ? poster.width / poster.height
                   : null);
         final hi = aspect == null
             ? constraints.maxWidth
@@ -1715,11 +1717,11 @@ class _VideoBlockState extends State<VideoBlock>
         final videoAspect = c.value.aspectRatio > 0
             ? c.value.aspectRatio
             : (_session.lastAspect ?? posterAspect ?? 16 / 9);
-        final boxAspect = posterAspect ?? videoAspect;
+        final boxAspect = videoAspect;
         final width = stored ?? constraints.maxWidth;
         final height = width / boxAspect;
-        final videoW = math.min(width, height * videoAspect);
-        final videoH = videoW / videoAspect;
+        final videoW = width;
+        final videoH = height;
         final stream = _session.stream;
         final posterUrl = _effectivePoster;
         final cacheW =

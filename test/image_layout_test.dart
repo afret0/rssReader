@@ -2170,7 +2170,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('video box keeps poster aspect after controller initializes', (
+  testWidgets('video box follows video aspect without letterbox bars', (
     tester,
   ) async {
     final png = await _png(tester, 1600, 400);
@@ -2210,6 +2210,7 @@ void main() {
       matching: find.byType(RssFallbackImage),
     );
     final before = tester.getSize(card.first);
+    expect(before.width / before.height, closeTo(4, 0.05));
     await tester.tap(find.byIcon(Icons.play_arrow).first);
     await tester.pump();
     await tester.pump();
@@ -2219,16 +2220,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byType(VideoPlayer), findsOneWidget);
-    final after = tester.getSize(
-      find.descendant(
-        of: find.byType(VideoBlock),
-        matching: find.byType(RssFallbackImage),
-      ).first,
-    );
-    expect(after.height, closeTo(before.height, 0.5));
-    expect(after.width, closeTo(before.width, 0.5));
     final videoBox = tester.getSize(find.byType(VideoPlayer));
     expect(videoBox.width / videoBox.height, closeTo(9 / 16, 0.05));
+    final posterLayer = tester.getSize(
+      find
+          .descendant(
+            of: find.byType(VideoBlock),
+            matching: find.byType(RssFallbackImage),
+          )
+          .first,
+    );
+    expect(posterLayer.width, closeTo(videoBox.width, 0.5));
+    expect(posterLayer.height, closeTo(videoBox.height, 0.5));
     await _teardown(tester, store);
     await fake.closeAll();
     await tester.pump();
