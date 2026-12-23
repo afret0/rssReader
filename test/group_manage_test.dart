@@ -347,6 +347,8 @@ void main() {
     await store.refreshAll(manual: true);
 
     var opened = false;
+    final sidebarQuery = TextEditingController();
+    final sidebarFocus = FocusNode();
     await tester.pumpWidget(MaterialApp(
       theme: buildRssTheme(Brightness.dark),
       home: Scaffold(
@@ -354,6 +356,8 @@ void main() {
           width: 260,
           child: SidebarPane(
             store: store,
+            queryController: sidebarQuery,
+            queryFocus: sidebarFocus,
             onAddFeed: () {},
             onOpenSettings: () {},
             onEditFeed: (_) {},
@@ -392,6 +396,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(GroupManagePage), findsOneWidget);
 
+    sidebarQuery.dispose();
+    sidebarFocus.dispose();
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));
     await db.close();

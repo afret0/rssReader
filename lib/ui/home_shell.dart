@@ -49,6 +49,8 @@ class _HomeShellState extends State<HomeShell> {
   final _scaffoldKey = GlobalKey<ScaffoldState>();
   final _queryController = TextEditingController();
   final _queryFocus = FocusNode(debugLabel: 'query');
+  final _sidebarQueryController = TextEditingController();
+  final _sidebarQueryFocus = FocusNode(debugLabel: 'sidebar-query');
   final _listScroll = ScrollController();
   ScrollController? _readerScroll;
   DesktopArticleFlip? _readerFlip;
@@ -86,6 +88,8 @@ class _HomeShellState extends State<HomeShell> {
     _listScroll.dispose();
     _queryController.dispose();
     _queryFocus.dispose();
+    _sidebarQueryController.dispose();
+    _sidebarQueryFocus.dispose();
     _globalFocus.dispose();
     super.dispose();
   }
@@ -148,7 +152,9 @@ class _HomeShellState extends State<HomeShell> {
     if (MediaQuery.sizeOf(context).width < RssLayout.wideBreakpoint) {
       return KeyEventResult.ignored;
     }
-    if (_queryFocus.hasFocus) return KeyEventResult.ignored;
+    if (_queryFocus.hasFocus || _sidebarQueryFocus.hasFocus) {
+      return KeyEventResult.ignored;
+    }
     final hw = HardwareKeyboard.instance;
     if (hw.isMetaPressed ||
         hw.isControlPressed ||
@@ -361,6 +367,11 @@ class _HomeShellState extends State<HomeShell> {
     final nav = Navigator.of(context);
     if (nav.canPop()) {
       nav.pop();
+      _globalFocus.requestFocus();
+      return;
+    }
+    if (_sidebarQueryController.text.isNotEmpty) {
+      _sidebarQueryController.clear();
       _globalFocus.requestFocus();
       return;
     }
@@ -583,6 +594,8 @@ class _HomeShellState extends State<HomeShell> {
   Widget _sidebar({VoidCallback? onNavigated, VoidCallback? onHide}) {
     return SidebarPane(
       store: store,
+      queryController: _sidebarQueryController,
+      queryFocus: _sidebarQueryFocus,
       onAddFeed: () => _feedDialog(),
       onOpenSettings: _openSettings,
       onEditFeed: (feed) => _feedDialog(feed: feed),
@@ -613,7 +626,9 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _toggleSidebar() {
-    if (_queryFocus.hasFocus) _globalFocus.requestFocus();
+    if (_queryFocus.hasFocus || _sidebarQueryFocus.hasFocus) {
+      _globalFocus.requestFocus();
+    }
     unawaited(store.setSidebarHidden(!store.sidebarHidden));
   }
 

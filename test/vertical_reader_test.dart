@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/main.dart';
 import 'package:rss_reader/state/app_store.dart';
+import 'package:rss_reader/ui/article_list.dart';
 import 'package:rss_reader/ui/floating_pager.dart';
 import 'package:rss_reader/ui/reader.dart';
 import 'package:rss_reader/ui/rss_icons.dart';
@@ -996,7 +997,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-1');
 
-    await tester.tap(find.byType(TextField));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ArticleListPane),
+        matching: find.byType(TextField),
+      ),
+    );
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
