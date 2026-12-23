@@ -30,6 +30,9 @@ const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
 const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
+const videoStartBufferMinSeconds = 0.5;
+const videoStartBufferWaitCap = Duration(milliseconds: 1500);
+const videoStartBufferPoll = Duration(milliseconds: 50);
 
 VideoPlayerController? _activeInlineController;
 
@@ -145,6 +148,11 @@ class VideoSession extends ChangeNotifier {
     return false;
   }
 
+  bool get _nativeLooping => _loopApplied == true;
+
+  bool get _atEnd =>
+      !_nativeLooping && (controller?.value.isCompleted ?? false);
+
   bool get displayPlaying {
     final c = controller;
     if (c == null || !c.value.isInitialized) return false;
@@ -152,10 +160,10 @@ class VideoSession extends ChangeNotifier {
         !userPaused &&
         !autoPaused &&
         !ended &&
-        !c.value.isCompleted;
+        !_atEnd;
   }
 
-  bool get showReplay => ended || (controller?.value.isCompleted ?? false);
+  bool get showReplay => ended || _atEnd;
 
   bool get _shortLoopWanted {
     final c = controller;
@@ -179,6 +187,10 @@ class VideoSession extends ChangeNotifier {
   void _observeEnded() {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
+    if (_nativeLooping) {
+      if (c.value.position < c.value.duration) _loopRestarted = false;
+      return;
+    }
     if (!c.value.isCompleted) {
       if (c.value.position < c.value.duration) _loopRestarted = false;
       return;
@@ -365,6 +377,8 @@ class VideoSession extends ChangeNotifier {
     userPaused = false;
     autoPaused = false;
     ended = false;
+    starting = true;
+    notifyListeners();
     return _load(null, _resumeAt, autoplay: true, surfaceFailure: surfaceFailure);
   }
 
@@ -543,6 +557,15 @@ class VideoSession extends ChangeNotifier {
     quality: hit.quality,
   );
 
+  Future<void> _awaitStartBuffer(VideoPlayerController c, int gen) async {
+    final deadline = clock.now().add(videoStartBufferWaitCap);
+    while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
+      final buffered = await videoBufferedSeconds(c);
+      if (buffered >= videoStartBufferMinSeconds) return;
+      await Future<void>.delayed(videoStartBufferPoll);
+    }
+  }
+
   Future<void> _load(
     int? quality,
     Duration startAt, {
@@ -615,7 +638,14 @@ class VideoSession extends ChangeNotifier {
         'done, 视频$stage, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
-      if (autoplay) await playVideoNow(next);
+      if (autoplay) {
+        await _awaitStartBuffer(next, gen);
+        if (_released || gen != _gen) {
+          unawaited(next.dispose());
+          return;
+        }
+        await playVideoNow(next);
+      }
     } catch (e) {
       await next?.dispose();
       deleteBiliManifest(stream?.manifestPath);
@@ -1479,11 +1509,11 @@ class _VideoBlockState extends State<VideoBlock>
       builder: (context, constraints) {
         final c = _controller;
         final poster = _posterNatural;
-        final aspect = (c != null && c.value.isInitialized)
-            ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
-            : (poster == null || poster.height <= 0
-                  ? null
-                  : poster.width / poster.height);
+        final aspect = (poster != null && poster.height > 0)
+            ? poster.width / poster.height
+            : (c != null && c.value.isInitialized
+                  ? (c.value.aspectRatio <= 0 ? 16 / 9 : c.value.aspectRatio)
+                  : null);
         final hi = aspect == null
             ? constraints.maxWidth
             : math.min(constraints.maxWidth, widget.capHeight * aspect);
@@ -1669,15 +1699,34 @@ class _VideoBlockState extends State<VideoBlock>
   Widget _player(VideoPlayerController c, double? stored) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final aspect = c.value.aspectRatio > 0
+        final posterN = _posterNatural;
+        final posterAspect = (posterN != null && posterN.height > 0)
+            ? posterN.width / posterN.height
+            : null;
+        final videoAspect = c.value.aspectRatio > 0
             ? c.value.aspectRatio
-            : (_session.lastAspect ??
-                  (_posterNatural != null && _posterNatural!.height > 0
-                      ? _posterNatural!.width / _posterNatural!.height
-                      : 16 / 9));
+            : (_session.lastAspect ?? posterAspect ?? 16 / 9);
+        final boxAspect = posterAspect ?? videoAspect;
         final width = stored ?? constraints.maxWidth;
-        final height = width / aspect;
+        final height = width / boxAspect;
+        final videoW = math.min(width, height * videoAspect);
+        final videoH = videoW / videoAspect;
         final stream = _session.stream;
+        final posterUrl = _effectivePoster;
+        final cacheW =
+            (width * MediaQuery.devicePixelRatioOf(context)).ceil();
+        Widget posterLayer() => Positioned.fill(
+          child: IgnorePointer(
+            child: RssFallbackImage(
+              url: posterUrl,
+              tier: RssImageTier.display,
+              cacheWidth: cacheW,
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+            ),
+          ),
+        );
         return Align(
           child: ClipRRect(
             borderRadius: RssRadius.field,
@@ -1689,7 +1738,9 @@ class _VideoBlockState extends State<VideoBlock>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    Positioned.fill(
+                    SizedBox(
+                      width: videoW,
+                      height: videoH,
                       child: VideoSpeedSurface(
                         session: _session,
                         onTap: _onSurfaceTap,
@@ -1699,23 +1750,9 @@ class _VideoBlockState extends State<VideoBlock>
                       ),
                     ),
                     if (!_firstFrameSeen &&
-                        _effectivePoster.isNotEmpty &&
-                        !c.value.hasError)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: RssFallbackImage(
-                            url: _effectivePoster,
-                            tier: RssImageTier.display,
-                            cacheWidth:
-                                (width *
-                                        MediaQuery.devicePixelRatioOf(context))
-                                    .ceil(),
-                            width: width,
-                            height: height,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
+                        (!c.value.hasError || _session.starting) &&
+                        posterUrl.isNotEmpty)
+                      posterLayer(),
                     if (c.value.isBuffering || _session.switching)
                       const IgnorePointer(
                         child: SizedBox(

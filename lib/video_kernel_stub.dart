@@ -28,6 +28,10 @@ Future<void> platformSetVideoSpeed(
 
 Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {}
 
+Future<double> platformVideoBufferedSeconds(
+  VideoPlayerController controller,
+) async => double.infinity;
+
 Future<void> platformApplyVideoGain(
   VideoPlayerController controller,
   double gain,

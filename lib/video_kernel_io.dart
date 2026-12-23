@@ -75,7 +75,25 @@ Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {
   }
   if (_seekFramedropReady[platform] == true) return;
   await platform.setProperty('hr-seek-framedrop', 'yes');
+  await platform.setProperty('audio-buffer', '0.5');
   _seekFramedropReady[platform] = true;
+}
+
+Future<double> platformVideoBufferedSeconds(
+  VideoPlayerController controller,
+) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      try {
+        final v = await platform.getProperty('demuxer-cache-time');
+        return double.tryParse(v) ?? double.infinity;
+      } catch (_) {
+        return double.infinity;
+      }
+    }
+  }
+  return double.infinity;
 }
 
 final _volumeMaxReady = Expando<bool>();

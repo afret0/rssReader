@@ -312,6 +312,7 @@ List<RssBlock> parseHtmlBlocks(
   final base = Uri.tryParse(articleLink);
   final weiboChain = isWeiboLink(articleLink);
   var weiboCardAdded = false;
+  final videoIdSeen = <String, int>{};
 
   void addImageBlock(dom.Element node) {
     final src = _absUrl(node.attributes['src'] ?? '', base);
@@ -356,13 +357,17 @@ List<RssBlock> parseHtmlBlocks(
         if ((s.attributes['src'] ?? '').isNotEmpty) s.attributes['src']!,
       if ((node.attributes['src'] ?? '').isNotEmpty) node.attributes['src']!,
     ].map((h) => _absUrl(h, base)).where((h) => h.isNotEmpty).toSet().toList();
+    final baseId = douyinAwemeIdFromLink(articleLink) ?? '';
+    final seen = videoIdSeen[baseId] ?? 0;
+    videoIdSeen[baseId] = seen + 1;
+    final id = seen == 0 ? baseId : '$baseId#$seen';
     blocks.add(
       RssBlock(
         kind: BlockKind.video,
         ordinal: blocks.length,
         video: RssVideoRef(
           provider: VideoProvider.douyin,
-          id: douyinAwemeIdFromLink(articleLink) ?? '',
+          id: id,
           pageUrl: articleLink,
           posterUrl: _absUrl(node.attributes['poster'] ?? '', base),
           streamUrl: hrefL.isEmpty ? '' : hrefL.first,
@@ -848,7 +853,7 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 }
 
 class ReaderPane extends StatefulWidget {
-  static const double endSwipeFraction = 1 / 4;
+  static const double endSwipeFraction = 1 / 6;
 
   final AppStore store;
   final bool showBack;

@@ -1690,6 +1690,36 @@ void main() {
       holder.dispose();
     });
 
+    test('douyin videos in one article get distinct cache ids', () {
+      final holder = LinkCursorHolder();
+      final blocks = parseHtmlBlocks(
+        '<video controls poster="https://p3.example/a.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=a"></source>'
+        '</video>'
+        '<p>gap</p>'
+        '<video controls poster="https://p3.example/b.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=b"></source>'
+        '</video>'
+        '<p>gap</p>'
+        '<video controls poster="https://p3.example/c.jpeg">'
+        '<source src="https://www.douyin.com/aweme/v1/play/?file_id=c"></source>'
+        '</video>',
+        holder,
+        articleLink: 'https://www.douyin.com/video/7716432921237962601',
+      );
+      final ids = blocks
+          .where((b) => b.kind == BlockKind.video)
+          .map((b) => b.video!.id)
+          .toList();
+      expect(ids, [
+        '7716432921237962601',
+        '7716432921237962601#1',
+        '7716432921237962601#2',
+      ]);
+      expect(ids.toSet().length, 3);
+      holder.dispose();
+    });
+
     test('weibo article link keeps weibo provider for video tags', () {
       final holder = LinkCursorHolder();
       final blocks = parseHtmlBlocks(
@@ -6349,7 +6379,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('short video loops natively and restarts from zero on completion', (
+    testWidgets('short video loops natively without a manual restart', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -6373,13 +6403,15 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.loopCalls, contains((1, true)));
-      fakePlatform.complete(1);
-      await tester.pump();
+      final seeksBefore = fakePlatform.seeks.length;
+      final playsBefore = fakePlatform.playedIds.length;
+      fakePlatform.positions[1] = const Duration(seconds: 15);
+      await tester.pump(const Duration(milliseconds: 120));
+      fakePlatform.positions[1] = Duration.zero;
+      await tester.pump(const Duration(milliseconds: 120));
       await tester.pump(const Duration(milliseconds: 150));
-      await tester.pump();
-      expect(fakePlatform.seeks.last, (1, Duration.zero));
-      expect(fakePlatform.playedIds.last, 1);
-      expect(fakePlatform.positions[1], Duration.zero);
+      expect(fakePlatform.seeks.length, seeksBefore);
+      expect(fakePlatform.playedIds.length, playsBefore);
       expect(find.byIcon(Icons.replay), findsNothing);
       expect(find.byIcon(Icons.pause), findsOneWidget);
       store.dispose();
@@ -6460,6 +6492,45 @@ void main() {
       store.setVideoShortLoop(true).ignore();
       await tester.pump();
       expect(fakePlatform.loopCalls.last, (1, true));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('play waits for a small demuxer buffer before starting', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var buffered = 0.1;
+      videoBufferedOverride = (_) async => buffered;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fakePlatform.playedIds, isEmpty);
+      buffered = 1.0;
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(fakePlatform.playedIds, isNotEmpty);
+      videoBufferedOverride = null;
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

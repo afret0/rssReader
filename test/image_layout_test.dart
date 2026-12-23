@@ -26,6 +26,8 @@ import 'package:rss_reader/ui/vertical_reader.dart';
 import 'package:rss_reader/ui/video_viewer.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'package:video_player/video_player.dart';
 
 Future<AppStore> _store() async {
   final db = AppDb(NativeDatabase.memory());
@@ -2168,6 +2170,71 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('video box keeps poster aspect after controller initializes', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(
+      db,
+      httpClient: MockClient(
+        (req) async => http.Response.bytes(
+          [],
+          206,
+          headers: {'content-range': 'bytes 0-1/1000'},
+        ),
+      ),
+    );
+    await store.init();
+    store.videoPreload = false;
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/lock.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/lock.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    final card = find.descendant(
+      of: find.byType(VideoBlock),
+      matching: find.byType(RssFallbackImage),
+    );
+    final before = tester.getSize(card.first);
+    await tester.tap(find.byIcon(Icons.play_arrow).first);
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    final after = tester.getSize(
+      find.descendant(
+        of: find.byType(VideoBlock),
+        matching: find.byType(RssFallbackImage),
+      ).first,
+    );
+    expect(after.height, closeTo(before.height, 0.5));
+    expect(after.width, closeTo(before.width, 0.5));
+    final videoBox = tester.getSize(find.byType(VideoPlayer));
+    expect(videoBox.width / videoBox.height, closeTo(9 / 16, 0.05));
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('carousel edge swipe flips article only on a fresh gesture', (
     tester,
   ) async {
@@ -2979,4 +3046,74 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
     debugDefaultTargetPlatformOverride = null;
   });
+}
+
+class _AspectFakeVideoPlatform extends VideoPlayerPlatform {
+  final _streams = <int, StreamController<VideoEvent>>{};
+  int _next = 0;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<int?> create(DataSource dataSource) async {
+    final id = ++_next;
+    final c = StreamController<VideoEvent>();
+    _streams[id] = c;
+    c.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: const Duration(seconds: 30),
+        size: const Size(720, 1280),
+      ),
+    );
+    return id;
+  }
+
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) => _streams[playerId]!.stream;
+
+  @override
+  Widget buildView(int playerId) => const SizedBox.expand();
+
+  @override
+  Future<void> dispose(int playerId) async {
+    _streams.remove(playerId)?.close().ignore();
+  }
+
+  @override
+  Future<void> play(int playerId) async {
+    _streams[playerId]?.add(
+      VideoEvent(eventType: VideoEventType.isPlayingStateUpdate, isPlaying: true),
+    );
+  }
+
+  @override
+  Future<void> pause(int playerId) async {
+    _streams[playerId]?.add(
+      VideoEvent(eventType: VideoEventType.isPlayingStateUpdate, isPlaying: false),
+    );
+  }
+
+  @override
+  Future<void> seekTo(int playerId, Duration position) async {}
+
+  @override
+  Future<Duration> getPosition(int playerId) async => Duration.zero;
+
+  @override
+  Future<void> setLooping(int playerId, bool looping) async {}
+
+  @override
+  Future<void> setVolume(int playerId, double volume) async {}
+
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async {}
+
+  Future<void> closeAll() async {
+    for (final c in _streams.values) {
+      c.close().ignore();
+    }
+    _streams.clear();
+  }
 }
