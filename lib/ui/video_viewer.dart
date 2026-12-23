@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -1627,35 +1626,41 @@ class _VideoBlockState extends State<VideoBlock>
       builder: (context, constraints) {
         final c = _controller;
         final poster = _posterNatural;
-        final aspect = (poster != null && poster.height > 0)
+        final posterAspect = (poster != null && poster.height > 0)
             ? poster.width / poster.height
-            : (c != null &&
-                      c.value.isInitialized &&
-                      c.value.aspectRatio > 0
-                  ? c.value.aspectRatio
-                  : null);
-        final hi = aspect == null
-            ? constraints.maxWidth
-            : math.min(constraints.maxWidth, widget.capHeight * aspect);
+            : null;
+        final videoAspect =
+            (c != null && c.value.isInitialized && c.value.aspectRatio > 0)
+            ? c.value.aspectRatio
+            : null;
+        final target = videoAspect ?? posterAspect ?? 16 / 9;
         if (store.videoAutoplay || store.videoPreload) _queueMediaCheck();
-        return ResizableAssetBox(
-          assetId: videoKey,
-          maxWidth: hi,
-          storedWidth: widget.resizable ? store.videoWidths[videoKey] : null,
-          onResize: widget.resizable
-              ? (w) => unawaited(store.setVideoWidth(videoKey, w))
-              : null,
-          builder: (context, width) => _card(width),
+        return TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: target),
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeInOutCubic,
+          builder: (context, aspect, _) {
+            final hi = math.min(constraints.maxWidth, widget.capHeight * aspect);
+            return ResizableAssetBox(
+              assetId: videoKey,
+              maxWidth: hi,
+              storedWidth: widget.resizable ? store.videoWidths[videoKey] : null,
+              onResize: widget.resizable
+                  ? (w) => unawaited(store.setVideoWidth(videoKey, w))
+                  : null,
+              builder: (context, width) => _card(width, aspect),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _card(double? width) {
+  Widget _card(double? width, double aspect) {
     final c = _controller;
     final initialized = c != null;
     final Widget body = initialized
-        ? SelectionContainer.disabled(child: _player(c, width))
+        ? SelectionContainer.disabled(child: _player(c, width, aspect))
         : _poster(width);
     return CallbackShortcuts(
       bindings: {
@@ -1816,7 +1821,7 @@ class _VideoBlockState extends State<VideoBlock>
     return body;
   }
 
-  Widget _player(VideoPlayerController c, double? stored) {
+  Widget _player(VideoPlayerController c, double? stored, double boxAspect) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final posterN = _posterNatural;
@@ -1826,7 +1831,6 @@ class _VideoBlockState extends State<VideoBlock>
         final videoAspect = c.value.aspectRatio > 0
             ? c.value.aspectRatio
             : (_session.lastAspect ?? posterAspect ?? 16 / 9);
-        final boxAspect = posterAspect ?? videoAspect;
         final width = stored ?? constraints.maxWidth;
         final height = width / boxAspect;
         final videoW = math.min(width, height * videoAspect);
@@ -1858,36 +1862,6 @@ class _VideoBlockState extends State<VideoBlock>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
-                    if (posterUrl.isNotEmpty &&
-                        !c.value.hasError &&
-                        _firstFrameSeen)
-                      Positioned.fill(
-                        child: Transform.scale(
-                          scale: 1.12,
-                          child: ImageFiltered(
-                            imageFilter: ui.ImageFilter.blur(
-                              sigmaX: 28,
-                              sigmaY: 28,
-                            ),
-                            child: RssFallbackImage(
-                              url: posterUrl,
-                              tier: RssImageTier.display,
-                              cacheWidth: math.max(1, (width / 4).ceil()),
-                              width: width,
-                              height: height,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (posterUrl.isNotEmpty &&
-                        !c.value.hasError &&
-                        _firstFrameSeen)
-                      Positioned.fill(
-                        child: ColoredBox(
-                          color: Colors.black.withValues(alpha: 0.35),
-                        ),
-                      ),
                     SizedBox(
                       width: videoW,
                       height: videoH,

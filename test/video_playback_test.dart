@@ -4651,6 +4651,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       final box = tester.getSize(find.byType(VideoPlayer));
       expect(box.height, closeTo(480, 1));
       expect(box.width, closeTo(270, 1));
@@ -7198,10 +7199,8 @@ void main() {
       await fakePlatform.seekTo(1, const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
-      expect(
-        find.descendant(of: find.byType(ImageFiltered), matching: poster),
-        findsOneWidget,
-      );
+      expect(poster, findsNothing);
+      expect(find.byType(ImageFiltered), findsNothing);
 
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

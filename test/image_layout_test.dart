@@ -2170,7 +2170,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('video box keeps poster aspect with blurred ambient fill', (
+  testWidgets('video box smoothly resizes to the real video aspect', (
     tester,
   ) async {
     final png = await _png(tester, 1600, 400);
@@ -2221,21 +2221,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     fake.position = const Duration(seconds: 1);
     await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(VideoPlayer), findsOneWidget);
     final videoBox = tester.getSize(find.byType(VideoPlayer));
     expect(videoBox.width / videoBox.height, closeTo(9 / 16, 0.05));
-    final ambient = tester.getSize(
-      find
-          .descendant(
-            of: find.byType(VideoBlock),
-            matching: find.byType(RssFallbackImage),
-          )
-          .first,
+    expect(videoBox.height, isNot(closeTo(before.height, 0.5)));
+    expect(find.byType(ImageFiltered), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(VideoBlock),
+        matching: find.byType(RssFallbackImage),
+      ),
+      findsNothing,
     );
-    expect(ambient.width / ambient.height, closeTo(4, 0.05));
-    expect(ambient.height, closeTo(before.height, 0.5));
-    expect(videoBox.width, lessThan(ambient.width));
-    expect(find.byType(ImageFiltered), findsOneWidget);
     await _teardown(tester, store);
     await fake.closeAll();
     await tester.pump();
