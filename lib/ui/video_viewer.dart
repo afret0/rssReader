@@ -148,10 +148,10 @@ class VideoSession extends ChangeNotifier {
     return false;
   }
 
-  bool get _nativeLooping => _loopApplied == true;
+  bool get nativeLooping => _loopApplied == true;
 
   bool get _atEnd =>
-      !_nativeLooping && (controller?.value.isCompleted ?? false);
+      !nativeLooping && (controller?.value.isCompleted ?? false);
 
   bool get displayPlaying {
     final c = controller;
@@ -187,7 +187,7 @@ class VideoSession extends ChangeNotifier {
   void _observeEnded() {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    if (_nativeLooping) {
+    if (nativeLooping) {
       if (c.value.position < c.value.duration) _loopRestarted = false;
       return;
     }
@@ -642,6 +642,7 @@ class VideoSession extends ChangeNotifier {
         await _awaitStartBuffer(next, gen);
         if (_released || gen != _gen) {
           unawaited(next.dispose());
+          deleteBiliManifest(stream.manifestPath);
           return;
         }
         await playVideoNow(next);
@@ -710,7 +711,10 @@ class VideoSession extends ChangeNotifier {
 
   void autoplayResume() {
     final c = controller;
-    if (c == null || !c.value.isInitialized || ended || c.value.isCompleted) {
+    if (c == null ||
+        !c.value.isInitialized ||
+        ended ||
+        (!nativeLooping && c.value.isCompleted)) {
       return;
     }
     _adoptVolume();
@@ -927,7 +931,11 @@ class _VideoBlockState extends State<VideoBlock>
     if (!TickerMode.valuesOf(context).enabled) return;
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
-    if (_session.userPaused || _session.ended || c.value.isCompleted) return;
+    if (_session.userPaused ||
+        _session.ended ||
+        (!_session.nativeLooping && c.value.isCompleted)) {
+      return;
+    }
     final rect = _globalRect();
     if (rect == null) return;
     final inter = rect.intersect(_visibleRect());
@@ -1373,10 +1381,11 @@ class _VideoBlockState extends State<VideoBlock>
         (!c.value.isInitialized ||
             c.value.isPlaying ||
             c.value.isBuffering ||
-            c.value.isCompleted ||
+            (!_session.nativeLooping && c.value.isCompleted) ||
             _session.ended ||
             _session.userPaused ||
-            c.value.position >= c.value.duration)) {
+            (!_session.nativeLooping &&
+                c.value.position >= c.value.duration))) {
       _skipAutoplay(
         '控制器态: init=${c.value.isInitialized}, playing=${c.value.isPlaying}, '
         'buffering=${c.value.isBuffering}, completed=${c.value.isCompleted}, '

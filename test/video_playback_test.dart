@@ -3728,6 +3728,55 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('looping video at the wrap boundary still resumes on scroll back', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.loopCalls, contains((1, true)));
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 120));
+      fakePlatform.playedIds.clear();
+      await tester.drag(scrollable, const Offset(0, 700));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('manually paused video does not auto-resume on scroll back', (
       tester,
     ) async {
