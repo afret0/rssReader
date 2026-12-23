@@ -2104,6 +2104,34 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('rapid fullscreen exit waits for the fade before pausing', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 3000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(fakePlatform.volumes, contains((1, 0.0)));
+      expect(fakePlatform.playedIds.last, 1);
+      expect(
+        find.descendant(
+          of: find.byType(VideoBlock),
+          matching: find.byIcon(Icons.pause),
+        ),
+        findsOneWidget,
+      );
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen keeps inline playing and window hidden until ready', (
       tester,
     ) async {
@@ -2127,6 +2155,7 @@ void main() {
       await tester.pump();
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       final playsBefore = fakePlatform.playedIds.length;
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,

@@ -822,7 +822,17 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  Future<void> pauseForWindow() async {
+  Future<void> _handoffTail = Future<void>.value();
+
+  Future<void> _runHandoff(Future<void> Function() body) {
+    final run = _handoffTail.then((_) => body());
+    _handoffTail = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  Future<void> pauseForWindow() => _runHandoff(_pauseForWindowImpl);
+
+  Future<void> _pauseForWindowImpl() async {
     final c = controller;
     if (c == null || !c.value.isInitialized || !displayPlaying) {
       autoPaused = true;
@@ -843,8 +853,12 @@ class VideoSession extends ChangeNotifier {
   Future<void> resumeFromWindow(
     VideoWindowResult result, {
     Duration? openedAt,
+  }) => _runHandoff(() => _resumeFromWindowImpl(result, openedAt: openedAt));
+
+  Future<void> _resumeFromWindowImpl(
+    VideoWindowResult result, {
+    Duration? openedAt,
   }) async {
-    cancelVolumeFade();
     autoPaused = false;
     final c = controller;
     if (c != null &&
@@ -864,6 +878,7 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       ended = false;
       claimPlayback();
+      await applyVideoGain(c, 0);
       c.value = c.value.copyWith(volume: 0);
       await playVideoNow(c);
       if (!_released && controller == c) {
@@ -878,7 +893,10 @@ class VideoSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> playFromHandoff(Duration position) async {
+  Future<void> playFromHandoff(Duration position) =>
+      _runHandoff(() => _playFromHandoffImpl(position));
+
+  Future<void> _playFromHandoffImpl(Duration position) async {
     autoPaused = false;
     final c = controller;
     if (c != null && c.value.isInitialized) {
@@ -888,7 +906,9 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       ended = false;
       claimPlayback();
+      await applyVideoGain(c, 0);
       c.value = c.value.copyWith(volume: 0);
+      await _awaitStartBuffer(c, _gen);
       await playVideoNow(c);
       if (!_released && controller == c) {
         await _fadeIn(c, _startVolume);
