@@ -2083,9 +2083,10 @@ void main() {
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(transport.shows, greaterThanOrEqualTo(1));
-      await _sendVideoWindowMessage('handoff-playing', {});
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.pausedIds, contains(1));
+      expect(fakePlatform.volumes, contains((1, 0.0)));
+      fakePlatform.volumes.clear();
       await _sendVideoWindowMessage('closed', {
         'positionMs': 9000,
         'playing': true,
@@ -2097,6 +2098,9 @@ void main() {
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 9)));
       expect(fakePlatform.playedIds.last, 1);
       expect(transport.closeSignals, greaterThanOrEqualTo(1));
+      expect(fakePlatform.volumes.first.$2, lessThan(0.2));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.volumes, contains((1, 1.0)));
       await _teardownVideo(tester, store, fakePlatform);
     });
 

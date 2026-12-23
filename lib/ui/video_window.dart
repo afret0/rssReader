@@ -329,8 +329,6 @@ class VideoWindowHost {
   bool _lastEnded = false;
   bool _handoffPlaying = false;
   bool _readyShown = false;
-  bool _handoffPausePending = false;
-  Timer? _handoffPauseTimer;
   Timer? _releaseTimer;
   Size? _openedSize;
   String? _ownerArticleId;
@@ -360,18 +358,12 @@ class VideoWindowHost {
     _ownerArticleId = null;
     _readyShown = false;
     _handoffPlaying = false;
-    _handoffPausePending = false;
-    _handoffPauseTimer?.cancel();
-    _handoffPauseTimer = null;
     _releaseTimer?.cancel();
     _releaseTimer = null;
   }
 
-  void _pauseInlineForHandoff() {
-    _handoffPausePending = false;
-    _handoffPauseTimer?.cancel();
-    _handoffPauseTimer = null;
-    _session?.pauseForWindow();
+  Future<void> _pauseInlineForHandoff() async {
+    await _session?.pauseForWindow();
   }
 
   void releaseWindowAudio() {
@@ -521,20 +513,15 @@ class VideoWindowHost {
         final inline = _session;
         final t = _transport;
         if (_handoffPlaying && t != null) {
-          _handoffPausePending = true;
-          _handoffPauseTimer?.cancel();
-          _handoffPauseTimer = Timer(const Duration(milliseconds: 1500), () {
-            if (_handoffPausePending) _pauseInlineForHandoff();
-          });
           final pos = inline?.controller?.value.position ?? _lastPosition;
           unawaited(t.sendPlay(pos));
+          unawaited(_pauseInlineForHandoff());
         } else {
-          inline?.pauseForWindow();
+          unawaited(inline?.pauseForWindow());
         }
         unawaited(t?.show());
         return null;
       case 'handoff-playing':
-        if (_handoffPausePending) _pauseInlineForHandoff();
         return null;
       case 'closed':
         if (_done != null && !_done!.isCompleted) {
@@ -660,9 +647,6 @@ class VideoWindowHost {
   void _finish(VideoWindowResult result) {
     final done = _done;
     if (done == null || done.isCompleted) return;
-    _handoffPausePending = false;
-    _handoffPauseTimer?.cancel();
-    _handoffPauseTimer = null;
     _watchdog?.cancel();
     _watchdog = null;
     _detachStoreListener();

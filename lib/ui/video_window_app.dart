@@ -217,8 +217,11 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _heartbeat = null;
     _resizeSave?.cancel();
     _resizeSave = null;
-    _session?.release();
-    unawaited(_self?.close());
+    unawaited(() async {
+      await _session?.fadeOutForRelease();
+      _session?.release();
+      await _self?.close();
+    }());
   }
 
   void _maybeSendReady() {

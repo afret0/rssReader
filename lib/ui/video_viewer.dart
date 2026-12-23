@@ -683,6 +683,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   void togglePlay() {
+    cancelVolumeFade();
     final c = controller;
     if (c == null) return;
     if (hasError) {
@@ -745,6 +746,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   void setVolume(double v) {
+    cancelVolumeFade();
     final volume = v.clamp(0.0, videoVolumeMax);
     unawaited(
       store.setVideoVolume(
@@ -759,22 +761,92 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  void pauseForWindow() {
+  int _fadeGen = 0;
+  Timer? _fadeTimer;
+  Completer<void>? _fadeDone;
+
+  void cancelVolumeFade() {
+    _fadeGen++;
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    final done = _fadeDone;
+    _fadeDone = null;
+    if (done != null && !done.isCompleted) done.complete();
+  }
+
+  Future<void> _fadeVolume(
+    VideoPlayerController c,
+    double from,
+    double to,
+  ) {
+    cancelVolumeFade();
+    final gen = _fadeGen;
+    final done = Completer<void>();
+    _fadeDone = done;
+    const steps = 6;
+    var i = 0;
+    void step() {
+      i++;
+      if (gen != _fadeGen || _released || controller != c) {
+        if (!done.isCompleted) done.complete();
+        return;
+      }
+      final t = i / steps;
+      final eased = t * t * (3 - 2 * t);
+      unawaited(applyVideoGain(c, from + (to - from) * eased));
+      if (i >= steps) {
+        if (!done.isCompleted) done.complete();
+        return;
+      }
+      _fadeTimer = Timer(const Duration(milliseconds: 16), step);
+    }
+
+    _fadeTimer = Timer(const Duration(milliseconds: 16), step);
+    return done.future;
+  }
+
+  Future<void> _fadeIn(VideoPlayerController c, double target) async {
+    final gen = _fadeGen + 1;
+    await _fadeVolume(c, 0, target);
+    if (gen == _fadeGen && !_released && controller == c) {
+      await _applyGain(c, target);
+    }
+  }
+
+  Future<void> fadeOutForRelease() async {
+    final c = controller;
+    if (c == null || !c.value.isInitialized || !displayPlaying) return;
+    await _fadeVolume(c, c.value.volume, 0);
+    if (!_released && controller == c) {
+      c.value = c.value.copyWith(volume: 0);
+    }
+  }
+
+  Future<void> pauseForWindow() async {
+    final c = controller;
+    if (c == null || !c.value.isInitialized || !displayPlaying) {
+      autoPaused = true;
+      notifyListeners();
+      if (c != null) unawaited(pauseVideoNow(c));
+      return;
+    }
+    final target = c.value.volume;
+    await _fadeVolume(c, target, 0);
+    if (_released || controller != c) return;
     autoPaused = true;
     notifyListeners();
-    final c = controller;
-    if (c != null) unawaited(pauseVideoNow(c));
+    c.value = c.value.copyWith(volume: 0);
+    await pauseVideoNow(c);
+    if (!_released && controller == c) unawaited(_applyGain(c, target));
   }
 
   Future<void> resumeFromWindow(
     VideoWindowResult result, {
     Duration? openedAt,
   }) async {
+    cancelVolumeFade();
     autoPaused = false;
     final c = controller;
-    if (c != null && c.value.isInitialized) {
-      unawaited(_applyGain(c, store.videoVolume));
-    }
     if (c != null &&
         c.value.isInitialized &&
         result.position != (openedAt ?? result.position)) {
@@ -785,13 +857,23 @@ class VideoSession extends ChangeNotifier {
     }
     if (result.ended) {
       ended = true;
+      if (c != null && c.value.isInitialized) {
+        unawaited(_applyGain(c, store.videoVolume));
+      }
     } else if (result.playing && c != null && c.value.isInitialized) {
       userPaused = false;
       ended = false;
       claimPlayback();
-      unawaited(playVideoNow(c));
+      c.value = c.value.copyWith(volume: 0);
+      await playVideoNow(c);
+      if (!_released && controller == c) {
+        unawaited(_fadeIn(c, store.videoVolume));
+      }
     } else {
       userPaused = true;
+      if (c != null && c.value.isInitialized) {
+        unawaited(_applyGain(c, store.videoVolume));
+      }
     }
     notifyListeners();
   }
@@ -806,8 +888,11 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       ended = false;
       claimPlayback();
-      unawaited(_applyGain(c, _startVolume));
+      c.value = c.value.copyWith(volume: 0);
       await playVideoNow(c);
+      if (!_released && controller == c) {
+        await _fadeIn(c, _startVolume);
+      }
     }
     notifyListeners();
   }
@@ -815,6 +900,7 @@ class VideoSession extends ChangeNotifier {
   void release() {
     if (_released) return;
     _released = true;
+    cancelVolumeFade();
     _gen++;
     _sessions.remove(this);
     _cancelFrameRepaint();
