@@ -195,15 +195,30 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       final args = VideoWindowArgs.decode(call.arguments as String? ?? '');
       if (args != null && mounted) _start(args);
     } else if (call.method == 'rss-video-close') {
-      _close(_session?.progressPosition ?? _args?.position ?? Duration.zero);
+      _releaseFromHost();
     } else if (call.method == 'rss-video-play') {
       final ms = int.tryParse(call.arguments as String? ?? '') ?? 0;
       final session = _session;
       if (session != null && mounted) {
-        unawaited(session.playFromHandoff(Duration(milliseconds: ms)));
+        unawaited(() async {
+          await session.playFromHandoff(Duration(milliseconds: ms));
+          if (!mounted) return;
+          await videoWindowCall('handoff-playing', const {}).catchError((
+            Object _,
+          ) => null);
+        }());
       }
     }
     return null;
+  }
+
+  void _releaseFromHost() {
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _resizeSave?.cancel();
+    _resizeSave = null;
+    _session?.release();
+    unawaited(_self?.close());
   }
 
   void _maybeSendReady() {
@@ -262,7 +277,6 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _reportWindowSize();
     final playing = session?.displayPlaying ?? false;
     final ended = session?.showReplay ?? false;
-    session?.release();
     unawaited(() async {
       try {
         await videoWindowCall('closed', {

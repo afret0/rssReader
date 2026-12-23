@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -806,7 +807,7 @@ class VideoSession extends ChangeNotifier {
       ended = false;
       claimPlayback();
       unawaited(_applyGain(c, _startVolume));
-      unawaited(playVideoNow(c));
+      await playVideoNow(c);
     }
     notifyListeners();
   }
@@ -929,6 +930,7 @@ class _VideoBlockState extends State<VideoBlock>
   void _resumeAfterBackground() {
     if (!mounted || _lent || !_playableHere || !widget.active) return;
     if (!TickerMode.valuesOf(context).enabled) return;
+    if (!_session.autoPaused) return;
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
     if (_session.userPaused ||
@@ -1431,6 +1433,7 @@ class _VideoBlockState extends State<VideoBlock>
       if (!mounted) return;
       setState(() => _lent = false);
       await _session.resumeFromWindow(result, openedAt: at);
+      videoWindowHost.releaseWindowAudio();
       if (!mounted) return;
       _pokeControls();
       return;
@@ -1518,12 +1521,12 @@ class _VideoBlockState extends State<VideoBlock>
       builder: (context, constraints) {
         final c = _controller;
         final poster = _posterNatural;
-        final aspect = (c != null &&
-                c.value.isInitialized &&
-                c.value.aspectRatio > 0)
-            ? c.value.aspectRatio
-            : (poster != null && poster.height > 0
-                  ? poster.width / poster.height
+        final aspect = (poster != null && poster.height > 0)
+            ? poster.width / poster.height
+            : (c != null &&
+                      c.value.isInitialized &&
+                      c.value.aspectRatio > 0
+                  ? c.value.aspectRatio
                   : null);
         final hi = aspect == null
             ? constraints.maxWidth
@@ -1717,11 +1720,11 @@ class _VideoBlockState extends State<VideoBlock>
         final videoAspect = c.value.aspectRatio > 0
             ? c.value.aspectRatio
             : (_session.lastAspect ?? posterAspect ?? 16 / 9);
-        final boxAspect = videoAspect;
+        final boxAspect = posterAspect ?? videoAspect;
         final width = stored ?? constraints.maxWidth;
         final height = width / boxAspect;
-        final videoW = width;
-        final videoH = height;
+        final videoW = math.min(width, height * videoAspect);
+        final videoH = videoW / videoAspect;
         final stream = _session.stream;
         final posterUrl = _effectivePoster;
         final cacheW =
@@ -1749,6 +1752,36 @@ class _VideoBlockState extends State<VideoBlock>
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
+                    if (posterUrl.isNotEmpty &&
+                        !c.value.hasError &&
+                        _firstFrameSeen)
+                      Positioned.fill(
+                        child: Transform.scale(
+                          scale: 1.12,
+                          child: ImageFiltered(
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 28,
+                              sigmaY: 28,
+                            ),
+                            child: RssFallbackImage(
+                              url: posterUrl,
+                              tier: RssImageTier.display,
+                              cacheWidth: math.max(1, (width / 4).ceil()),
+                              width: width,
+                              height: height,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (posterUrl.isNotEmpty &&
+                        !c.value.hasError &&
+                        _firstFrameSeen)
+                      Positioned.fill(
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: 0.35),
+                        ),
+                      ),
                     SizedBox(
                       width: videoW,
                       height: videoH,

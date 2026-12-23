@@ -1202,6 +1202,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void _onLifecycleState(AppLifecycleState state) {
+    if (_disposed) return;
     _appActive = state == AppLifecycleState.resumed ||
         state == AppLifecycleState.inactive;
     if (_appActive) {

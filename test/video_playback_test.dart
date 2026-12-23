@@ -2080,9 +2080,12 @@ void main() {
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
-      expect(fakePlatform.pausedIds, contains(1));
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(transport.shows, greaterThanOrEqualTo(1));
+      await _sendVideoWindowMessage('handoff-playing', {});
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
       await _sendVideoWindowMessage('closed', {
         'positionMs': 9000,
         'playing': true,
@@ -2093,6 +2096,7 @@ void main() {
       await tester.pump();
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 9)));
       expect(fakePlatform.playedIds.last, 1);
+      expect(transport.closeSignals, greaterThanOrEqualTo(1));
       await _teardownVideo(tester, store, fakePlatform);
     });
 
@@ -7150,6 +7154,10 @@ void main() {
         (w) => w is RssFallbackImage && w.url == 'https://example.com/poster.jpg',
       );
       expect(poster, findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(ImageFiltered), matching: poster),
+        findsNothing,
+      );
 
       await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
@@ -7157,7 +7165,10 @@ void main() {
       await fakePlatform.seekTo(1, const Duration(seconds: 1));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
-      expect(poster, findsNothing);
+      expect(
+        find.descendant(of: find.byType(ImageFiltered), matching: poster),
+        findsOneWidget,
+      );
 
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

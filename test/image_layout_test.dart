@@ -2170,7 +2170,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('video box follows video aspect without letterbox bars', (
+  testWidgets('video box keeps poster aspect with blurred ambient fill', (
     tester,
   ) async {
     final png = await _png(tester, 1600, 400);
@@ -2219,10 +2219,12 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    fake.position = const Duration(seconds: 1);
+    await tester.pump(const Duration(milliseconds: 150));
     expect(find.byType(VideoPlayer), findsOneWidget);
     final videoBox = tester.getSize(find.byType(VideoPlayer));
     expect(videoBox.width / videoBox.height, closeTo(9 / 16, 0.05));
-    final posterLayer = tester.getSize(
+    final ambient = tester.getSize(
       find
           .descendant(
             of: find.byType(VideoBlock),
@@ -2230,8 +2232,10 @@ void main() {
           )
           .first,
     );
-    expect(posterLayer.width, closeTo(videoBox.width, 0.5));
-    expect(posterLayer.height, closeTo(videoBox.height, 0.5));
+    expect(ambient.width / ambient.height, closeTo(4, 0.05));
+    expect(ambient.height, closeTo(before.height, 0.5));
+    expect(videoBox.width, lessThan(ambient.width));
+    expect(find.byType(ImageFiltered), findsOneWidget);
     await _teardown(tester, store);
     await fake.closeAll();
     await tester.pump();
@@ -3054,6 +3058,7 @@ void main() {
 class _AspectFakeVideoPlatform extends VideoPlayerPlatform {
   final _streams = <int, StreamController<VideoEvent>>{};
   int _next = 0;
+  Duration position = Duration.zero;
 
   @override
   Future<void> init() async {}
@@ -3102,7 +3107,7 @@ class _AspectFakeVideoPlatform extends VideoPlayerPlatform {
   Future<void> seekTo(int playerId, Duration position) async {}
 
   @override
-  Future<Duration> getPosition(int playerId) async => Duration.zero;
+  Future<Duration> getPosition(int playerId) async => position;
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {}
