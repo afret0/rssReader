@@ -5234,10 +5234,57 @@ void main() {
       await tester.pump();
       await tester.pump();
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 400));
       final box = tester.getSize(find.byType(VideoPlayer));
       expect(box.height, closeTo(480, 1));
       expect(box.width, closeTo(270, 1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('poster decode width stays stable while the aspect tween runs', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.size = const Size(720, 1280);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final posterFinder = find.descendant(
+        of: find.byKey(const ValueKey('video-poster-layer')),
+        matching: find.byType(RssFallbackImage),
+      );
+      final midWidth = tester.widget<RssFallbackImage>(posterFinder).cacheWidth;
+      final midBox = tester.getSize(find.byType(VideoPlayer));
+      await tester.pump(const Duration(milliseconds: 100));
+      final laterWidth = tester.widget<RssFallbackImage>(posterFinder).cacheWidth;
+      expect(laterWidth, midWidth);
+      expect(midBox.width, greaterThan(271));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        tester.widget<RssFallbackImage>(posterFinder).cacheWidth,
+        midWidth,
+      );
+      expect(tester.getSize(find.byType(VideoPlayer)).width, closeTo(270, 1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

@@ -1809,7 +1809,11 @@ class _VideoBlockState extends State<VideoBlock>
               onResize: widget.resizable
                   ? (w) => unawaited(store.setVideoWidth(videoKey, w))
                   : null,
-              builder: (context, width) => _card(width, aspect),
+              builder: (context, width) => _card(
+                width,
+                aspect,
+                constraints.maxWidth,
+              ),
             );
           },
         );
@@ -1827,12 +1831,14 @@ class _VideoBlockState extends State<VideoBlock>
     SchedulerBinding.instance.scheduleFrame();
   }
 
-  Widget _card(double? width, double aspect) {
+  Widget _card(double? width, double aspect, double decodeWidth) {
     final c = _controller;
     final initialized = c != null;
     final Widget body = initialized
-        ? SelectionContainer.disabled(child: _player(c, width, aspect))
-        : _poster(width);
+        ? SelectionContainer.disabled(
+            child: _player(c, width, aspect, decodeWidth),
+          )
+        : _poster(width, decodeWidth);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
@@ -1856,7 +1862,7 @@ class _VideoBlockState extends State<VideoBlock>
     );
   }
 
-  Widget _poster(double? stored) {
+  Widget _poster(double? stored, double decodeWidth) {
     final t = inkOf(context);
     final poster = _effectivePoster;
     final body = poster.isEmpty
@@ -1918,7 +1924,8 @@ class _VideoBlockState extends State<VideoBlock>
                           url: poster,
                           tier: RssImageTier.display,
                           cacheWidth:
-                              (avail * MediaQuery.devicePixelRatioOf(context))
+                              (decodeWidth *
+                                      MediaQuery.devicePixelRatioOf(context))
                                   .ceil(),
                           width: width,
                           height: height,
@@ -1997,24 +2004,20 @@ class _VideoBlockState extends State<VideoBlock>
     return body;
   }
 
-  Widget _player(VideoPlayerController c, double? stored, double boxAspect) {
+  Widget _player(
+    VideoPlayerController c,
+    double? stored,
+    double boxAspect,
+    double decodeWidth,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final posterN = _posterNatural;
-        final posterAspect = (posterN != null && posterN.height > 0)
-            ? posterN.width / posterN.height
-            : null;
-        final videoAspect = (c.value.isInitialized && c.value.aspectRatio > 0)
-            ? c.value.aspectRatio
-            : (_session.lastAspect ?? posterAspect ?? 16 / 9);
         final width = stored ?? constraints.maxWidth;
         final height = width / boxAspect;
-        final videoW = math.min(width, height * videoAspect);
-        final videoH = videoW / videoAspect;
         final stream = _session.stream;
         final posterUrl = _effectivePoster;
         final cacheW =
-            (width * MediaQuery.devicePixelRatioOf(context)).ceil();
+            (decodeWidth * MediaQuery.devicePixelRatioOf(context)).ceil();
         Widget posterLayer() => Positioned.fill(
           key: const ValueKey('video-poster-layer'),
           child: AnimatedOpacity(
@@ -2049,8 +2052,8 @@ class _VideoBlockState extends State<VideoBlock>
                   alignment: Alignment.center,
                   children: [
                     SizedBox(
-                      width: videoW,
-                      height: videoH,
+                      width: width,
+                      height: height,
                       child: VideoSpeedSurface(
                         session: _session,
                         onTap: _onSurfaceTap,
