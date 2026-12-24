@@ -31,9 +31,9 @@ const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
 const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
-const videoStartBufferSeconds = 3.0;
-const videoStartBufferSlowSeconds = 6.0;
-const videoStartBufferWaitCap = Duration(seconds: 10);
+const videoStartBufferSeconds = 1.5;
+const videoStartBufferSlowSeconds = 3.0;
+const videoStartBufferWaitCap = Duration(seconds: 5);
 const videoStartBufferPoll = Duration(milliseconds: 50);
 const videoResumeBufferSeconds = 3.0;
 const videoResumeBufferWaitCap = Duration(seconds: 20);
@@ -449,6 +449,7 @@ class VideoSession extends ChangeNotifier {
     if (!c.value.isBuffering ||
         !displayPlaying ||
         starting ||
+        startBuffering ||
         switching ||
         preloading ||
         _rebufferWaiting) {
@@ -776,7 +777,10 @@ class VideoSession extends ChangeNotifier {
     if (durationMs > 0) target = math.min(target, durationMs / 1000);
     final deadline = clock.now().add(videoStartBufferWaitCap);
     var buffered = 0.0;
-    while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
+    while (!_released &&
+        gen == _gen &&
+        !c.value.isPlaying &&
+        clock.now().isBefore(deadline)) {
       buffered = await videoBufferedSeconds(c);
       if (buffered >= target) return;
       await Future<void>.delayed(videoStartBufferPoll);
@@ -816,6 +820,7 @@ class VideoSession extends ChangeNotifier {
     if (_released) return;
     startAt = _resumeStart(startAt);
     final gen = ++_gen;
+    startBuffering = false;
     VideoPlayerController? next;
     VideoStream? stream;
     final sw = Stopwatch()..start();
@@ -864,6 +869,7 @@ class VideoSession extends ChangeNotifier {
       _byController[next] = this;
       this.stream = stream;
       starting = false;
+      startBuffering = autoplay;
       if (old != null) {
         _byController.remove(old);
         if (identical(_activeInlineController, old)) {
@@ -881,8 +887,6 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
       if (autoplay) {
-        startBuffering = true;
-        notifyListeners();
         try {
           await _awaitStartBuffer(next, gen, stream);
         } finally {
@@ -893,7 +897,7 @@ class VideoSession extends ChangeNotifier {
           deleteBiliManifest(stream.manifestPath);
           return;
         }
-        await playVideoNow(next);
+        if (!next.value.isPlaying && displayPlaying) await playVideoNow(next);
       }
       _kickQualityProbe(stream, gen);
     } catch (e) {
@@ -905,6 +909,7 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, cost: ${sw.elapsedMilliseconds}ms, err: $e',
       );
       starting = false;
+      startBuffering = false;
       switching = false;
       if (_released) return;
       if (controller == null || surfaceFailure) {
@@ -1726,7 +1731,12 @@ class _VideoBlockState extends State<VideoBlock>
     _autoRetryTimer = Timer(videoAutoplayRetryGap, () {
       _autoRetryTimer = null;
       if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
-      if (_session.starting || _session.preloading || _session.switching) return;
+      if (_session.starting ||
+          _session.startBuffering ||
+          _session.preloading ||
+          _session.switching) {
+        return;
+      }
       if (_session.displayPlaying || _session.userPaused) return;
       _autoRetries++;
       setState(() => _session.starting = true);
@@ -1777,10 +1787,13 @@ class _VideoBlockState extends State<VideoBlock>
       _skipAutoplay('tickermode=false');
       return;
     }
-    if (_session.starting || _session.preloading || _session.switching) {
+    if (_session.starting ||
+        _session.startBuffering ||
+        _session.preloading ||
+        _session.switching) {
       _skipAutoplay(
-        '在途: starting=${_session.starting}, preloading=${_session.preloading}, '
-        'switching=${_session.switching}',
+        '在途: starting=${_session.starting}, buffer=${_session.startBuffering}, '
+        'preloading=${_session.preloading}, switching=${_session.switching}',
       );
       return;
     }
@@ -2255,7 +2268,7 @@ class _VideoBlockState extends State<VideoBlock>
                       posterLayer(),
                     if (c.value.isBuffering ||
                         _session.switching ||
-                        _session.startBuffering)
+                        (_session.startBuffering && !c.value.isPlaying))
                       const IgnorePointer(
                         child: SizedBox(
                           width: 28,
@@ -2784,7 +2797,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
               if (c != null &&
                   (c.value.isBuffering ||
                       _session.switching ||
-                      _session.startBuffering))
+                      (_session.startBuffering && !c.value.isPlaying)))
                 const Center(
                   child: SizedBox(
                     width: 28,
@@ -3148,7 +3161,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                       if (c != null &&
                           (c.value.isBuffering ||
                               _session.switching ||
-                              _session.startBuffering))
+                              (_session.startBuffering && !c.value.isPlaying)))
                         const Center(
                           child: SizedBox(
                             width: 28,

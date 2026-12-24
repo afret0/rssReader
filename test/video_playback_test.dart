@@ -7463,7 +7463,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('play waits for a three second demuxer buffer before starting', (
+    testWidgets('play waits for the demuxer start buffer before starting', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -7493,7 +7493,7 @@ void main() {
       buffered = 1.0;
       await tester.pump(const Duration(milliseconds: 200));
       expect(fakePlatform.playedIds, isEmpty);
-      buffered = 3.0;
+      buffered = 1.5;
       await tester.pump(const Duration(milliseconds: 60));
       await tester.pump();
       expect(fakePlatform.playedIds, isNotEmpty);
@@ -7523,7 +7523,7 @@ void main() {
       await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
       await tester.pump();
-      await tester.pump(const Duration(seconds: 9));
+      await tester.pump(const Duration(seconds: 4));
       expect(fakePlatform.playedIds, isEmpty);
       await tester.pump(const Duration(seconds: 2));
       await tester.pump();
@@ -7567,12 +7567,118 @@ void main() {
         reason: 'central play glyph must not show while the buffer gate waits',
       );
       expect(find.byType(CircularProgressIndicator), findsWidgets);
-      buffered = 3.0;
+      buffered = 1.5;
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.playedIds, contains(1));
       videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('store notice during the start gate never bypasses it', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var buffered = 0.1;
+      videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml<p>中间文字</p>$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.drag(find.byType(ReaderPane), const Offset(0, -150));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.playedIds, isEmpty);
+      store.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.playedIds,
+        isEmpty,
+        reason:
+            'autoplayResume must not bypass the start buffer gate '
+            'after another video claimed playback',
+      );
+      buffered = 10;
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      await tester.pump();
+      videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('rebuffer resume waits for the start gate to finish', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 20);
+      VideoPlayerPlatform.instance = fakePlatform;
+      var buffered = 0.1;
+      videoBufferedOverride = (_) async => buffered;
+      videoCacheSpeedOverride = (_) async => 100000;
+      addTearDown(() {
+        videoBufferedOverride = null;
+        videoCacheSpeedOverride = null;
+      });
+      final store = await seedStore(
+        MockClient((req) async => http.Response.bytes(
+          [0, 0],
+          206,
+          headers: {'content-range': 'bytes 0-1/4000000'},
+        )),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      fakePlatform.buffering(1, true);
+      buffered = 3.0;
+      await tester.pump();
+      expect(
+        fakePlatform.playedIds,
+        isEmpty,
+        reason: 'rebuffer loop must not steal the start before the gate polls',
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.buffering(1, false);
+      await tester.pump();
+      videoBufferedOverride = null;
+      videoCacheSpeedOverride = null;
       await _teardownVideo(tester, store, fakePlatform);
     });
 
@@ -7608,10 +7714,10 @@ void main() {
       await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
       await tester.pump();
-      buffered = 3.0;
+      buffered = 1.5;
       await tester.pump(const Duration(milliseconds: 200));
       expect(fakePlatform.playedIds, isEmpty);
-      buffered = 6.0;
+      buffered = 3.0;
       await tester.pump(const Duration(milliseconds: 60));
       await tester.pump();
       expect(fakePlatform.playedIds, isNotEmpty);
