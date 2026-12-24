@@ -82,12 +82,39 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 关键环境变量（完整见 compose.yaml）：
 
-- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询用默认 60 分钟；**`BASE_URL=http://121.40.66.234:18080` 必须显式配**（2026-12-06 修）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
+- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询调度见「轮询调度与风控」节（2026-12-24 起自适应，非固定 60 分钟）；**`BASE_URL=http://121.40.66.234:18080` 必须显式配**（2026-12-06 修）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
 - **`MEDIA_PROXY_PRIVATE_KEY` 必须显式配固定值**（2026-12-07 修，「旧文图片老是加载失败」根因）：不配时 Miniflux **每次进程启动随机生成 16 字节签名密钥**（internal/config/parser.go），proxy URL 的 HMAC 用它签——服务器一重启，App 本地缓存的全部旧 proxy URL 签名校验失败回 **403 Access Forbidden**（原图直连 200，图床没问题）；增量同步 changed_at 不变不重拉，旧文永不自愈。修法：`.env` 加固定随机 hex（`openssl rand -hex 32`，凭据只存服务器）+ compose 传 `MEDIA_PROXY_PRIVATE_KEY: ${MEDIA_PROXY_PRIVATE_KEY}`，重启后跑上面同款抬 changed_at 的 SQL 让全部设备重拉（694 篇踩中）。诊断特征：API 现拉同一篇对比 img src，base64 原址相同而 digest 不同 = 密钥换了；修好后重启进程 digest 不变。
 - Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
 - **`MEDIA_PROXY_MODE=all`（2026-12-07 起）**：所有图片（http+https）在 API 读取时改写成 proxy URL，配合 nginx 磁盘缓存实现「云端抓一次、多端秒开」。改 mode 或密钥后旧文不会自动重拉，需抬 changed_at（本次执行 `UPDATE entries SET changed_at=now() WHERE created_at > now() - interval '90 days' AND content ~ '<img'`，2573 篇，与 App 本地 90 天保留窗对齐）。
 - **文章最长保存 180 天（2026-12-09 拍板）**：`CLEANUP_ARCHIVE_READ_DAYS="180"` + `CLEANUP_ARCHIVE_UNREAD_DAYS="180"` 显式配置（此前无显式配置走 Miniflux 默认：已读 60 天删、未读 180 天删；现统一已读未读都 180 天）。清理语义（2.3.6 源码 `storage.ArchiveEntries` 核实）：按 `status + created_at < now() - interval` 删，判据是**服务器入库时间**（=App 侧 fetchedAt 计时起点，非发布时间）；**starred（收藏中）与已分享条目豁免不删**；删除记 tombstone 不会被重新抓回；每 24h 一轮（`CLEANUP_FREQUENCY_HOURS` 默认）、每轮每状态最多 10000 行（`CLEANUP_ARCHIVE_BATCH_SIZE` 默认）。App 本地缓存仍按 90 天独立清理不变，服务器 180 天是权威保留上限。改配置后 `docker compose up -d miniflux` 重建容器生效（备份 `compose.yaml.bak-20261209`）。
+
+## 轮询调度与风控（2026-12-24，用户拍板：自适应轮询 + 打散相位 + 降并发 + 多账号 Cookie 轮换，冷门源延迟上限 24h）
+
+起因：订阅源涨到 203 个（bilibili 104 / douyin 51 / weibo 23 / 其它 25），担心高频轮询被源站风控标记。实查旧配置的暴露面：默认 `round_robin` 调度 = **所有源固定 60 分钟**，`next_check_at` 聚簇成每小时一波 ~90 源的齐射（worker 池默认 **16** 并发，非 5），全天候恒定节律，且近 7 天 104 个 B站源里 72 个零发文却照样每天被查 24 次——纯暴露面零收益。
+
+**自适应调度（核心）**：`POLLING_SCHEDULER=entry_frequency`。每源间隔 = `7天 ÷ 虚拟周发文数`，钳在 `[MIN_INTERVAL, MAX_INTERVAL]`；虚拟周发文数按近 7 天条目平均间隔推算（`storage.WeeklyFeedEntryCount`，0/1 条记 0）。**发文多的源自动保持快、冷源自动降频、零发文源降到上限**。配置（compose miniflux environment，单位均为分钟）：
+
+| 变量 | 值 | 作用 |
+| --- | --- | --- |
+| `POLLING_SCHEDULER` | `entry_frequency` | 自适应（原默认 round_robin 固定间隔） |
+| `SCHEDULER_ENTRY_FREQUENCY_MIN_INTERVAL` | `60` | 热门源最快 1h（新闻源不受影响） |
+| `SCHEDULER_ENTRY_FREQUENCY_MAX_INTERVAL` | `1440` | 冷门/零发文源最长 24h（用户拍板） |
+| `POLLING_FREQUENCY` | `5` | 调度 tick 5 分钟（到期源 5 分钟内被拾取，配合 per-host 限速 drain） |
+| `POLLING_LIMIT_PER_HOST` | `3` | 每批每主机最多 3 源（所有 RSSHub 源同属 `127.0.0.1:1200` 一个桶）→ RSSHub 抓取上限 36/h，消齐射 |
+| `WORKER_POOL_SIZE` | `4` | 全局并发 16→4 |
+
+实测投影（按库内真实虚拟周发文数）：源站请求 **4872 → ~353 次/天（-92.8%）**；bilibili 2496→110、douyin 1224→57、weibo 552→66、其它 600→120。RSSHub 稳态需求 ~11.3/h，per-host 容量 36/h（3.2× 余量），不会饿死。**代价**：冷门博主新内容最长延迟 24h（热门源自动加快）；想立刻看某源用 Miniflux 网页手动刷新。附带红利：失败源周发文=0 也自动降到 24h，不再每小时空打。Miniflux 原生尊重 429 `Retry-After` / RSS TTL / Cache-Control 退避（`ScheduleNextCheck` 取 max）。
+
+**打散相位**：切换当日一次性 `UPDATE feeds SET next_check_at = now() + random()*interval '60 minutes'`（203 源），消掉初始齐射；自适应后各源间隔不同，相位自然持续解耦。per-host 限速在过渡期把初始聚簇按 36/h 逐步 drain（约数小时清完，属一次性）。
+
+**多账号 Cookie 轮换**（建议用专门小号做采集，别拿日常主号扛，封了不伤主号）：
+- **B站**：RSSHub 原生支持——`getCookie` 每请求从所有 `BILIBILI_COOKIE_<uid>` 里**随机选一个**（源码 `Math.random` 核实）。加小号 = 往 `/opt/rss/bili_cookie.env` 追加一行 `BILIBILI_COOKIE_<小号uid>=<整串cookie>`，`docker restart rss-rsshub-1` 即生效。当前仅 1 个账号（uid 7583257）。
+- **抖音**：补丁 `douyin-user-*.mjs` 原只读单个 `douyin.cookie`；2026-12-24 改为**多 cookie 随机轮换**，分隔符 **`|||`**（不能用逗号——现网 DOUYIN_COOKIE 值本身就含逗号，会被切碎）。加小号 = 把 `/opt/rss/douyin_cookie.env` 的 `DOUYIN_COOKIE=` 值改成 `第一串|||第二串`，restart rsshub。单 cookie（无 `|||`）行为不变。补丁备份 `.bak-20261224`，镜像升级 hash 变要重打。
+- **微博**：现网补丁 `getCookies` 直接返回整串 `WEIBO_COOKIES`，**未做多 cookie 轮换**（23 源、优先级低，暂单账号）；要轮换需同款补丁改造。
+- 凭证只存服务器 env 文件（600），不入 git、不经聊天传递。
+
+**未做（用户未选）**：B站聚合关注流（`bilibili-followings-dynamic` 路由可以把 104 源收敛成 1 请求/轮，行为像真人刷关注页，但需采集小号关注全部 UP + feedgen 拆回 per-UP feed，工程量大；抖音镜像无关注流路由）。客户端图片竞速/视频探测/预下载限速本轮不动。
 
 ## 图片代理与磁盘缓存（2026-12-07）
 
@@ -243,7 +270,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 
 用户要订 `https://www.bbc.com/zhongwen/simp`，但 BBC 官方已停发简体 RSS：`feeds.bbci.co.uk/zhongwen/simp/rss.xml` 301 → trad（`?variant=simp`/`?edition=simp`/`www.bbc.com/zhongwen/simp/index.xml` 全试过，同样落到 trad），简体网页版仍在（文章 URL 把 `/trad` 换 `/simp` 即 200）。用户拍板：**服务器脚本转简**（沿用 bili_doc_new 脚本+cron 先例）。
 
-- 链路（2026-12-22 改按需生成，删 */10 cron）：Miniflux 每小时轮询 `http://127.0.0.1:8090/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）→ **feedgen 按需生成服务**（见「自制 feed 按需生成」节）现场跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 原子写 `feeds/bbc_zhongwen_simp.xml` → 服务回读返回。旧 */10 cron + nginx `/feeds/` 静态出服已废（静态文件仍留作 feedgen 挂掉时的兜底可读）。首跑 38 条 1.8s。
+- 链路（2026-12-22 改按需生成，删 */10 cron）：Miniflux 自适应轮询（见「轮询调度与风控」节）`http://127.0.0.1:8090/feeds/bbc_zhongwen_simp.xml`（238 号源，news 分组）→ **feedgen 按需生成服务**（见「自制 feed 按需生成」节）现场跑 `bbc_zhongwen_simp.py` → 走 Clash 抓官方 trad RSS → OpenCC `t2s` 转标题+摘要 → 条目链接 `/trad` → `/simp`（正则带右边界 `(?=[/?#]|$)`，`?at_medium=RSS` 跟踪参数保留）→ 原子写 `feeds/bbc_zhongwen_simp.xml` → 服务回读返回。旧 */10 cron + nginx `/feeds/` 静态出服已废（静态文件仍留作 feedgen 挂掉时的兜底可读）。首跑 38 条 1.8s。
 - 依赖：服务器无 pip，OpenCC 用纯 Python 的 `opencc-python-reimplemented`（mac 上 `pip3 download --no-deps` 拿 wheel → tar 传服务器解包到 `/opt/rss/vendor/opencc`，脚本 `sys.path.insert` 引用；含词典全量 ~1MB，docker 容器无需装任何东西）。
 - 去重键 = `urn:bbc:zhongwen:simp:<articleId>`：从 guid 提取 `/articles/<id>`，**剥掉 `#N` 版本后缀**（BBC 修订文章会抬 guid 的 `#0`→`#1`，不剥会当新文章重复入库）。生成 feed 正文 = 缩略图 `<img>` + 摘要段，但**入库即全文**（2026-12-22 用户拍板「一开始抓取的时候就是正常、不要靠定时任务补」）：238 开 `crawler:true` + `scraper_rules` 确定性选块（见下），Miniflux 入库时抓原页替换摘要，所有设备首拉即全文。
 - **scraper_rules（2026-12-22 实测落地）**：`main img, p[class*="Paragraph_paragraph__"], h2[class*="legacy_subheading__"], h3[class*="legacy_subheading__"], blockquote`。新版 BBC 页**无 `<article>` 标签**（旧规则 `article` 恒刮空→全源回退摘要，是「内容不全」根因）；正文段语义类 `Paragraph_paragraph__`（404 页用 `ErrorMain_paragraph__` 天然排除）、小标题 `legacy_subheading__`、主图 = main 内 img（推荐位图都在 main 外）。**三个选择器坑（goquery/cascadia 实测）**：① `[class^=]` 匹配整个属性值开头，BBC class 串以 `Text_text__` 开头，前缀匹配 Paragraph 恒 0，必须 `*=` 子串；② `ul[role="list"]` 会命中导航/推荐/页脚列表（它们也带 role），正文段落是裸 p 不在列表里，列表选择器一律不用；③ 裸 `figure` 会选到页尾推荐卡（59 张图），用 `main img` 限定。class 后缀是构建 hash，子串匹配只认语义前缀防漂移。
@@ -258,7 +285,7 @@ RSSHub 路由（加 `http://127.0.0.1:1200` 前缀）：
 - `feedgen_server.py`（compose `feedgen` 服务，python:3-alpine、host 网络、监听 127.0.0.1:8090、`restart: unless-stopped`、挂 `/opt/rss`）：GET `/feeds/<name>.xml` 时现场跑对应生成脚本再回读文件。映射 `/feeds/bbc_zhongwen_simp.xml`→`bbc_zhongwen_simp.py`、`/feeds/bili_doc_new.xml`→`bili_doc_new.py`。**TTL 300s 防抖**（窗内重复 GET 直接回缓存文件不重跑）、**每路径 threading.Lock 防并发重跑**、脚本失败/超时仍回旧文件（不空手）、无文件回 503。非常驻定时器：只有 Miniflux 轮询（每小时）才触发生成 = 抓取时触发。
 - 222/238 的 `feed_url` 改指 `http://127.0.0.1:8090/feeds/<name>.xml`（Miniflux `NO_PROXY` 含 127.0.0.1 直连、`FETCHER_ALLOW_PRIVATE_NETWORKS=1` 放行）；force refresh 零解析错误、guid 不变无重复条目。**两条 */10 cron 已删**（crontab 备份 `/tmp/cron.bak-feedgen`、compose 备份 `compose.yaml.bak-feedgen`）。
 - 生成脚本本身零改动（仍原子写 tmp+replace、unchanged 跳过、bili 首见状态文件照旧），只是从「cron 推」变「轮询拉」。静态 `feeds/*.xml` 保留：feedgen 挂时 nginx `/feeds/` 旧文件仍可读（降级不丢源）。
-- 保留的 cron（用户拍板）：`img_warm` */10（首开体验）、`update_mirror` */10（交付自愈兜底+KEEP=3）、`webdav_standby` 每天 04:10（灾备）、`fulltext_fallback` */30 与 `bbc_trim` 每小时 :20（零写入安全网；改 App 打开触发会丢 a8c/跨域硬站的 wp-json/extract 兜底，故保留）、`logrotate` 每小时（29G 撑爆教训）。Miniflux 内置每小时轮询 + 每天 180 天清理属产品核心 timer，不算 cron。
+- 保留的 cron（用户拍板）：`img_warm` */10（首开体验）、`update_mirror` */10（交付自愈兜底+KEEP=3）、`webdav_standby` 每天 04:10（灾备）、`fulltext_fallback` */30 与 `bbc_trim` 每小时 :20（零写入安全网；改 App 打开触发会丢 a8c/跨域硬站的 wp-json/extract 兜底，故保留）、`logrotate` 每小时（29G 撑爆教训）。Miniflux 内置自适应轮询（tick 5 分钟、每源间隔 1h~24h）+ 每天 180 天清理属产品核心 timer，不算 cron。
 
 ### YouTube 频道：必须关 embed（2026-12-08，167 号源先例）
 
@@ -343,7 +370,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 
 配置：设置 → 「服务器」卡片，填 Miniflux 地址（frp 公网 `http://121.40.66.234:18080`，家里局域网 `http://192.168.31.122:8080`）与账号密码（`.env` 里的 admin），点「保存并验证」（走 `GET /v1/me` 验通才落库，密码明文存本地 settings 表不上云）。换服务器/账号会清空本地镜像重新拉取。CORS 为 `*`，web 端可直连。
 
-- **刷新只拉服务器最新**（`GET /v1/entries?order=changed_at&direction=asc&changed_after=<游标>`，100/页增量），不触发服务器抓取；服务器自己每小时轮询。启动 + 手动 + 每 30 分钟。
+- **刷新只拉服务器最新**（`GET /v1/entries?order=changed_at&direction=asc&changed_after=<游标>`，100/页增量），不触发服务器抓取；服务器自适应轮询（热门源约 1h、冷源最长 24h）。启动 + 手动 + 每 30 分钟。
 - **订阅管理**（设置 → 订阅管理 → 打开管理页）：整表展示服务器全部订阅（`GET /v1/feeds` 上游无分页、全量返回，是既有分页契约的例外）；编辑（含 URL）/删除/添加都直接写服务器（PUT/DELETE/POST），对所有设备生效；抓取失败的源带红色徽标（失败次数 + 最近错误）。分组 = Miniflux 分类 1:1，重命名分组写服务器分类。侧栏「编辑订阅」弹窗 URL 仍只读。
 - 已读/全部已读即时推服务器（单条 `PUT /v1/entries`、按源/分类/用户 `mark-all-as-read`）；离线时进本地队列，下次联网按序补推。
 - OPML 导入导出走服务器（`POST /v1/import`（重复 URL 自动跳过）/ `GET /v1/export`），不再需要 `127.0.0.1:1200` → 公网前缀替换。
@@ -464,7 +491,7 @@ systemctl daemon-reload && systemctl restart docker && systemctl enable --now cr
 
 4. `/opt/rss/restore_config.sh /root/rss_restore`：compose up → 等 Miniflux migration 建表（120s 轮询）→ 导入三表 → 重放作者兜底触发器 SQL → 重启 miniflux → 恢复 crontab → 打印 users/categories/feeds 行数核对。**SQL 带 TRUNCATE CASCADE：在原机器上跑会清空文章与已读**，只用于新机迁移或灾难恢复。
 5. 镜像：经 Clash 拉大镜像卡死时按「出网与 Docker 的坑」在 mac `docker save | ssh docker load`（chromium-bundled RSSHub 必用此法）；其余 miniflux/nginx/postgres/redis/python:3-alpine 同理。
-6. 恢复后订阅/分组/每源 crawler/用户设置全回来；文章靠服务器每小时轮询重新积累（旧文章/已读/收藏不在备份内，口径接受丢失）；设备本地 90 天缓存不受影响。
+6. 恢复后订阅/分组/每源 crawler/用户设置全回来；文章靠服务器自适应轮询重新积累（旧文章/已读/收藏不在备份内，口径接受丢失）；设备本地 90 天缓存不受影响。
 
 ### 坑与演练（2026-12-07 实测）
 
