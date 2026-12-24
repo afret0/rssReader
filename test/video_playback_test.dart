@@ -195,6 +195,8 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   }
 
   int audioSignals = 0;
+  int pauseSignals = 0;
+  int toggleSignals = 0;
 
   @override
   Future<void> sendAudio() async {
@@ -202,6 +204,24 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
     final handler = _FakeVideoWindowSelf.current?.handler;
     if (handler != null) {
       await handler(const MethodCall('rss-video-audio'));
+    }
+  }
+
+  @override
+  Future<void> sendPause() async {
+    pauseSignals++;
+    final handler = _FakeVideoWindowSelf.current?.handler;
+    if (handler != null) {
+      await handler(const MethodCall('rss-video-pause'));
+    }
+  }
+
+  @override
+  Future<void> sendToggle() async {
+    toggleSignals++;
+    final handler = _FakeVideoWindowSelf.current?.handler;
+    if (handler != null) {
+      await handler(const MethodCall('rss-video-toggle'));
     }
   }
 
@@ -2243,10 +2263,12 @@ void main() {
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       expect(transport.shows, greaterThanOrEqualTo(1));
       expect(transport.audioSignals, 1);
-      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.pauseSignals, 0);
       expect(fakePlatform.pausedIds, contains(1));
+      expect(fakePlatform.pausedIds, isNot(contains(2)));
       expect(fakePlatform.volumes, contains((1, 0.0)));
       fakePlatform.volumes.clear();
       await _sendVideoWindowMessage('closed', {
@@ -2291,9 +2313,48 @@ void main() {
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2050});
       await tester.pump();
       expect(transport.playPositions, hasLength(2));
-      expect(transport.shows, greaterThanOrEqualTo(1));
       await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
       expect(fakePlatform.pausedIds, contains(1));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('inline toggle proxies to the fullscreen child and mirrors back', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await _openVideoWindowSurface(tester, store);
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      final pagePause = find.descendant(
+        of: find.byType(VideoViewerPage),
+        matching: find.byIcon(Icons.pause),
+      );
+      expect(pagePause, findsOneWidget);
+      final playBefore = find.byIcon(Icons.play_arrow).evaluate().length;
+      videoWindowHost.remoteToggle();
+      await tester.pump();
+      expect(transport.toggleSignals, 1);
+      expect(fakePlatform.pausedIds, contains(2));
+      await _sendVideoWindowMessage('heartbeat', {
+        'positionMs': 2000,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      expect(pagePause, findsNothing);
+      expect(
+        find.byIcon(Icons.play_arrow).evaluate().length,
+        greaterThan(playBefore),
+      );
       videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });
@@ -2352,8 +2413,8 @@ void main() {
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
       await tester.pump();
-      expect(transport.shows, greaterThanOrEqualTo(1));
       await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
       await _sendVideoWindowMessage('closed', {
         'positionMs': 9000,
         'playing': true,
@@ -2378,6 +2439,7 @@ void main() {
       await tester.pump();
       expect(transport.shows, 0);
       await tester.pump(videoWindowFirstFrameTimeout);
+      await tester.pump(const Duration(milliseconds: 150));
       expect(transport.shows, greaterThanOrEqualTo(1));
       await _sendVideoWindowMessage('closed', {
         'positionMs': 3000,

@@ -231,6 +231,13 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       _releaseFromHost();
     } else if (call.method == 'rss-video-audio') {
       unawaited(_session?.unmuteHandoff());
+    } else if (call.method == 'rss-video-pause') {
+      final s = _session;
+      if (s != null && s.displayPlaying) s.togglePlay();
+      _beat();
+    } else if (call.method == 'rss-video-toggle') {
+      _session?.togglePlay();
+      _beat();
     } else if (call.method == 'rss-video-play') {
       final ms = int.tryParse(call.arguments as String? ?? '') ?? 0;
       final session = _session;
@@ -248,6 +255,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
             'positionMs':
                 session.controller?.value.position.inMilliseconds ?? ms,
           }).catchError((Object _) => null);
+          _beat();
         }());
       }
     }

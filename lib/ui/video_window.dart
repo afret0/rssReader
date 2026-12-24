@@ -209,6 +209,8 @@ abstract class VideoWindowTransport {
   Future<void> show();
   Future<void> sendPlay(Duration position);
   Future<void> sendAudio();
+  Future<void> sendPause();
+  Future<void> sendToggle();
   Future<void> sendClose();
   Future<void> close();
   Stream<void> get onVanished;
@@ -277,6 +279,24 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     if (c == null) return;
     try {
       await c.invokeMethod('rss-video-audio');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> sendPause() async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-pause');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> sendToggle() async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-toggle');
     } catch (_) {}
   }
 
@@ -366,6 +386,7 @@ class VideoWindowHost {
     _done = null;
     _handlerInstalled = false;
     _store = null;
+    _session?.syncRemotePlaying(null);
     _session = null;
     _ref = null;
     _openerContext = null;
@@ -400,6 +421,15 @@ class VideoWindowHost {
 
   Future<void> _pauseInlineForHandoff() async {
     await _session?.pauseForWindow();
+  }
+
+  bool isOwner(VideoSession s) => isOpen && identical(_session, s);
+
+  void remoteToggle() {
+    if (!_swapReady && (_session?.displayPlaying ?? false)) {
+      unawaited(_pauseInlineForHandoff());
+    }
+    unawaited(_transport?.sendToggle());
   }
 
   void releaseWindowAudio() {
@@ -546,6 +576,7 @@ class VideoWindowHost {
         );
         _lastPlaying = args['playing'] as bool? ?? false;
         _lastEnded = args['ended'] as bool? ?? false;
+        _session?.syncRemotePlaying(_lastPlaying);
         return null;
       case 'ready':
         if (_readyShown) return null;
@@ -572,9 +603,18 @@ class VideoWindowHost {
             'firstFrame: $_firstFrameSeen',
           );
           _swapReady = true;
-          unawaited(_pauseInlineForHandoff());
-          unawaited(_transport?.sendAudio());
-          _maybeShowWindow();
+          unawaited(() async {
+            final s = _session;
+            final playingNow = s == null
+                ? _handoffPlaying
+                : !s.userPaused && !s.ended;
+            await _pauseInlineForHandoff();
+            final t = _transport;
+            if (t != null) {
+              unawaited(playingNow ? t.sendAudio() : t.sendPause());
+            }
+            _maybeShowWindow();
+          }());
         });
         return null;
       case 'first-frame':
@@ -606,10 +646,17 @@ class VideoWindowHost {
           'done, 全屏主窗暂停交接, pos: ${mainPos.inMilliseconds}ms, '
           'drift: ${drift.inMilliseconds}ms',
         );
-        unawaited(_pauseInlineForHandoff());
-        unawaited(t?.sendAudio());
-        _swapReady = true;
-        _maybeShowWindow();
+        final playingNow = inline == null
+            ? _handoffPlaying
+            : !inline.userPaused && !inline.ended;
+        unawaited(() async {
+          await _pauseInlineForHandoff();
+          if (t != null) {
+            unawaited(playingNow ? t.sendAudio() : t.sendPause());
+          }
+          _swapReady = true;
+          _maybeShowWindow();
+        }());
         return null;
       case 'closed':
         if (_done != null && !_done!.isCompleted) {
@@ -759,6 +806,7 @@ class VideoWindowHost {
     _showFallback?.cancel();
     _showFallback = null;
     _detachStoreListener();
+    _session?.syncRemotePlaying(null);
     done.complete(result);
   }
 }

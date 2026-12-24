@@ -161,10 +161,20 @@ class VideoSession extends ChangeNotifier {
 
   bool get nativeLooping => _loopApplied == true;
 
+  bool? remotePlaying;
+
+  void syncRemotePlaying(bool? v) {
+    if (remotePlaying == v) return;
+    remotePlaying = v;
+    notifyListeners();
+  }
+
   bool get _atEnd =>
       !nativeLooping && (controller?.value.isCompleted ?? false);
 
   bool get displayPlaying {
+    final remote = remotePlaying;
+    if (remote != null) return remote;
     final c = controller;
     if (c == null || !c.value.isInitialized) return false;
     return _playingIntent &&
@@ -250,6 +260,7 @@ class VideoSession extends ChangeNotifier {
   }
 
   void _flushProgress() {
+    if (remotePlaying != null) return;
     if (_released || ended || !_playedOnce) return;
     final c = controller;
     if (c == null || !c.value.isInitialized || c.value.hasError) return;
@@ -736,6 +747,10 @@ class VideoSession extends ChangeNotifier {
   }
 
   void togglePlay() {
+    if (videoWindowHost.isOwner(this)) {
+      videoWindowHost.remoteToggle();
+      return;
+    }
     cancelVolumeFade();
     final c = controller;
     if (c == null) return;
