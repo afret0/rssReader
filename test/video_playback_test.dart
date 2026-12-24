@@ -7328,6 +7328,57 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('stall recover failure drops frozen controller to poster', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.hangCreates = 2;
+      for (var i = 0; i < 38; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(find.byIcon(Icons.play_arrow), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      fakePlatform.createdSources.clear();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.playedIds, contains(4));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('autoplay failure is silent and retries after scroll back', (
       tester,
     ) async {

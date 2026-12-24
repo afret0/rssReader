@@ -42,3 +42,4 @@ Future<void> platformApplyVideoGain(
   if (!controller.value.isInitialized) return;
   await controller.setVolume(gain.clamp(0.0, 1.0));
 }
+void Function()? videoDisposeUnblocker(VideoPlayerController controller) => null;

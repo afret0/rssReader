@@ -17,23 +17,25 @@ void installVideoKernel() {
 bool get videoGainSupported => Platform.isMacOS || Platform.isAndroid;
 
 Future<void> platformPauseVideo(VideoPlayerController controller) async {
+  NativePlayer? native;
   if (Platform.isMacOS || Platform.isAndroid) {
     final platform = _mediaKitPlayer(controller)?.platform;
-    if (platform is NativePlayer) {
-      unawaited(platform.pause(synchronized: false));
-    }
+    if (platform is NativePlayer) native = platform;
   }
+  if (native != null) unawaited(native.pause(synchronized: false));
   await controller.pause();
+  if (native != null) unawaited(native.pause(synchronized: false));
 }
 
 Future<void> platformPlayVideo(VideoPlayerController controller) async {
+  NativePlayer? native;
   if (Platform.isMacOS || Platform.isAndroid) {
     final platform = _mediaKitPlayer(controller)?.platform;
-    if (platform is NativePlayer) {
-      unawaited(platform.play(synchronized: false));
-    }
+    if (platform is NativePlayer) native = platform;
   }
+  if (native != null) unawaited(native.play(synchronized: false));
   await controller.play();
+  if (native != null) unawaited(native.play(synchronized: false));
 }
 
 Future<void> platformSeekVideo(
@@ -144,4 +146,14 @@ Future<void> platformApplyVideoGain(
     );
   }
   await controller.setVolume(gain.clamp(0.0, 1.0));
+}
+void Function()? videoDisposeUnblocker(VideoPlayerController controller) {
+  if (!(Platform.isMacOS || Platform.isAndroid)) return null;
+  final platform = _mediaKitPlayer(controller)?.platform;
+  if (platform is! NativePlayer) return null;
+  return () {
+    if (!platform.videoControllerCompleter.isCompleted) {
+      platform.videoControllerCompleter.complete();
+    }
+  };
 }

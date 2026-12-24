@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:video_player/video_player.dart';
 
 import 'video_kernel.dart';
 
-export 'video_kernel.dart' show videoGainSupported;
+export 'video_kernel.dart' show videoGainSupported, videoDisposeUnblocker;
 
 const videoVolumeMax = 1.5;
 const videoVolumeDefault = 1.0;
@@ -96,4 +98,15 @@ Future<void> setVideoSpeedNow(
   final override = videoSpeedOverride;
   if (override != null) return override(controller, rate);
   return platformSetVideoSpeed(controller, rate);
+}
+
+Duration videoDisposeUnblockDelay = const Duration(seconds: 3);
+
+Future<void> disposeVideoNow(VideoPlayerController? controller) async {
+  if (controller == null) return;
+  final unblock = videoDisposeUnblocker(controller);
+  unawaited(controller.dispose());
+  if (unblock == null) return;
+  await Future.delayed(videoDisposeUnblockDelay);
+  unblock();
 }

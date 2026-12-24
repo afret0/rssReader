@@ -364,7 +364,40 @@ class VideoSession extends ChangeNotifier {
       'fail, 播放失速自动重取流, provider: ${ref.provider.name}, id: ${ref.id}, '
       'position: ${at.inMilliseconds}ms, stall: ${stalled.inSeconds}s',
     );
-    unawaited(recover());
+    unawaited(
+      recover(surfaceFailure: true).catchError((Object e) {
+        if (_released) return;
+        debugPrint(
+          'fail, 失速重取流失败回退封面, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, err: $e',
+        );
+        dropController();
+        recoverDropped = true;
+        notifyListeners();
+      }),
+    );
+  }
+
+  bool recoverDropped = false;
+
+  void dropController() {
+    final old = controller;
+    if (old == null) return;
+    old.removeListener(_observeEnded);
+    old.removeListener(_recordProgressTick);
+    _byController.remove(old);
+    if (identical(_activeInlineController, old)) {
+      _activeInlineController = null;
+    }
+    controller = null;
+    starting = false;
+    switching = false;
+    preloading = false;
+    _stallSince = null;
+    _stallRecovering = false;
+    unawaited(pauseVideoNow(old));
+    unawaited(disposeVideoNow(old));
+    notifyListeners();
   }
 
   VideoSession(
@@ -578,14 +611,14 @@ class VideoSession extends ChangeNotifier {
           'attempt: $attempt/$initAttempts, '
           'timeout: ${initTimeout.inSeconds}s, url: ${stream.url}',
         );
-        unawaited(next.dispose());
+        unawaited(disposeVideoNow(next));
         deleteBiliManifest(stream.manifestPath);
         if (_released || gen != _gen) return null;
         if (attempt >= initAttempts) {
           throw VideoResolveException('video init timeout');
         }
       } catch (e) {
-        unawaited(next.dispose());
+        unawaited(disposeVideoNow(next));
         deleteBiliManifest(stream.manifestPath);
         rethrow;
       }
@@ -693,7 +726,7 @@ class VideoSession extends ChangeNotifier {
           _activeInlineController = null;
         }
         unawaited(pauseVideoNow(old));
-        unawaited(old.dispose());
+        unawaited(disposeVideoNow(old));
       }
       deleteBiliManifest(oldManifest);
       if (claim) claimPlayback();
@@ -706,14 +739,14 @@ class VideoSession extends ChangeNotifier {
       if (autoplay) {
         await _awaitStartBuffer(next, gen);
         if (_released || gen != _gen) {
-          unawaited(next.dispose());
+          unawaited(disposeVideoNow(next));
           deleteBiliManifest(stream.manifestPath);
           return;
         }
         await playVideoNow(next);
       }
     } catch (e) {
-      await next?.dispose();
+      unawaited(disposeVideoNow(next));
       deleteBiliManifest(stream?.manifestPath);
       if (gen != _gen) return;
       debugPrint(
@@ -1020,7 +1053,7 @@ class VideoSession extends ChangeNotifier {
       }
       unawaited(pauseVideoNow(c));
     }
-    unawaited(c?.dispose());
+    unawaited(disposeVideoNow(c));
     deleteBiliManifest(stream?.manifestPath);
     controller = null;
     super.dispose();
@@ -1244,6 +1277,12 @@ class _VideoBlockState extends State<VideoBlock>
       _firstFrameSeen = false;
       _posterFading = false;
       _posterFadeDone = false;
+    }
+    if (_session.recoverDropped) {
+      _session.recoverDropped = false;
+      _bootFailed = true;
+      _lastBootFailAt = clock.now();
+      _scheduleAutoRetry();
     }
     setState(() {});
   }
