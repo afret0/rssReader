@@ -32,6 +32,8 @@ Future<double> platformVideoBufferedSeconds(
   VideoPlayerController controller,
 ) async => double.infinity;
 
+Future<void> platformVideoFirstFrame(VideoPlayerController controller) async {}
+
 Future<void> platformApplyVideoGain(
   VideoPlayerController controller,
   double gain,

@@ -139,6 +139,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   Timer? _resizeSave;
   int _gen = 0;
   bool _readySent = false;
+  bool _firstFrameSent = false;
   String _error = '';
 
   @override
@@ -160,6 +161,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   void _start(VideoWindowArgs args) {
     final gen = ++_gen;
     _readySent = false;
+    _firstFrameSent = false;
     _heartbeat?.cancel();
     final oldStore = _store;
     final oldSession = _session;
@@ -201,7 +203,17 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           startAt: args.position,
           autoplay: false,
         );
-        if (gen == _gen && mounted) _maybeSendReady();
+        if (gen != _gen || !mounted) return;
+        _maybeSendReady();
+        final c = session.controller;
+        if (c != null) {
+          await videoFirstFrame(c);
+          if (gen != _gen || !mounted || _firstFrameSent) return;
+          _firstFrameSent = true;
+          unawaited(
+            videoWindowCall('first-frame', const {}).catchError((Object _) => null),
+          );
+        }
       } catch (e) {
         if (gen != _gen || !mounted) return;
         debugPrint('fail, 视频窗口起播失败, id: ${args.ref.id}, err: $e');

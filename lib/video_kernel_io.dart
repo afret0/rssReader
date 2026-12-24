@@ -98,17 +98,27 @@ Future<double> platformVideoBufferedSeconds(
 
 final _volumeMaxReady = Expando<bool>();
 
-Player? _mediaKitPlayer(VideoPlayerController controller) {
+VideoController? _mediaKitVideoController(VideoPlayerController controller) {
   try {
     final view = VideoPlayerPlatform.instance.buildViewWithOptions(
       // ignore: invalid_use_of_visible_for_testing_member
       VideoViewOptions(playerId: controller.playerId),
     );
-    if (view is Video) return view.controller.player;
+    if (view is Video) return view.controller;
   } catch (e) {
     debugPrint('skip, 取 media_kit player 失败, err: $e');
   }
   return null;
+}
+
+Player? _mediaKitPlayer(VideoPlayerController controller) =>
+    _mediaKitVideoController(controller)?.player;
+
+Future<void> platformVideoFirstFrame(VideoPlayerController controller) async {
+  if (!Platform.isMacOS && !Platform.isAndroid) return;
+  final vc = _mediaKitVideoController(controller);
+  if (vc == null) return;
+  await vc.waitUntilFirstFrameRendered;
 }
 
 Future<void> platformApplyVideoGain(

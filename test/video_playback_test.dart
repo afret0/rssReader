@@ -2180,6 +2180,9 @@ void main() {
       await tester.pump();
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.shows, 0);
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
       expect(transport.shows, greaterThanOrEqualTo(1));
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.pausedIds, contains(1));
@@ -2199,6 +2202,61 @@ void main() {
       expect(fakePlatform.volumes.first.$2, lessThan(0.2));
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.volumes, contains((1, 1.0)));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen window shows only after the first frame renders', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
+      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.shows, 0);
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await tester.pump(const Duration(milliseconds: 150));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 9000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen window falls back to show without a first frame', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
+      expect(transport.shows, 0);
+      await tester.pump(videoWindowFirstFrameTimeout);
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 3000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       await _teardownVideo(tester, store, fakePlatform);
     });
 

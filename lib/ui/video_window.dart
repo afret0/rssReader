@@ -19,6 +19,7 @@ const videoWindowNativeChannel = MethodChannel('rssreader/video_window_native');
 const videoWindowHeartbeatGap = Duration(seconds: 2);
 const videoWindowStaleAfter = Duration(seconds: 6);
 const videoWindowResizeSaveDelay = Duration(milliseconds: 800);
+const videoWindowFirstFrameTimeout = Duration(seconds: 3);
 const videoWindowMinSize = Size(320, 240);
 
 class VideoWindowResult {
@@ -329,6 +330,8 @@ class VideoWindowHost {
   bool _lastEnded = false;
   bool _handoffPlaying = false;
   bool _readyShown = false;
+  bool _firstFrameSeen = false;
+  Timer? _showFallback;
   Timer? _releaseTimer;
   Size? _openedSize;
   String? _ownerArticleId;
@@ -357,9 +360,20 @@ class VideoWindowHost {
     _lastBeat = null;
     _ownerArticleId = null;
     _readyShown = false;
+    _firstFrameSeen = false;
+    _showFallback?.cancel();
+    _showFallback = null;
     _handoffPlaying = false;
     _releaseTimer?.cancel();
     _releaseTimer = null;
+  }
+
+  void _maybeShowWindow() {
+    if (_readyShown && _firstFrameSeen) {
+      _showFallback?.cancel();
+      _showFallback = null;
+      unawaited(_transport?.show());
+    }
   }
 
   Future<void> _pauseInlineForHandoff() async {
@@ -425,6 +439,9 @@ class VideoWindowHost {
     final handoffPlaying = playing ?? session.displayPlaying;
     _handoffPlaying = handoffPlaying;
     _readyShown = false;
+    _firstFrameSeen = false;
+    _showFallback?.cancel();
+    _showFallback = null;
     final args = VideoWindowArgs(
       ref: ref,
       url: stream?.url ?? c?.dataSource ?? '',
@@ -519,7 +536,20 @@ class VideoWindowHost {
         } else {
           unawaited(inline?.pauseForWindow());
         }
-        unawaited(t?.show());
+        _maybeShowWindow();
+        _showFallback?.cancel();
+        _showFallback = Timer(videoWindowFirstFrameTimeout, () {
+          if (!_readyShown || _firstFrameSeen) return;
+          debugPrint(
+            'skip, 视频窗口首帧信号超时回落直接亮窗, '
+            'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms',
+          );
+          unawaited(_transport?.show());
+        });
+        return null;
+      case 'first-frame':
+        _firstFrameSeen = true;
+        _maybeShowWindow();
         return null;
       case 'handoff-playing':
         return null;
@@ -668,6 +698,8 @@ class VideoWindowHost {
     if (done == null || done.isCompleted) return;
     _watchdog?.cancel();
     _watchdog = null;
+    _showFallback?.cancel();
+    _showFallback = null;
     _detachStoreListener();
     done.complete(result);
   }
