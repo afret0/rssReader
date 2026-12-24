@@ -2205,6 +2205,38 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('returning from fullscreen while playing restores play intent', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow), findsWidgets);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      final args = VideoWindowArgs.decode(transport.opened.single)!;
+      expect(args.playing, isFalse);
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 2000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen window shows only after the first frame renders', (
       tester,
     ) async {
@@ -5063,6 +5095,47 @@ void main() {
       expect(session.controller!.value.position, const Duration(seconds: 5));
       expect(session.stream!.quality, 480);
       session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('fullscreen handoff skips a sub-tolerance seek to avoid black', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await session.controller!.seekTo(const Duration(seconds: 5));
+      fakePlatform.seeks.clear();
+      unawaited(session.playFromHandoff(const Duration(seconds: 6)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.seeks, isEmpty);
+      expect(session.controller!.value.position, const Duration(seconds: 5));
+      unawaited(session.playFromHandoff(const Duration(seconds: 30)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.seeks.last, (1, const Duration(seconds: 30)));
+      session.release();
+      await tester.pump(const Duration(milliseconds: 150));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

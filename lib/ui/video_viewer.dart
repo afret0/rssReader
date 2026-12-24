@@ -34,6 +34,7 @@ const videoShortLoopMax = Duration(seconds: 15);
 const videoStartBufferMinSeconds = 0.5;
 const videoStartBufferWaitCap = Duration(milliseconds: 1500);
 const videoStartBufferPoll = Duration(milliseconds: 50);
+const videoHandoffSeekTolerance = Duration(seconds: 2);
 const videoAspectAnim = Duration(milliseconds: 350);
 const videoPosterFadeAnim = Duration(milliseconds: 220);
 
@@ -925,10 +926,12 @@ class VideoSession extends ChangeNotifier {
     }
     if (result.ended) {
       ended = true;
+      _playingIntent = false;
       if (c != null && c.value.isInitialized) {
         unawaited(_applyGain(c, store.videoVolume));
       }
     } else if (result.playing && c != null && c.value.isInitialized) {
+      _playingIntent = true;
       userPaused = false;
       ended = false;
       claimPlayback();
@@ -939,6 +942,7 @@ class VideoSession extends ChangeNotifier {
         unawaited(_fadeIn(c, store.videoVolume));
       }
     } else {
+      _playingIntent = false;
       userPaused = true;
       if (c != null && c.value.isInitialized) {
         unawaited(_applyGain(c, store.videoVolume));
@@ -955,7 +959,16 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c != null && c.value.isInitialized) {
       final target = position > c.value.duration ? c.value.duration : position;
-      await seekVideoNow(c, target);
+      final drift = target - c.value.position;
+      if (drift.abs() > videoHandoffSeekTolerance) {
+        await seekVideoNow(c, target);
+      } else {
+        debugPrint(
+          'skip, 全屏交接免seek防黑帧, id: ${ref.id}, '
+          'drift: ${drift.inMilliseconds}ms, '
+          'tolerance: ${videoHandoffSeekTolerance.inMilliseconds}ms',
+        );
+      }
       _playingIntent = true;
       userPaused = false;
       ended = false;
