@@ -37,9 +37,9 @@ class VerticalReaderPage extends StatefulWidget {
 
 class _VerticalReaderPageState extends State<VerticalReaderPage> {
   static const int _snapFullPageMs = 300;
-  static const double _flingVelocity = 1200;
-  static const double _commitFraction = 1 / 6;
-  static const int _protectMs = 300;
+  static const double _flingVelocity = 800;
+  static const double _commitFraction = 1 / 8;
+  static const int _protectMs = 200;
   static const int _wheelBurstGapMs = 150;
   static const double _wheelFlipAccumPx = 480;
 

@@ -31,9 +31,12 @@ const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
 const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
-const videoStartBufferMinSeconds = 0.5;
-const videoStartBufferWaitCap = Duration(milliseconds: 1500);
+const videoStartBufferSeconds = 3.0;
+const videoStartBufferSlowSeconds = 6.0;
+const videoStartBufferWaitCap = Duration(seconds: 10);
 const videoStartBufferPoll = Duration(milliseconds: 50);
+const videoResumeBufferSeconds = 3.0;
+const videoResumeBufferWaitCap = Duration(seconds: 20);
 const videoAspectAnim = Duration(milliseconds: 350);
 const videoPosterFadeAnim = Duration(milliseconds: 220);
 
@@ -96,7 +99,8 @@ class VideoSession extends ChangeNotifier {
   static void unregisterForegroundWake(VoidCallback cb) =>
       _foregroundWake.remove(cb);
 
-  static void _pauseAllForBackground() {
+  static void _pauseAllForBackground(String state) {
+    var paused = 0;
     for (final s in _sessions.toList()) {
       s._cancelFrameRepaint();
       s._flushProgress();
@@ -105,6 +109,13 @@ class VideoSession extends ChangeNotifier {
       s.autoPaused = true;
       unawaited(pauseVideoNow(c));
       s.notifyListeners();
+      paused++;
+    }
+    if (paused > 0) {
+      debugPrint(
+        'done, 切后台暂停播放, state: $state, paused: $paused, '
+        'sessions: ${_sessions.length}',
+      );
     }
   }
 
@@ -319,6 +330,8 @@ class VideoSession extends ChangeNotifier {
   Duration _stallPos = Duration.zero;
   DateTime? _stallSince;
   bool _stallRecovering = false;
+  bool _stallProbing = false;
+  double _stallBuffered = -1;
   Timer? _stallTimer;
   bool _released = false;
 
@@ -346,6 +359,7 @@ class VideoSession extends ChangeNotifier {
         preloading) {
       _stallSince = null;
       _stallRecovering = false;
+      _stallBuffered = -1;
       return;
     }
     final at = c.value.position;
@@ -354,28 +368,118 @@ class VideoSession extends ChangeNotifier {
       _stallPos = at;
       _stallSince = now;
       _stallRecovering = false;
+      _stallBuffered = -1;
       return;
     }
     _stallSince ??= now;
+    if (_stallBuffered < 0) unawaited(_markStallBuffered(c, at));
     final stalled = now.difference(_stallSince!);
     if (_stallRecovering || stalled < stallTimeout) return;
-    _stallRecovering = true;
-    debugPrint(
-      'fail, 播放失速自动重取流, provider: ${ref.provider.name}, id: ${ref.id}, '
-      'position: ${at.inMilliseconds}ms, stall: ${stalled.inSeconds}s',
-    );
-    unawaited(
-      recover(surfaceFailure: true).catchError((Object e) {
-        if (_released) return;
+    unawaited(_recoverIfFrozen(c, at, stalled));
+  }
+
+  Future<void> _markStallBuffered(VideoPlayerController c, Duration at) async {
+    final buffered = await videoBufferedSeconds(c);
+    if (_released || !identical(controller, c) || c.value.position != at) return;
+    if (_stallBuffered < 0) _stallBuffered = buffered;
+  }
+
+  Future<void> _recoverIfFrozen(
+    VideoPlayerController c,
+    Duration at,
+    Duration stalled,
+  ) async {
+    if (_stallRecovering || _stallProbing) return;
+    _stallProbing = true;
+    try {
+      final buffered = await videoBufferedSeconds(c);
+      if (_released || !identical(controller, c) || !displayPlaying) return;
+      if (c.value.position != at) return;
+      if (_stallBuffered < 0) {
+        _stallBuffered = buffered;
+        _stallSince = clock.now();
+        return;
+      }
+      if (buffered > _stallBuffered + 0.05) {
         debugPrint(
-          'fail, 失速重取流失败回退封面, provider: ${ref.provider.name}, '
-          'id: ${ref.id}, err: $e',
+          'skip, 位置停住但缓冲仍在增长不重取流, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, buffered: ${_stallBuffered.toStringAsFixed(2)} -> '
+          '${buffered.toStringAsFixed(2)}s, stall: ${stalled.inSeconds}s',
         );
-        dropController();
-        recoverDropped = true;
-        notifyListeners();
-      }),
-    );
+        _stallBuffered = buffered;
+        _stallSince = clock.now();
+        return;
+      }
+      if (_stallRecovering) return;
+      _stallRecovering = true;
+      debugPrint(
+        'fail, 播放失速自动重取流, provider: ${ref.provider.name}, id: ${ref.id}, '
+        'position: ${at.inMilliseconds}ms, stall: ${stalled.inSeconds}s, '
+        'buffered: ${buffered.toStringAsFixed(2)}s',
+      );
+      unawaited(
+        recover(surfaceFailure: true).catchError((Object e) {
+          if (_released) return;
+          debugPrint(
+            'fail, 失速重取流失败回退封面, provider: ${ref.provider.name}, '
+            'id: ${ref.id}, err: $e',
+          );
+          dropController();
+          recoverDropped = true;
+          notifyListeners();
+        }),
+      );
+    } finally {
+      _stallProbing = false;
+    }
+  }
+
+  int _rebufferGen = 0;
+  bool _rebufferWaiting = false;
+
+  void _onControllerValue() {
+    _observeEnded();
+    _maybeResumeRebuffer();
+  }
+
+  void _maybeResumeRebuffer() {
+    final c = controller;
+    if (c == null || !c.value.isInitialized || _released) return;
+    if (!c.value.isBuffering ||
+        !displayPlaying ||
+        starting ||
+        switching ||
+        preloading ||
+        _rebufferWaiting) {
+      return;
+    }
+    _rebufferWaiting = true;
+    final gen = ++_rebufferGen;
+    unawaited(() async {
+      final sw = Stopwatch()..start();
+      final deadline = clock.now().add(videoResumeBufferWaitCap);
+      while (!_released &&
+          gen == _rebufferGen &&
+          identical(controller, c) &&
+          c.value.isBuffering &&
+          displayPlaying &&
+          clock.now().isBefore(deadline)) {
+        final buffered = await videoBufferedSeconds(c);
+        if (buffered >= videoResumeBufferSeconds) {
+          if (!_released && gen == _rebufferGen && identical(controller, c)) {
+            await playVideoNow(c);
+            debugPrint(
+              'done, 播中缓冲补足续播, provider: ${ref.provider.name}, '
+              'id: ${ref.id}, buffered: ${buffered.toStringAsFixed(2)}s, '
+              'wait: ${sw.elapsedMilliseconds}ms',
+            );
+          }
+          break;
+        }
+        await Future<void>.delayed(videoStartBufferPoll);
+      }
+      if (gen == _rebufferGen) _rebufferWaiting = false;
+    }());
   }
 
   bool recoverDropped = false;
@@ -383,7 +487,7 @@ class VideoSession extends ChangeNotifier {
   void dropController() {
     final old = controller;
     if (old == null) return;
-    old.removeListener(_observeEnded);
+    old.removeListener(_onControllerValue);
     old.removeListener(_recordProgressTick);
     _byController.remove(old);
     if (identical(_activeInlineController, old)) {
@@ -574,6 +678,8 @@ class VideoSession extends ChangeNotifier {
               url: relay,
               qualities: stream.qualities,
               quality: stream.quality,
+              qualitiesProbe: stream.qualitiesProbe,
+              cache: spec,
             );
           } else {
             videoCache.enqueue(spec);
@@ -652,13 +758,49 @@ class VideoSession extends ChangeNotifier {
     quality: hit.quality,
   );
 
-  Future<void> _awaitStartBuffer(VideoPlayerController c, int gen) async {
+  Future<void> _awaitStartBuffer(
+    VideoPlayerController c,
+    int gen,
+    VideoStream stream,
+  ) async {
+    final sw = Stopwatch()..start();
+    final durationMs = c.value.duration.inMilliseconds;
+    final size = stream.cache?.sizeBytes ?? 0;
+    final bitrate = durationMs > 0 && size > 0 ? size * 1000 / durationMs : 0.0;
+    final speed = await videoCacheSpeed(c);
+    var target = bitrate > 0 && speed > 0 && speed < bitrate * 1.5
+        ? videoStartBufferSlowSeconds
+        : videoStartBufferSeconds;
+    if (durationMs > 0) target = math.min(target, durationMs / 1000);
     final deadline = clock.now().add(videoStartBufferWaitCap);
+    var buffered = 0.0;
     while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
-      final buffered = await videoBufferedSeconds(c);
-      if (buffered >= videoStartBufferMinSeconds) return;
+      buffered = await videoBufferedSeconds(c);
+      if (buffered >= target) return;
       await Future<void>.delayed(videoStartBufferPoll);
     }
+    debugPrint(
+      'skip, 起播缓冲未达标先播, provider: ${ref.provider.name}, id: ${ref.id}, '
+      'buffered: ${buffered.toStringAsFixed(2)}s, target: ${target}s, '
+      'speed: ${speed.round()}B/s, bitrate: ${bitrate.round()}B/s, '
+      'wait: ${sw.elapsedMilliseconds}ms',
+    );
+  }
+
+  void _kickQualityProbe(VideoStream stream, int gen) {
+    if (stream.qualitiesProbe == null || stream.qualities.isNotEmpty) return;
+    stream.onQualities = () {
+      if (_released || gen != _gen || !identical(this.stream, stream)) return;
+      notifyListeners();
+    };
+    unawaited(
+      stream.probeQualities().catchError((Object e) {
+        debugPrint(
+          'skip, 画质档后台探测失败, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, err: $e',
+        );
+      }),
+    );
   }
 
   Future<void> _load(
@@ -708,13 +850,13 @@ class VideoSession extends ChangeNotifier {
       }
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
-      old?.removeListener(_observeEnded);
+      old?.removeListener(_onControllerValue);
       old?.removeListener(_recordProgressTick);
       controller = next;
       ended = false;
       _loopApplied = null;
       _loopRestarted = false;
-      next.addListener(_observeEnded);
+      next.addListener(_onControllerValue);
       next.addListener(_recordProgressTick);
       syncShortLoop();
       _byController[next] = this;
@@ -737,7 +879,7 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
       if (autoplay) {
-        await _awaitStartBuffer(next, gen);
+        await _awaitStartBuffer(next, gen, stream);
         if (_released || gen != _gen) {
           unawaited(disposeVideoNow(next));
           deleteBiliManifest(stream.manifestPath);
@@ -745,6 +887,7 @@ class VideoSession extends ChangeNotifier {
         }
         await playVideoNow(next);
       }
+      _kickQualityProbe(stream, gen);
     } catch (e) {
       unawaited(disposeVideoNow(next));
       deleteBiliManifest(stream?.manifestPath);
@@ -1062,7 +1205,7 @@ class VideoSession extends ChangeNotifier {
     _stallTimer = null;
     final c = controller;
     if (c != null) {
-      c.removeListener(_observeEnded);
+      c.removeListener(_onControllerValue);
       c.removeListener(_recordProgressTick);
       _byController.remove(c);
       if (identical(_activeInlineController, c)) {
@@ -1078,17 +1221,23 @@ class VideoSession extends ChangeNotifier {
 }
 
 class _VideoBackgroundObserver extends WidgetsBindingObserver {
+  static bool get _mobile {
+    if (kIsWeb) return false;
+    final platform = defaultTargetPlatform;
+    return platform == TargetPlatform.android || platform == TargetPlatform.iOS;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
-        VideoSession._pauseAllForBackground();
+        VideoSession._pauseAllForBackground(state.name);
+      case AppLifecycleState.inactive:
+        if (_mobile) VideoSession._pauseAllForBackground(state.name);
       case AppLifecycleState.resumed:
         VideoSession._wakeAllForForeground();
-      case AppLifecycleState.inactive:
-        break;
     }
   }
 }
@@ -1407,12 +1556,17 @@ class _VideoBlockState extends State<VideoBlock>
 
   void _onSurfaceTap() {
     _focus.requestFocus();
-    if (_touchUi && !_controlsVisible) {
-      _pokeControls();
-      return;
-    }
     _pokeControls();
+    _tapChangedPlayback = !_session.hasError;
     _playOrRecover();
+  }
+
+  bool _tapChangedPlayback = false;
+
+  void _undoSurfaceTap() {
+    if (!_tapChangedPlayback) return;
+    _tapChangedPlayback = false;
+    _session.tapToggle();
   }
 
   void _playOrRecover() {
@@ -2060,6 +2214,7 @@ class _VideoBlockState extends State<VideoBlock>
                         onDoubleTap: _touchUi
                             ? _openLandscape
                             : () => unawaited(_openFullscreen()),
+                        onDoubleTapUndo: _undoSurfaceTap,
                         onMenu: (pos) => unawaited(_showMenu(pos)),
                         onInteract: _pokeControls,
                         child: VideoPlayer(c),
@@ -2088,9 +2243,6 @@ class _VideoBlockState extends State<VideoBlock>
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           onTap: _session.tapToggle,
-                          onDoubleTap: _touchUi
-                              ? _openLandscape
-                              : () => unawaited(_openFullscreen()),
                           child: _PlayGlyph(
                             size: 56,
                             replay: _session.showReplay,
@@ -2435,10 +2587,19 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _onSurfaceTap() {
     _pokeControls();
+    _tapChangedPlayback = !_session.hasError;
     if (_session.hasError) {
       unawaited(_session.recover());
       return;
     }
+    _session.tapToggle();
+  }
+
+  bool _tapChangedPlayback = false;
+
+  void _undoSurfaceTap() {
+    if (!_tapChangedPlayback) return;
+    _tapChangedPlayback = false;
     _session.tapToggle();
   }
 
@@ -2561,6 +2722,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     session: _session,
                     onTap: _onSurfaceTap,
                     onDoubleTap: _close,
+                    onDoubleTapUndo: _undoSurfaceTap,
                     onInteract: _pokeControls,
                     child: c == null
                         ? Center(
@@ -2609,7 +2771,6 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: _session.tapToggle,
-                      onDoubleTap: _close,
                       child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
                   ),
@@ -2845,15 +3006,20 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
   }
 
   void _onSurfaceTap() {
-    if (!_controlsVisible) {
-      _pokeControls();
-      return;
-    }
     _pokeControls();
+    _tapChangedPlayback = !_session.hasError;
     if (_session.hasError) {
       unawaited(_session.recover());
       return;
     }
+    _session.tapToggle();
+  }
+
+  bool _tapChangedPlayback = false;
+
+  void _undoSurfaceTap() {
+    if (!_tapChangedPlayback) return;
+    _tapChangedPlayback = false;
     _session.tapToggle();
   }
 
@@ -2921,6 +3087,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           session: _session,
                           onTap: _onSurfaceTap,
                           onDoubleTap: widget.onClose,
+                          onDoubleTapUndo: _undoSurfaceTap,
                           onInteract: _pokeControls,
                           child: c == null
                               ? const Center(
@@ -2965,7 +3132,6 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               onTap: _session.tapToggle,
-                              onDoubleTap: widget.onClose,
                               child: _PlayGlyph(
                                 size: 56,
                                 replay: _session.showReplay,
@@ -3122,6 +3288,7 @@ class VideoSpeedSurface extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
+  final VoidCallback? onDoubleTapUndo;
   final void Function(Offset globalPosition)? onMenu;
   final VoidCallback? onInteract;
   const VideoSpeedSurface({
@@ -3130,6 +3297,7 @@ class VideoSpeedSurface extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.onDoubleTap,
+    this.onDoubleTapUndo,
     this.onMenu,
     this.onInteract,
   });
@@ -3138,6 +3306,9 @@ class VideoSpeedSurface extends StatefulWidget {
   static const rewindTick = Duration(milliseconds: 200);
   static const fastSpeed = 2.0;
   static const edgeFraction = 1 / 3;
+  static const doubleTapWindow = Duration(milliseconds: 300);
+  static const doubleTapSlop = 100.0;
+  static const centerSingleZone = 112.0;
 
   @override
   State<VideoSpeedSurface> createState() => _VideoSpeedSurfaceState();
@@ -3146,6 +3317,37 @@ class VideoSpeedSurface extends StatefulWidget {
 class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
   Timer? _rewind;
   bool _fast = false;
+  DateTime? _lastTapAt;
+  Offset? _lastTapPos;
+
+  void _onTapUp(TapUpDetails d) {
+    final box = context.findRenderObject();
+    final size = box is RenderBox && box.hasSize ? box.size : Size.zero;
+    final center = size.center(Offset.zero);
+    final off = d.localPosition - center;
+    final half = VideoSpeedSurface.centerSingleZone / 2;
+    final inCenter = off.dx.abs() <= half && off.dy.abs() <= half;
+    final now = clock.now();
+    final lastAt = _lastTapAt;
+    final lastPos = _lastTapPos;
+    final doubleTap =
+        !inCenter &&
+        widget.onDoubleTap != null &&
+        lastAt != null &&
+        lastPos != null &&
+        now.difference(lastAt) <= VideoSpeedSurface.doubleTapWindow &&
+        (d.localPosition - lastPos).distance <= VideoSpeedSurface.doubleTapSlop;
+    if (doubleTap) {
+      _lastTapAt = null;
+      _lastTapPos = null;
+      widget.onDoubleTapUndo?.call();
+      widget.onDoubleTap!.call();
+      return;
+    }
+    widget.onTap();
+    _lastTapAt = inCenter ? null : now;
+    _lastTapPos = inCenter ? null : d.localPosition;
+  }
 
   @override
   void dispose() {
@@ -3202,8 +3404,7 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
     final badge = _badge;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: widget.onTap,
-      onDoubleTap: widget.onDoubleTap,
+      onTapUp: _onTapUp,
       onSecondaryTapUp: (d) => widget.onMenu?.call(d.globalPosition),
       onLongPressStart: _start,
       onLongPressEnd: (_) => _stop(),

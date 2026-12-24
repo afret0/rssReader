@@ -265,7 +265,7 @@ class VideoCache {
   }
 
   Future<String?> streamUrl(VideoCacheSpec spec) async {
-    if (!spec.big || !spec.progressive) return null;
+    if (!spec.progressive || (!spec.big && !spec.relay)) return null;
     try {
       await _cacheDir();
       return await videoPartial.streamUrl(
@@ -274,7 +274,7 @@ class VideoCache {
       );
     } catch (e) {
       debugPrint(
-        'fail, 大视频边播边缓存不可用, key: ${spec.videoKey}, err: $e',
+        'fail, 边播边缓存不可用, key: ${spec.videoKey}, err: $e',
       );
       return null;
     }

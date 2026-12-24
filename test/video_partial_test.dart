@@ -122,6 +122,42 @@ void main() {
     expect(today()['video|bilibili|preload'], [_head, 1, 0, 0, 0, 0]);
   });
 
+  test('relay small spec caches the file head before the first serve', () async {
+    final cache0 = cache();
+    final spec = VideoCacheSpec(
+      videoKey: 'douyin:small',
+      quality: 0,
+      parts: const [
+        VideoCachePart(role: videoCacheRoleMedia, urls: ['https://v.douyinvod.com/a.mp4']),
+      ],
+      sizeBytes: _total,
+      relay: true,
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+    expect(ranges, ['bytes=0-${_total - 1}']);
+    expect(
+      await videoPartial.cachedBytes(VideoCache.hashOf('douyin:small', 0)),
+      _total,
+    );
+    expect(await cache0.lookup('douyin:small', quality: 0), isNull);
+    expect(today()['video|douyin|play'], [_total, 1, 0, 0, 0, 0]);
+  });
+
+  test('small spec without relay flag gets no relay url', () async {
+    final cache0 = cache();
+    final spec = VideoCacheSpec(
+      videoKey: 'weibo:small',
+      quality: 0,
+      parts: const [
+        VideoCachePart(role: videoCacheRoleMedia, urls: ['https://f.video.weibocdn.com/a.mp4']),
+      ],
+      sizeBytes: _total,
+    );
+    expect(await cache0.streamUrl(spec), isNull);
+    expect(ranges, isEmpty);
+  });
+
   test('relay serves what is asked, reads ahead and logs watched bytes', () async {
     final cache0 = cache();
     final key = 'bilibili:BV2';

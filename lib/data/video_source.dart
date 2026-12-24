@@ -85,18 +85,33 @@ List<VideoQuality> dedupeVideoQualities(List<VideoQuality> tiers, int current) {
 class VideoStream {
   final String url;
   final Map<String, String> headers;
-  final List<VideoQuality> qualities;
+  List<VideoQuality> qualities;
   final int quality;
   final String? manifestPath;
   final VideoCacheSpec? cache;
-  const VideoStream({
+  final Future<List<VideoQuality>> Function()? qualitiesProbe;
+  VoidCallback? onQualities;
+  Future<void>? _probing;
+  VideoStream({
     required this.url,
     this.headers = const {},
     this.qualities = const [],
     this.quality = 0,
     this.manifestPath,
     this.cache,
+    this.qualitiesProbe,
   });
+
+  Future<void> probeQualities() {
+    final probe = qualitiesProbe;
+    if (probe == null) return Future.value();
+    return _probing ??= () async {
+      final tiers = await probe();
+      if (tiers.isEmpty) return;
+      qualities = tiers;
+      onQualities?.call();
+    }();
+  }
 }
 
 int? _weiboDurationMs(Map? pageInfo, Map media) {
@@ -333,6 +348,7 @@ class VideoResolver {
   static const douyinProbeGrace = Duration(milliseconds: 300);
   static const douyinTierPasses = 2;
   static const douyinTierTrakWindow = 256 * 1024;
+  final Map<String, List<VideoQuality>> _douyinTierCache = {};
   VideoResolver(this.client);
 
   Future<VideoStream> resolve(
@@ -436,14 +452,15 @@ class VideoResolver {
           'pass: $pass, cdn: ${Uri.parse(verified).host}, '
           'cost: ${sw.elapsedMilliseconds}ms, 前序失败: ${failures.join('; ')}',
         );
-        final tiers = await _douyinTiers(ref.id, lines, results, headers);
+        final cacheKey = '${ref.provider.name}:${ref.id}';
+        final known = _douyinTierCache[cacheKey];
         return VideoStream(
           url: verified,
           headers: headers,
-          qualities: tiers,
+          qualities: known ?? const [],
           quality: pick,
           cache: VideoCacheSpec(
-            videoKey: '${ref.provider.name}:${ref.id}',
+            videoKey: cacheKey,
             quality: pick,
             parts: [
               VideoCachePart(
@@ -453,7 +470,20 @@ class VideoResolver {
             ],
             headers: headers,
             sizeBytes: r.size,
+            relay: true,
           ),
+          qualitiesProbe: known != null
+              ? null
+              : () async {
+                  final tiers = await _douyinTiers(
+                    ref.id,
+                    lines,
+                    results,
+                    headers,
+                  );
+                  if (tiers.isNotEmpty) _douyinTierCache[cacheKey] = tiers;
+                  return tiers;
+                },
         );
       }
       for (var i = 0; i < lines.length; i++) {

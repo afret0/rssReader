@@ -53,7 +53,7 @@ const _ref = RssVideoRef(
   pageUrl: 'https://www.bilibili.com/video/BV1',
 );
 
-VideoStream _progressive() => const VideoStream(
+VideoStream _progressive() => VideoStream(
   url: 'https://x.example/v.mp4',
   cache: VideoCacheSpec(
     videoKey: 'bilibili:BV1',
@@ -64,7 +64,7 @@ VideoStream _progressive() => const VideoStream(
   ),
 );
 
-VideoStream _dash() => const VideoStream(
+VideoStream _dash() => VideoStream(
   url: 'https://x.example/v.m4s',
   quality: 80,
   manifestPath: '/tmp/rss_bili_test.mp4',

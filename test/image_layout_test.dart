@@ -16,6 +16,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rss_reader/data/app_db.dart';
 import 'package:rss_reader/data/image_cache_engine.dart';
+import 'package:rss_reader/data/video_cache.dart';
+import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/ui/image_fallback.dart';
 import 'package:rss_reader/ui/image_viewer.dart';
@@ -28,6 +30,26 @@ import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:video_player/video_player.dart';
+
+class _NoVideoCache extends VideoCache {
+  @override
+  Future<VideoCacheHit?> lookup(String videoKey, {int? quality}) async => null;
+
+  @override
+  void enqueue(VideoCacheSpec spec) {}
+
+  @override
+  Future<String?> streamUrl(VideoCacheSpec spec) async => null;
+
+  @override
+  Future<void> idle() async {}
+
+  @override
+  Future<int> bytes() async => 0;
+
+  @override
+  Future<void> clear() async {}
+}
 
 Future<AppStore> _store() async {
   final db = AppDb(NativeDatabase.memory());
@@ -315,6 +337,14 @@ class _FakeLauncher extends UrlLauncherPlatform {
 }
 
 void main() {
+  setUp(() {
+    videoCacheOverride = _NoVideoCache();
+  });
+
+  tearDown(() {
+    videoCacheOverride = null;
+  });
+
   testWidgets('consecutive images collapse into one carousel with counter', (
     tester,
   ) async {

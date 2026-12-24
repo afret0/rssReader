@@ -317,6 +317,16 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     );
   }
 
+  void buffering(int playerId, bool on) {
+    _streams[playerId]?.add(
+      VideoEvent(
+        eventType: on
+            ? VideoEventType.bufferingStart
+            : VideoEventType.bufferingEnd,
+      ),
+    );
+  }
+
   void complete(int playerId) {
     positions[playerId] = duration;
     _streams[playerId]?.add(VideoEvent(eventType: VideoEventType.completed));
@@ -1335,8 +1345,10 @@ void main() {
         streamUrlL: ['https://www.douyin.com/aweme/v1/play/?file_id=b'],
       );
       final stream = await resolver.resolve(ref);
+      await stream.probeQualities();
       expect(stream.quality, 0);
       expect(stream.cache!.quality, 0);
+      expect(stream.cache!.relay, isTrue);
       expect(
         stream.qualities.map((q) => '${q.id}:${q.label}'),
         ['0:1080P', '1:720P'],
@@ -1381,6 +1393,7 @@ void main() {
           streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
         ),
       );
+      await stream.probeQualities();
       expect(stream.qualities.single.label, '2160P');
       expect(ranges, hasLength(3));
       expect(ranges[0], 'bytes=0-262143');
@@ -1416,7 +1429,54 @@ void main() {
           streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
         ),
       );
+      await stream.probeQualities();
       expect(stream.qualities.single.label, '1080P');
+    });
+
+    test('douyin resolve returns before tier probing and publishes tiers later',
+        () async {
+      final gate = Completer<void>();
+      final body = mp4WithDims(1080, 1920);
+      final resolver = VideoResolver(MockClient((req) async {
+        if (req.url.path.contains('/aweme/v1/play')) {
+          return http.Response('', 302, headers: {
+            'location': 'https://cdn.example/a.mp4',
+          });
+        }
+        if (req.headers['Range'] != 'bytes=0-1') await gate.future;
+        return http.Response.bytes(body, 206);
+      }));
+      final stream = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(stream.url, 'https://cdn.example/a.mp4');
+      expect(stream.qualities, isEmpty);
+      expect(stream.qualitiesProbe, isNotNull);
+      var notified = 0;
+      stream.onQualities = () => notified++;
+      var done = false;
+      final probing = stream.probeQualities().then((_) => done = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(done, isFalse);
+      gate.complete();
+      await probing;
+      expect(stream.qualities.single.label, '1080P');
+      expect(notified, 1);
+      final again = await resolver.resolve(
+        const RssVideoRef(
+          provider: VideoProvider.douyin,
+          id: '1',
+          pageUrl: 'https://www.douyin.com/video/1',
+          streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+        ),
+      );
+      expect(again.qualities.single.label, '1080P');
+      expect(again.qualitiesProbe, isNull);
     });
 
     test('douyin audio-only lines produce no tiers but still play', () async {
@@ -1441,6 +1501,7 @@ void main() {
         ),
       );
       expect(stream.url, 'https://cdn.example/a.mp4');
+      await stream.probeQualities();
       expect(stream.qualities, isEmpty);
     });
 
@@ -1473,6 +1534,7 @@ void main() {
         ),
       );
       expect(stream.quality, 0);
+      await stream.probeQualities();
       expect(
         stream.qualities.map((q) => '${q.id}:${q.label}'),
         ['0:1080P', '2:720P', '3:720P·2'],
@@ -2399,7 +2461,7 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
-    testWidgets('second click of a fullscreen double-click does not pause', (
+    testWidgets('fullscreen double-click closes and undoes the first tap', (
       tester,
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
@@ -2411,25 +2473,26 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
       final transport = _FakeVideoWindowTransport.current!;
       expect(transport.shows, greaterThanOrEqualTo(1));
+      final rect = tester.getRect(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byType(VideoPlayer),
+        ),
+      );
+      final off = rect.centerLeft + Offset(rect.width * 0.15, 0);
       fakePlatform.pausedIds.clear();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(VideoViewerPage),
-          matching: find.byType(VideoPlayer),
-        ),
-      );
-      await tester.pump();
-      expect(fakePlatform.pausedIds, isNot(contains(2)));
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tap(
-        find.descendant(
-          of: find.byType(VideoViewerPage),
-          matching: find.byType(VideoPlayer),
-        ),
-      );
+      await tester.tapAt(off);
       await tester.pump();
       expect(fakePlatform.pausedIds, contains(2));
-      await tester.pump(const Duration(milliseconds: 50));
+      fakePlatform.playedIds.clear();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(off);
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(2));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(VideoViewerPage), findsNothing);
       videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });
@@ -4844,7 +4907,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('touch tap reveals hidden controls without pausing', (
+    testWidgets('touch tap toggles playback and reveals hidden controls', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -4873,13 +4936,139 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
       expect(find.byIcon(Icons.screen_rotation), findsOneWidget);
-      expect(fakePlatform.pausedIds, isEmpty);
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.playedIds.clear();
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 350));
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('surface tap pauses at once, no double-tap wait', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final off = rect.centerLeft + Offset(rect.width * 0.15, 0);
+      fakePlatform.pausedIds.clear();
+      await tester.tapAt(off);
+      await tester.pump();
       expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('double tap off center opens fullscreen and undoes the tap', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final off = rect.centerLeft + Offset(rect.width * 0.15, 0);
+      fakePlatform.pausedIds.clear();
+      await tester.tapAt(off);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.playedIds.clear();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(off);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(_FakeVideoWindowTransport.current!.opened, hasLength(1));
+      videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 200));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('center taps stay single-only, two taps toggle twice', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      final center = tester.getRect(find.byType(VideoPlayer)).center;
+      fakePlatform.pausedIds.clear();
+      await tester.tapAt(center);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.playedIds.clear();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(_FakeVideoWindowTransport.current, isNull);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -4959,23 +5148,26 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byType(VideoLandscapeOverlay), findsNothing);
-      final center = tester.getCenter(find.byType(VideoPlayer));
-      await tester.tapAt(center);
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final off = rect.centerLeft + Offset(rect.width * 0.15, 0);
+      await tester.tapAt(off);
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.tapAt(center);
+      await tester.tapAt(off);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(VideoLandscapeOverlay), findsOneWidget);
       expect(find.byType(VideoViewerPage), findsNothing);
-      final overlayCenter = tester.getCenter(
+      final overlayRect = tester.getRect(
         find.descendant(
           of: find.byType(VideoLandscapeOverlay),
           matching: find.byType(VideoPlayer),
         ),
       );
-      await tester.tapAt(overlayCenter);
+      final overlayOff =
+          overlayRect.centerLeft + Offset(overlayRect.width * 0.15, 0);
+      await tester.tapAt(overlayOff);
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.tapAt(overlayCenter);
+      await tester.tapAt(overlayOff);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(VideoLandscapeOverlay), findsNothing);
@@ -4991,10 +5183,11 @@ void main() {
       tester,
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
-      final center = tester.getCenter(find.byType(VideoPlayer));
-      await tester.tapAt(center);
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final off = rect.centerLeft + Offset(rect.width * 0.15, 0);
+      await tester.tapAt(off);
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.tapAt(center);
+      await tester.tapAt(off);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       expect(videoWindowHost.isOpen, isTrue);
@@ -5021,12 +5214,13 @@ void main() {
   };
       final page = find.byType(VideoViewerPage);
       expect(page, findsOneWidget);
-      final pageCenter = tester.getCenter(
+      final pageRect = tester.getRect(
         find.descendant(of: page, matching: find.byType(VideoPlayer)),
       );
-      await tester.tapAt(pageCenter);
+      final pageOff = pageRect.centerLeft + Offset(pageRect.width * 0.15, 0);
+      await tester.tapAt(pageOff);
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.tapAt(pageCenter);
+      await tester.tapAt(pageOff);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pump(const Duration(seconds: 2));
@@ -7269,7 +7463,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('play waits for a small demuxer buffer before starting', (
+    testWidgets('play waits for a three second demuxer buffer before starting', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -7277,6 +7471,7 @@ void main() {
       VideoPlayerPlatform.instance = fakePlatform;
       var buffered = 0.1;
       videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
       final store = await seedStore(
         MockClient((req) async => _json(_weiboOk)),
         _weiboHtml,
@@ -7296,16 +7491,180 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
       expect(fakePlatform.playedIds, isEmpty);
       buffered = 1.0;
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fakePlatform.playedIds, isEmpty);
+      buffered = 3.0;
       await tester.pump(const Duration(milliseconds: 60));
       await tester.pump();
       expect(fakePlatform.playedIds, isNotEmpty);
       videoBufferedOverride = null;
-      store.dispose();
-      await tester.pump(const Duration(milliseconds: 20));
-      await store.db.close();
-      await fakePlatform.closeAll();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('start buffer wait caps out and plays anyway', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      videoBufferedOverride = (_) async => 0.1;
+      addTearDown(() => videoBufferedOverride = null);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
       await tester.pump();
-      debugDefaultTargetPlatformOverride = null;
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(fakePlatform.playedIds, isNotEmpty);
+      videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('slow link doubles the start buffer target', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 20);
+      VideoPlayerPlatform.instance = fakePlatform;
+      var buffered = 0.0;
+      videoBufferedOverride = (_) async => buffered;
+      videoCacheSpeedOverride = (_) async => 100000;
+      addTearDown(() {
+        videoBufferedOverride = null;
+        videoCacheSpeedOverride = null;
+      });
+      final store = await seedStore(
+        MockClient((req) async => http.Response.bytes(
+          [0, 0],
+          206,
+          headers: {'content-range': 'bytes 0-1/4000000'},
+        )),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      buffered = 3.0;
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(fakePlatform.playedIds, isEmpty);
+      buffered = 6.0;
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(fakePlatform.playedIds, isNotEmpty);
+      videoBufferedOverride = null;
+      videoCacheSpeedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('douyin plays through the relay without a competing download', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final fakeCache = videoCacheOverride as _FakeVideoCache;
+      fakeCache.streamUrlOverride = (spec) =>
+          spec.relay ? 'http://127.0.0.1:9/vc/t/${spec.videoKey}' : null;
+      final store = await seedStore(
+        MockClient((req) async => http.Response.bytes(
+          [0, 0],
+          206,
+          headers: {'content-range': 'bytes 0-1/4000000'},
+        )),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        contains('http://127.0.0.1:9/vc/t/douyin:111'),
+      );
+      expect(fakeCache.enqueued, isEmpty);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('mid-play underrun resumes once the buffer refills', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.createdSources.clear();
+      final playsBefore = fakePlatform.playedIds.length;
+      var buffered = 0.2;
+      videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
+      fakePlatform.buffering(1, true);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(fakePlatform.playedIds.length, playsBefore);
+      buffered = 3.0;
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(fakePlatform.playedIds.length, playsBefore + 1);
+      expect(fakePlatform.createdSources, isEmpty);
+      fakePlatform.buffering(1, false);
+      await tester.pump();
+      videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('stall watchdog counts buffer growth as progress', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 150));
+      fakePlatform.createdSources.clear();
+      var buffered = 1.0;
+      videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
+      for (var i = 0; i < 14; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      buffered = 5.0;
+      for (var i = 0; i < 2; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      for (var i = 0; i < 16; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
     });
 
     testWidgets('long volume drag keeps controls visible past auto-hide', (
@@ -7810,6 +8169,49 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.playedIds, isEmpty);
+
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('android pauses on inactive and resumes on foreground', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+
+      fakePlatform.pausedIds.clear();
+      fakePlatform.playedIds.clear();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
 
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

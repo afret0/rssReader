@@ -72,6 +72,7 @@ class VideoCacheSpec {
   final int? sizeBytes;
   final String trigger;
   final bool allowMetered;
+  final bool relay;
   const VideoCacheSpec({
     required this.videoKey,
     required this.quality,
@@ -82,6 +83,7 @@ class VideoCacheSpec {
     this.durationMs,
     this.sizeBytes,
     this.trigger = 'play',
+    this.relay = false,
     this.allowMetered = false,
   });
 
@@ -96,6 +98,7 @@ class VideoCacheSpec {
     sizeBytes: sizeBytes,
     trigger: value,
     allowMetered: allowMetered ?? this.allowMetered,
+    relay: relay,
   );
 
   bool get big =>

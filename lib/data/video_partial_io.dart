@@ -46,6 +46,8 @@ class VideoPartialCache {
   static const upstreamTimeout = Duration(seconds: 20);
   static const rangeAttempts = 3;
   static const rangeRetryGap = Duration(milliseconds: 250);
+  static const indexPrefetchBytes = 256 * 1024;
+  static const indexPrefetchTimeout = Duration(seconds: 3);
 
   http.Client? _client;
   http.Client? _own;
@@ -335,6 +337,27 @@ class VideoPartialCache {
       await _serial(e, () async {
         e.total = await _probeTotal(e);
       });
+    }
+    if (spec.relay && !spec.big) {
+      final end = min(indexPrefetchBytes, e.total) - 1;
+      if (!_covers(e, 0, end)) {
+        final sw = Stopwatch()..start();
+        try {
+          await _serial(
+            e,
+            () => _ensureRange(e, 0, end),
+          ).timeout(indexPrefetchTimeout);
+          debugPrint(
+            'done, 起播前缓存文件头, key: ${spec.videoKey}, head: ${end + 1}, '
+            'cost: ${sw.elapsedMilliseconds}ms',
+          );
+        } catch (err) {
+          debugPrint(
+            'skip, 起播前缓存文件头未完成先播, key: ${spec.videoKey}, '
+            'head: ${end + 1}, cost: ${sw.elapsedMilliseconds}ms, err: $err',
+          );
+        }
+      }
     }
     return 'http://127.0.0.1:$port/vc/$_token/$hash';
   }

@@ -75,6 +75,17 @@ Future<double> videoBufferedSeconds(VideoPlayerController controller) {
   return platformVideoBufferedSeconds(controller);
 }
 
+typedef VideoCacheSpeedReader =
+    Future<double> Function(VideoPlayerController controller);
+
+VideoCacheSpeedReader? videoCacheSpeedOverride;
+
+Future<double> videoCacheSpeed(VideoPlayerController controller) {
+  final override = videoCacheSpeedOverride;
+  if (override != null) return override(controller);
+  return platformVideoCacheSpeed(controller);
+}
+
 typedef VideoFirstFrameWaiter =
     Future<void> Function(VideoPlayerController controller);
 
