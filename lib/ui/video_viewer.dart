@@ -47,6 +47,10 @@ String _fmtVideoTime(Duration d) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
+bool get _isTouchUi =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
 class VideoSession extends ChangeNotifier {
   final AppStore store;
   final RssVideoRef ref;
@@ -1633,7 +1637,7 @@ class _VideoBlockState extends State<VideoBlock>
             (c != null && c.value.isInitialized && c.value.aspectRatio > 0)
             ? c.value.aspectRatio
             : null;
-        final target = videoAspect ?? posterAspect ?? 16 / 9;
+        final target = videoAspect ?? _session.lastAspect ?? posterAspect ?? 16 / 9;
         if (store.videoAutoplay || store.videoPreload) _queueMediaCheck();
         return TweenAnimationBuilder<double>(
           tween: Tween<double>(end: target),
@@ -1828,7 +1832,7 @@ class _VideoBlockState extends State<VideoBlock>
         final posterAspect = (posterN != null && posterN.height > 0)
             ? posterN.width / posterN.height
             : null;
-        final videoAspect = c.value.aspectRatio > 0
+        final videoAspect = (c.value.isInitialized && c.value.aspectRatio > 0)
             ? c.value.aspectRatio
             : (_session.lastAspect ?? posterAspect ?? 16 / 9);
         final width = stored ?? constraints.maxWidth;
@@ -1868,6 +1872,7 @@ class _VideoBlockState extends State<VideoBlock>
                       child: VideoSpeedSurface(
                         session: _session,
                         onTap: _onSurfaceTap,
+                        onDoubleTap: _touchUi ? _openLandscape : null,
                         onMenu: (pos) => unawaited(_showMenu(pos)),
                         onInteract: _pokeControls,
                         child: VideoPlayer(c),
@@ -1895,6 +1900,7 @@ class _VideoBlockState extends State<VideoBlock>
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           onTap: () => _session.togglePlay(),
+                          onDoubleTap: _touchUi ? _openLandscape : null,
                           child: _PlayGlyph(
                             size: 56,
                             replay: _session.showReplay,
@@ -2361,6 +2367,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   child: VideoSpeedSurface(
                     session: _session,
                     onTap: _onSurfaceTap,
+                    onDoubleTap: _isTouchUi ? _close : null,
                     onInteract: _pokeControls,
                     child: c == null
                         ? Center(
@@ -2409,6 +2416,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _session.togglePlay(),
+                      onDoubleTap: _isTouchUi ? _close : null,
                       child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
                   ),
@@ -2719,6 +2727,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                         child: VideoSpeedSurface(
                           session: _session,
                           onTap: _onSurfaceTap,
+                          onDoubleTap: widget.onClose,
                           onInteract: _pokeControls,
                           child: c == null
                               ? const Center(
@@ -2763,6 +2772,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
                               onTap: () => _session.togglePlay(),
+                              onDoubleTap: widget.onClose,
                               child: _PlayGlyph(
                                 size: 56,
                                 replay: _session.showReplay,
@@ -2918,6 +2928,7 @@ class VideoSpeedSurface extends StatefulWidget {
   final VideoSession session;
   final Widget child;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
   final void Function(Offset globalPosition)? onMenu;
   final VoidCallback? onInteract;
   const VideoSpeedSurface({
@@ -2925,6 +2936,7 @@ class VideoSpeedSurface extends StatefulWidget {
     required this.session,
     required this.child,
     required this.onTap,
+    this.onDoubleTap,
     this.onMenu,
     this.onInteract,
   });
@@ -2998,6 +3010,7 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
+      onDoubleTap: widget.onDoubleTap,
       onSecondaryTapUp: (d) => widget.onMenu?.call(d.globalPosition),
       onLongPressStart: _start,
       onLongPressEnd: (_) => _stop(),

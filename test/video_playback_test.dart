@@ -4391,10 +4391,12 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.byIcon(Icons.screen_rotation), findsOneWidget);
       expect(fakePlatform.pausedIds, isEmpty);
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
@@ -4444,6 +4446,56 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
+      expect(find.byType(VideoLandscapeOverlay), findsNothing);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('double-tap toggles landscape overlay on touch', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(VideoLandscapeOverlay), findsNothing);
+      final center = tester.getCenter(find.byType(VideoPlayer));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(VideoLandscapeOverlay), findsOneWidget);
+      expect(find.byType(VideoViewerPage), findsNothing);
+      final overlayCenter = tester.getCenter(
+        find.descendant(
+          of: find.byType(VideoLandscapeOverlay),
+          matching: find.byType(VideoPlayer),
+        ),
+      );
+      await tester.tapAt(overlayCenter);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(overlayCenter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.byType(VideoLandscapeOverlay), findsNothing);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));

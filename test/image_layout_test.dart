@@ -2240,6 +2240,67 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('video box keeps its aspect when playback errors mid-video', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(
+      db,
+      httpClient: MockClient(
+        (req) async => http.Response.bytes(
+          [],
+          206,
+          headers: {'content-range': 'bytes 0-1/1000'},
+        ),
+      ),
+    );
+    await store.init();
+    store.videoPreload = false;
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/err.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/err.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.play_arrow).first);
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    fake.position = const Duration(seconds: 1);
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 300));
+    final before = tester.getSize(find.byType(VideoPlayer));
+    expect(before.width / before.height, closeTo(9 / 16, 0.05));
+    tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller.value =
+        const VideoPlayerValue.erroneous('cdn 403');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 400));
+    final after = tester.getSize(find.byType(VideoPlayer));
+    expect(after.height, closeTo(before.height, 0.5));
+    expect(after.width, closeTo(before.width, 0.5));
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('carousel edge swipe flips article only on a fresh gesture', (
     tester,
   ) async {
