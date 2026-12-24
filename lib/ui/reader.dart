@@ -2865,6 +2865,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
 
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
+  final Map<int, double> _videoAspect = {};
   int _index = 0;
   bool _hover = false;
   DateTime? _lastWheelTs;
@@ -2989,12 +2990,17 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   }
 
   double _displayHeight(int i, double width) {
-    final n = _natural[i];
-    if (n == null || n.height <= 0 || n.width <= 0) return 120;
-    final aspect = n.width / n.height;
+    final aspect = _videoAspect[i] ?? _posterAspect(i);
+    if (aspect == null) return 120;
     final capW = widget.capHeight * aspect;
     final targetW = capW < width ? capW : width;
     return targetW / aspect;
+  }
+
+  double? _posterAspect(int i) {
+    final n = _natural[i];
+    if (n == null || n.height <= 0 || n.width <= 0) return null;
+    return n.width / n.height;
   }
 
   @override
@@ -3013,8 +3019,15 @@ class _VideoCarouselState extends State<_VideoCarousel> {
             MouseRegion(
               onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
-              child: SizedBox(
-                height: bandH,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: bandH),
+                duration: videoAspectAnim,
+                curve: Curves.easeInOutCubic,
+                builder: (context, animH, child) => SizedBox(
+                  key: const ValueKey('video-carousel-band'),
+                  height: animH,
+                  child: child,
+                ),
                 child: Listener(
                   onPointerSignal: _onWheel,
                   onPointerPanZoomStart: markReaderPointerConsumed,
@@ -3068,6 +3081,12 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                         old.width != s.width ||
                                         old.height != s.height) {
                                       setState(() => _natural[i] = s);
+                                    }
+                                  },
+                                  onAspect: (a) {
+                                    if (!mounted) return;
+                                    if (_videoAspect[i] != a) {
+                                      setState(() => _videoAspect[i] = a);
                                     }
                                   },
                                 ),

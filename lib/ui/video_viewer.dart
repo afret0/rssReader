@@ -33,6 +33,8 @@ const videoShortLoopMax = Duration(seconds: 15);
 const videoStartBufferMinSeconds = 0.5;
 const videoStartBufferWaitCap = Duration(milliseconds: 1500);
 const videoStartBufferPoll = Duration(milliseconds: 50);
+const videoAspectAnim = Duration(milliseconds: 350);
+const videoPosterFadeAnim = Duration(milliseconds: 220);
 
 VideoPlayerController? _activeInlineController;
 
@@ -970,6 +972,7 @@ class VideoBlock extends StatefulWidget {
   final String author;
   final int feedServerId;
   final void Function(Size size)? onNatural;
+  final void Function(double aspect)? onAspect;
   const VideoBlock({
     super.key,
     required this.store,
@@ -980,6 +983,7 @@ class VideoBlock extends StatefulWidget {
     this.author = '',
     this.feedServerId = 0,
     this.onNatural,
+    this.onAspect,
   });
 
   @override
@@ -997,6 +1001,9 @@ class _VideoBlockState extends State<VideoBlock>
   Size? _posterNatural;
   String? _biliCover;
   bool _firstFrameSeen = false;
+  bool _posterFading = false;
+  bool _posterFadeDone = false;
+  double? _reportedAspect;
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
@@ -1066,7 +1073,10 @@ class _VideoBlockState extends State<VideoBlock>
         store.httpClient,
       ).bilibiliCover(ref.id));
       if (!mounted || url.isEmpty) return;
-      setState(() => _biliCover = url);
+      setState(() {
+        _biliCover = url;
+        _reportedAspect = null;
+      });
     } catch (e) {
       _biliCoverFetches.remove(key);
       debugPrint('skip, b站封面获取失败保持小条, id: ${ref.id}, err: $e');
@@ -1076,7 +1086,10 @@ class _VideoBlockState extends State<VideoBlock>
   @override
   void didUpdateWidget(VideoBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.ref.posterUrl != widget.ref.posterUrl) _posterNatural = null;
+    if (oldWidget.ref.posterUrl != widget.ref.posterUrl) {
+      _posterNatural = null;
+      _reportedAspect = null;
+    }
     if (oldWidget.active && !widget.active) {
       _silenceIfAudible();
     } else if (!oldWidget.active && widget.active) {
@@ -1149,6 +1162,8 @@ class _VideoBlockState extends State<VideoBlock>
       _listened = c;
       c?.addListener(_onTick);
       _firstFrameSeen = false;
+      _posterFading = false;
+      _posterFadeDone = false;
     }
     setState(() {});
   }
@@ -1225,7 +1240,11 @@ class _VideoBlockState extends State<VideoBlock>
     if (c == null || !c.value.isInitialized) return;
     if (c.value.position > Duration.zero) {
       _session.lastPosition = c.value.position;
-      _firstFrameSeen = true;
+      if (!_firstFrameSeen) {
+        _firstFrameSeen = true;
+        _posterFading = true;
+        _posterFadeDone = false;
+      }
     }
     if (c.value.duration > Duration.zero) {
       _session.lastDuration = c.value.duration;
@@ -1637,11 +1656,13 @@ class _VideoBlockState extends State<VideoBlock>
             (c != null && c.value.isInitialized && c.value.aspectRatio > 0)
             ? c.value.aspectRatio
             : null;
-        final target = videoAspect ?? _session.lastAspect ?? posterAspect ?? 16 / 9;
+        final target =
+            videoAspect ?? _session.lastAspect ?? posterAspect ?? 16 / 9;
         if (store.videoAutoplay || store.videoPreload) _queueMediaCheck();
+        _queueAspectReport(target);
         return TweenAnimationBuilder<double>(
           tween: Tween<double>(end: target),
-          duration: const Duration(milliseconds: 250),
+          duration: videoAspectAnim,
           curve: Curves.easeInOutCubic,
           builder: (context, aspect, _) {
             final hi = math.min(constraints.maxWidth, widget.capHeight * aspect);
@@ -1658,6 +1679,16 @@ class _VideoBlockState extends State<VideoBlock>
         );
       },
     );
+  }
+
+  void _queueAspectReport(double target) {
+    final cb = widget.onAspect;
+    if (cb == null || target == _reportedAspect) return;
+    _reportedAspect = target;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) cb(target);
+    });
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   Widget _card(double? width, double aspect) {
@@ -1728,14 +1759,17 @@ class _VideoBlockState extends State<VideoBlock>
             builder: (context, constraints) {
               final avail = stored ?? constraints.maxWidth;
               final natural = _posterNatural;
-              final aspect = natural == null || natural.height <= 0
+              final naturalAspect = (natural == null || natural.height <= 0)
                   ? null
                   : natural.width / natural.height;
-              final width = aspect == null
-                  ? avail
-                  : math.min(avail, widget.capHeight * aspect);
-              final height = aspect == null ? 120.0 : width / aspect;
-              return Center(
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: naturalAspect ?? avail / 120),
+                duration: videoAspectAnim,
+                curve: Curves.easeInOutCubic,
+                builder: (context, aspect, _) {
+                  final width = math.min(avail, widget.capHeight * aspect);
+                  final height = natural == null ? 120.0 : width / aspect;
+                  return Center(
                 child: ClipRRect(
                   borderRadius: RssRadius.field,
                   child: SizedBox(
@@ -1819,6 +1853,8 @@ class _VideoBlockState extends State<VideoBlock>
                     ),
                   ),
                 ),
+                  );
+                },
               );
             },
           );
@@ -1844,14 +1880,24 @@ class _VideoBlockState extends State<VideoBlock>
         final cacheW =
             (width * MediaQuery.devicePixelRatioOf(context)).ceil();
         Widget posterLayer() => Positioned.fill(
-          child: IgnorePointer(
-            child: RssFallbackImage(
-              url: posterUrl,
-              tier: RssImageTier.display,
-              cacheWidth: cacheW,
-              width: width,
-              height: height,
-              fit: BoxFit.cover,
+          key: const ValueKey('video-poster-layer'),
+          child: AnimatedOpacity(
+            opacity: _posterFading ? 0.0 : 1.0,
+            duration: videoPosterFadeAnim,
+            curve: Curves.easeOut,
+            onEnd: () {
+              if (!mounted || !_posterFading) return;
+              setState(() => _posterFadeDone = true);
+            },
+            child: IgnorePointer(
+              child: RssFallbackImage(
+                url: posterUrl,
+                tier: RssImageTier.display,
+                cacheWidth: cacheW,
+                width: width,
+                height: height,
+                fit: BoxFit.cover,
+              ),
             ),
           ),
         );
@@ -1878,7 +1924,8 @@ class _VideoBlockState extends State<VideoBlock>
                         child: VideoPlayer(c),
                       ),
                     ),
-                    if (!_firstFrameSeen &&
+                    if ((!_firstFrameSeen ||
+                            (_posterFading && !_posterFadeDone)) &&
                         (!c.value.hasError || _session.starting) &&
                         posterUrl.isNotEmpty)
                       posterLayer(),

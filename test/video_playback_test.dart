@@ -7249,8 +7249,9 @@ void main() {
       await tester.pump();
       await tester.pump();
       await fakePlatform.seekTo(1, const Duration(seconds: 1));
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pump();
+      for (var i = 0; i < 20 && poster.evaluate().isNotEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       expect(poster, findsNothing);
       expect(find.byType(ImageFiltered), findsNothing);
 

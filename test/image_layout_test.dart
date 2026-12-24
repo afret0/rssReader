@@ -2155,6 +2155,7 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     final image = find.descendant(
       of: find.byType(VideoBlock),
       matching: find.byType(RssFallbackImage),
@@ -2205,6 +2206,7 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     final card = find.descendant(
       of: find.byType(VideoBlock),
       matching: find.byType(RssFallbackImage),
@@ -2295,6 +2297,195 @@ void main() {
     final after = tester.getSize(find.byType(VideoPlayer));
     expect(after.height, closeTo(before.height, 0.5));
     expect(after.width, closeTo(before.width, 0.5));
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('poster landing tweens from placeholder to poster aspect', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final store = await _store();
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/land.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/land.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    final card = find.descendant(
+      of: find.byType(VideoBlock),
+      matching: find.byType(RssFallbackImage),
+    );
+    expect(tester.getSize(card.first).height, closeTo(120, 1));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    double? mid;
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      final h = tester.getSize(card.first).height;
+      if (h > 121) {
+        mid = h;
+        break;
+      }
+    }
+    expect(mid, isNotNull);
+    expect(mid, lessThan(180));
+    await tester.pump(const Duration(milliseconds: 400));
+    final settled = tester.getSize(card.first);
+    expect(settled.width / settled.height, closeTo(4, 0.05));
+    expect(settled.height, greaterThan(mid! + 20));
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('first frame crossfades the poster out instead of popping', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final store = AppStore(
+      AppDb(NativeDatabase.memory()),
+      httpClient: MockClient(
+        (req) async => http.Response.bytes(
+          [],
+          206,
+          headers: {'content-range': 'bytes 0-1/1000'},
+        ),
+      ),
+    );
+    await store.init();
+    store.videoPreload = false;
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/fade.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/fade.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    final poster = find.descendant(
+      of: find.byType(VideoBlock),
+      matching: find.byType(RssFallbackImage),
+    );
+    expect(poster, findsOneWidget);
+    await tester.tap(find.byIcon(Icons.play_arrow).first);
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    fake.position = const Duration(seconds: 1);
+    double? midOpacity;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      final fades = find.descendant(
+        of: find.byType(VideoBlock),
+        matching: find.byType(FadeTransition),
+      );
+      if (fades.evaluate().isNotEmpty) {
+        final o = tester.widget<FadeTransition>(fades.first).opacity.value;
+        if (o > 0.05 && o < 0.95) {
+          midOpacity = o;
+          break;
+        }
+      }
+    }
+    expect(midOpacity, isNotNull);
+    expect(poster, findsOneWidget);
+    for (var i = 0; i < 20 && poster.evaluate().isNotEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(poster, findsNothing);
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('carousel band height follows the video aspect', (tester) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final store = AppStore(
+      AppDb(NativeDatabase.memory()),
+      httpClient: MockClient(
+        (req) async => http.Response.bytes(
+          [],
+          206,
+          headers: {'content-range': 'bytes 0-1/1000'},
+        ),
+      ),
+    );
+    await store.init();
+    store.videoPreload = false;
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/c1.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v1"></source>'
+      '</video>'
+      '<video controls poster="https://x.example/c2.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v2"></source>'
+      '</video>',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/c1.png');
+    await _warm(tester, 'https://x.example/c2.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    final band = find.byKey(const ValueKey('video-carousel-band'));
+    expect(band, findsOneWidget);
+    final before = tester.getSize(band).height;
+    expect(before, greaterThan(121));
+    await tester.tap(find.byIcon(Icons.play_arrow).first);
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    double? mid;
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      final h = tester.getSize(band).height;
+      if (h > before + 5) {
+        mid = h;
+        break;
+      }
+    }
+    expect(mid, isNotNull);
+    for (var i = 0; i < 25; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    final after = tester.getSize(band).height;
+    expect(after, greaterThan(mid! + 20));
+    expect(after, closeTo(tester.getSize(find.byType(VideoPlayer)).height, 1));
     await _teardown(tester, store);
     await fake.closeAll();
     await tester.pump();
