@@ -88,6 +88,27 @@ class _WindowStore extends AppStore {
   }
 
   @override
+  Future<void> rememberVideoProgress(
+    String videoKey, {
+    required int positionMs,
+    required int durationMs,
+  }) async {
+    await videoWindowCall('progress', {
+      'key': videoKey,
+      'p': positionMs,
+      'd': durationMs,
+    });
+  }
+
+  @override
+  Future<void> resetVideoProgress(
+    String videoKey, {
+    required int durationMs,
+  }) async {
+    await videoWindowCall('progress-reset', {'key': videoKey, 'd': durationMs});
+  }
+
+  @override
   Future<void> markVideoGone(String videoKey) async {
     videoGone.add(videoKey);
     await videoWindowCall('gone', {'key': videoKey});

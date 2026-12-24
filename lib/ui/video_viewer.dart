@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import '../data/bili_manifest.dart';
 import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
+import '../data/video_progress_sync.dart';
 import '../data/video_source.dart';
 import '../state/app_store.dart';
 import '../video_gain.dart';
@@ -75,6 +76,13 @@ class VideoSession extends ChangeNotifier {
   double _speed = 1.0;
   bool _playingIntent = false;
   int _gen = 0;
+  int _progressWriteAt = 0;
+  bool _resumeChecked = false;
+  bool _playedOnce = false;
+
+  static const progressWriteGapMs = 5000;
+
+  String get _videoKey => '${ref.provider.name}:${ref.id}';
 
   static final Map<VideoPlayerController, VideoSession> _byController = {};
   static final Set<VideoSession> _sessions = {};
@@ -95,6 +103,7 @@ class VideoSession extends ChangeNotifier {
   static void _pauseAllForBackground() {
     for (final s in _sessions.toList()) {
       s._cancelFrameRepaint();
+      s._flushProgress();
       final c = s.controller;
       if (c == null || !s.mayBeAudible) continue;
       s.autoPaused = true;
@@ -215,7 +224,47 @@ class VideoSession extends ChangeNotifier {
     }
     if (ended) return;
     ended = true;
+    unawaited(
+      store.resetVideoProgress(
+        _videoKey,
+        durationMs: c.value.duration.inMilliseconds,
+      ),
+    );
     notifyListeners();
+  }
+
+  Duration _resumeStart(Duration requested) {
+    if (_resumeChecked) return requested;
+    _resumeChecked = true;
+    if (requested > Duration.zero) return requested;
+    final ms = store.videoResumePositionMs(_videoKey);
+    if (ms == null || ms <= 0) return requested;
+    debugPrint('done, 视频续播定位, key: $_videoKey, position: ${ms}ms');
+    return Duration(milliseconds: ms);
+  }
+
+  void _recordProgressTick() {
+    if (_released || !displayPlaying || starting || switching || preloading) {
+      return;
+    }
+    _playedOnce = true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _progressWriteAt < progressWriteGapMs) return;
+    _flushProgress();
+  }
+
+  void _flushProgress() {
+    if (_released || ended || !_playedOnce) return;
+    final c = controller;
+    if (c == null || !c.value.isInitialized || c.value.hasError) return;
+    final d = c.value.duration.inMilliseconds;
+    if (d <= VideoProgressSync.localMinDurationMs) return;
+    final p = c.value.position.inMilliseconds;
+    if (p <= 0 || p >= d) return;
+    _progressWriteAt = DateTime.now().millisecondsSinceEpoch;
+    unawaited(
+      store.rememberVideoProgress(_videoKey, positionMs: p, durationMs: d),
+    );
   }
 
   Future<void> _loopFromZero(VideoPlayerController c) async {
@@ -581,6 +630,7 @@ class VideoSession extends ChangeNotifier {
     bool surfaceFailure = true,
   }) async {
     if (_released) return;
+    startAt = _resumeStart(startAt);
     final gen = ++_gen;
     VideoPlayerController? next;
     VideoStream? stream;
@@ -619,11 +669,13 @@ class VideoSession extends ChangeNotifier {
       final old = controller;
       final oldManifest = this.stream?.manifestPath;
       old?.removeListener(_observeEnded);
+      old?.removeListener(_recordProgressTick);
       controller = next;
       ended = false;
       _loopApplied = null;
       _loopRestarted = false;
       next.addListener(_observeEnded);
+      next.addListener(_recordProgressTick);
       syncShortLoop();
       _byController[next] = this;
       this.stream = stream;
@@ -699,6 +751,7 @@ class VideoSession extends ChangeNotifier {
     if (displayPlaying) {
       _playingIntent = false;
       userPaused = true;
+      _flushProgress();
       notifyListeners();
       unawaited(pauseVideoNow(c));
     } else {
@@ -924,6 +977,7 @@ class VideoSession extends ChangeNotifier {
 
   void release() {
     if (_released) return;
+    _flushProgress();
     _released = true;
     cancelVolumeFade();
     _gen++;
@@ -934,6 +988,7 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c != null) {
       c.removeListener(_observeEnded);
+      c.removeListener(_recordProgressTick);
       _byController.remove(c);
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;

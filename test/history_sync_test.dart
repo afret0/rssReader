@@ -12,6 +12,7 @@ import 'package:rss_reader/data/credential_sync.dart';
 import 'package:rss_reader/data/filter_sync.dart';
 import 'package:rss_reader/data/sync_client.dart';
 import 'package:rss_reader/data/sync_engine.dart';
+import 'package:rss_reader/data/video_progress_sync.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/history_sync_state.dart';
 import 'package:rss_reader/video_gain.dart';
@@ -1472,4 +1473,251 @@ void main() {
     state.dispose();
     await db.close();
   });
+
+  Future<AppDb> progDb(Map<String, VideoProgressEntry> entries) async {
+    final db = await newDb();
+    if (entries.isNotEmpty) {
+      await db.writeSetting(
+        VideoProgressSync.progressKey,
+        VideoProgressSync.encodeEntries(entries),
+      );
+    }
+    return db;
+  }
+
+  Map<String, dynamic> progRegister(FakeBucket bucket) =>
+      jsonDecode(
+        bucket.objects['$syncRootDirName/${VideoProgressSync.objectName}']!,
+      ) as Map<String, dynamic>;
+
+  void putRemoteProgress(
+    FakeBucket bucket,
+    Map<String, VideoProgressEntry> entries,
+  ) {
+    bucket.objects['$syncRootDirName/${VideoProgressSync.objectName}'] =
+        jsonEncode({
+      'v': 1,
+      'a': {for (final e in entries.entries) e.key: e.value.toJson()},
+      'device': 'dev-b',
+    });
+  }
+
+  const longMs = 11 * 60 * 1000;
+  const midMs = 5 * 60 * 1000;
+
+  test('video progress sync: long videos upload, mid ones stay local',
+      () async {
+    final db = await progDb({
+      'weibo:long': VideoProgressEntry(60000, longMs, now - 1000),
+      'weibo:mid': VideoProgressEntry(30000, midMs, now - 1000),
+    });
+    final bucket = FakeBucket();
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((progRegister(bucket)['a'] as Map).keys, ['weibo:long']);
+    final local = VideoProgressSync.decodeEntries(
+      await db.readSetting(VideoProgressSync.progressKey),
+    );
+    expect(local.keys.toSet(), {'weibo:long', 'weibo:mid'});
+    await db.close();
+  });
+
+  test('video progress sync: remote applies with callback', () async {
+    final db = await progDb({});
+    final bucket = FakeBucket();
+    putRemoteProgress(bucket, {
+      'weibo:long': VideoProgressEntry(120000, longMs, now),
+    });
+    Map<String, VideoProgressEntry>? applied;
+    await VideoProgressSync(db, onApplied: (e) async => applied = e)
+        .sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(applied, isNotNull);
+    expect(applied!['weibo:long']!.positionMs, 120000);
+    final local = VideoProgressSync.decodeEntries(
+      await db.readSetting(VideoProgressSync.progressKey),
+    );
+    expect(local['weibo:long']!.positionMs, 120000);
+    await db.close();
+  });
+
+  test('video progress sync: newer local wins and uploads', () async {
+    final db = await progDb({
+      'weibo:long': VideoProgressEntry(90000, longMs, now - 1000),
+    });
+    final bucket = FakeBucket();
+    putRemoteProgress(bucket, {
+      'weibo:long': VideoProgressEntry(10000, longMs, now - 5000),
+    });
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((progRegister(bucket)['a'] as Map)['weibo:long'], {
+      'p': 90000,
+      'd': longMs,
+      't': now - 1000,
+    });
+    await db.close();
+  });
+
+  test('video progress sync: same-ms tie breaks lexicographically', () async {
+    final db = await progDb({
+      'weibo:long': VideoProgressEntry(100000, longMs, now),
+    });
+    final bucket = FakeBucket();
+    putRemoteProgress(bucket, {
+      'weibo:long': VideoProgressEntry(200000, longMs, now),
+    });
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect(
+      VideoProgressSync.decodeEntries(
+        await db.readSetting(VideoProgressSync.progressKey),
+      )['weibo:long']!.positionMs,
+      200000,
+    );
+    await db.close();
+
+    final db2 = await progDb({
+      'weibo:long': VideoProgressEntry(200000, longMs, now),
+    });
+    final bucket2 = FakeBucket();
+    putRemoteProgress(bucket2, {
+      'weibo:long': VideoProgressEntry(100000, longMs, now),
+    });
+    await VideoProgressSync(db2).sync(s3(bucket2), device: 'dev-a', nowMs: now);
+    expect((progRegister(bucket2)['a'] as Map)['weibo:long']['p'], 200000);
+    await db2.close();
+  });
+
+  test('video progress sync: ended tombstone zeroes remote position',
+      () async {
+    final db = await progDb({
+      'weibo:long': VideoProgressEntry(0, longMs, now),
+    });
+    final bucket = FakeBucket();
+    putRemoteProgress(bucket, {
+      'weibo:long': VideoProgressEntry(120000, longMs, now - 5000),
+    });
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((progRegister(bucket)['a'] as Map)['weibo:long']['p'], 0);
+    final local = VideoProgressSync.decodeEntries(
+      await db.readSetting(VideoProgressSync.progressKey),
+    );
+    expect(local['weibo:long']!.positionMs, 0);
+    await db.close();
+  });
+
+  test('video progress sync: expired entries swept and pruned from cloud',
+      () async {
+    final db = await progDb({
+      'weibo:fresh': VideoProgressEntry(60000, longMs, now - 1000),
+      'weibo:stale': VideoProgressEntry(60000, longMs, now - 8 * dayMs),
+    });
+    final bucket = FakeBucket();
+    putRemoteProgress(bucket, {
+      'weibo:gone': VideoProgressEntry(60000, longMs, now - 8 * dayMs),
+    });
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    final local = VideoProgressSync.decodeEntries(
+      await db.readSetting(VideoProgressSync.progressKey),
+    );
+    expect(local.keys, ['weibo:fresh']);
+    expect((progRegister(bucket)['a'] as Map).keys, ['weibo:fresh']);
+    await db.close();
+  });
+
+  test('video progress sync: malformed remote treated as absent', () async {
+    final db = await progDb({
+      'weibo:long': VideoProgressEntry(60000, longMs, now - 1000),
+    });
+    final bucket = FakeBucket();
+    bucket.objects['$syncRootDirName/${VideoProgressSync.objectName}'] =
+        'not json';
+    await VideoProgressSync(db).sync(s3(bucket), device: 'dev-a', nowMs: now);
+    expect((progRegister(bucket)['a'] as Map).keys, ['weibo:long']);
+    await db.close();
+  });
+
+  test('video progress sync rides the history sync cycle', () async {
+    final db = await newDb();
+    final bucket = FakeBucket();
+    final state = HistorySyncState(db);
+    await state.init();
+    await state.saveConfig(
+      provider: 's3',
+      endpoint: 'http://127.0.0.1:1',
+      bucket: 'b',
+      accessKey: 'ak',
+      secretKey: 'sk',
+      httpClient: bucket.s3Client(),
+    );
+    putRemoteProgress(bucket, {
+      'weibo:long': VideoProgressEntry(
+        120000,
+        longMs,
+        DateTime.now().millisecondsSinceEpoch,
+      ),
+    });
+    Map<String, VideoProgressEntry>? applied;
+    state.onVideoProgress = (e) async => applied = e;
+    await state.syncNow(httpClient: bucket.s3Client());
+    expect(state.lastError, '');
+    expect(applied, isNotNull);
+    expect(applied!['weibo:long']!.positionMs, 120000);
+    state.dispose();
+    await db.close();
+  });
+
+  test('video progress store: thresholds, restart, reset and expiry',
+      () async {
+    final db = await newDb();
+    final store = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store.init();
+    await store.rememberVideoProgress(
+      'weibo:short',
+      positionMs: 30000,
+      durationMs: 90 * 1000,
+    );
+    expect(store.videoProgress.containsKey('weibo:short'), isFalse);
+    await store.rememberVideoProgress(
+      'weibo:long',
+      positionMs: 60000,
+      durationMs: longMs,
+    );
+    expect(store.videoResumePositionMs('weibo:long'), 60000);
+    final store2 = AppStore(
+      db,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store2.init();
+    expect(store2.videoResumePositionMs('weibo:long'), 60000);
+    await store2.resetVideoProgress('weibo:long', durationMs: longMs);
+    expect(store2.videoResumePositionMs('weibo:long'), isNull);
+    expect(store2.videoProgress['weibo:long']!.positionMs, 0);
+    store.dispose();
+    store2.dispose();
+    await db.close();
+
+    final db3 = await progDb({
+      'weibo:old': VideoProgressEntry(
+        60000,
+        longMs,
+        DateTime.now().millisecondsSinceEpoch - 8 * dayMs,
+      ),
+    });
+    final store3 = AppStore(
+      db3,
+      httpClient: MockClient((_) async => http.Response('', 404)),
+    );
+    await store3.init();
+    expect(store3.videoProgress.containsKey('weibo:old'), isFalse);
+    expect(
+      VideoProgressSync.decodeEntries(
+        await db3.readSetting(VideoProgressSync.progressKey),
+      ),
+      isEmpty,
+    );
+    store3.dispose();
+    await db3.close();
+  });
+
 }

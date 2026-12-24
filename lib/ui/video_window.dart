@@ -578,6 +578,25 @@ class VideoWindowHost {
           );
         }
         return null;
+      case 'progress':
+        final key = args['key'] as String? ?? '';
+        if (store != null && key.isNotEmpty) {
+          await store.rememberVideoProgress(
+            key,
+            positionMs: args['p'] as int? ?? 0,
+            durationMs: args['d'] as int? ?? 0,
+          );
+        }
+        return null;
+      case 'progress-reset':
+        final key = args['key'] as String? ?? '';
+        if (store != null && key.isNotEmpty) {
+          await store.resetVideoProgress(
+            key,
+            durationMs: args['d'] as int? ?? 0,
+          );
+        }
+        return null;
       case 'gone':
         final key = args['key'] as String? ?? '';
         if (store != null && key.isNotEmpty) {

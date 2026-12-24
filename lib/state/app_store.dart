@@ -21,6 +21,7 @@ import '../data/sync_client.dart';
 import '../data/traffic_log.dart';
 import '../data/video_cache.dart';
 import '../data/video_cache_engine.dart';
+import '../data/video_progress_sync.dart';
 import '../ui/image_fallback.dart';
 import '../ui/video_volume.dart';
 import '../window_metrics.dart';
@@ -100,6 +101,7 @@ class AppStore extends ChangeNotifier {
   static const videoAuthorVolumesAtKey = AuthorVolumeSync.stampsKey;
   static const videoFeedVolumesKey = AuthorVolumeSync.feedVolumesKey;
   static const videoFeedVolumesAtKey = AuthorVolumeSync.feedStampsKey;
+  static const videoProgressKey = VideoProgressSync.progressKey;
   static const biliSessdataKey = 'bili.sessdata';
   static const biliSessdataAtKey = 'bili.sessdataAt';
   static const weiboCookieKey = 'weibo.cookie';
@@ -186,6 +188,7 @@ class AppStore extends ChangeNotifier {
   Map<String, int> authorVolumesAt = {};
   Map<String, double> feedVolumes = {};
   Map<String, int> feedVolumesAt = {};
+  Map<String, VideoProgressEntry> videoProgress = {};
   String biliSessdata = '';
   String weiboCookie = '';
   ImageLoadMode imageLoadMode = ImageLoadMode.race;
@@ -255,6 +258,7 @@ class AppStore extends ChangeNotifier {
     historySync.onMinifluxConfig = applySyncedMinifluxConfig;
     historySync.onAuthorVolumes = applySyncedAuthorVolumes;
     historySync.onFeedVolumes = applySyncedFeedVolumes;
+    historySync.onVideoProgress = applySyncedVideoProgress;
     historySync.onFilters = applySyncedFilters;
   }
 
@@ -399,6 +403,19 @@ class AppStore extends ChangeNotifier {
       await db.readSetting(videoFeedVolumesAtKey),
       label: '源',
     );
+    final storedProgress = VideoProgressSync.decodeEntries(
+      await db.readSetting(videoProgressKey),
+    );
+    videoProgress = VideoProgressSync.sweepExpired(
+      storedProgress,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    if (videoProgress.length != storedProgress.length) {
+      await db.writeSetting(
+        videoProgressKey,
+        VideoProgressSync.encodeEntries(videoProgress),
+      );
+    }
     videoVolumeNotifier.value = videoVolume;
     biliSessdata = (await db.readSetting(biliSessdataKey)) ?? '';
     weiboCookie = (await db.readSetting(weiboCookieKey)) ?? '';
@@ -1288,6 +1305,7 @@ class AppStore extends ChangeNotifier {
         if (removed > 0) {
           debugPrint('done, 浏览记录本地过期清理, removed: $removed, days: $days');
         }
+        await sweepExpiredVideoProgress();
       }
     } catch (e) {
       debugPrint('fail, 浏览记录同步/清理失败, err: $e');
@@ -1874,6 +1892,74 @@ class AppStore extends ChangeNotifier {
       (k, v) => MapEntry(k, v.clamp(0.0, videoVolumeMax)),
     );
     feedVolumesAt = stamps;
+  }
+
+  int? videoResumePositionMs(String videoKey) {
+    final e = videoProgress[videoKey];
+    if (e == null || e.positionMs <= 0) return null;
+    if (DateTime.now().millisecondsSinceEpoch - e.updatedAt >
+        VideoProgressSync.retentionMs) {
+      return null;
+    }
+    return e.positionMs;
+  }
+
+  Future<void> rememberVideoProgress(
+    String videoKey, {
+    required int positionMs,
+    required int durationMs,
+  }) async {
+    if (_disposed) return;
+    if (durationMs <= VideoProgressSync.localMinDurationMs) return;
+    final p = positionMs.clamp(0, durationMs);
+    videoProgress[videoKey] = VideoProgressEntry(
+      p,
+      durationMs,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    await db.writeSetting(
+      videoProgressKey,
+      VideoProgressSync.encodeEntries(videoProgress),
+    );
+  }
+
+  Future<void> resetVideoProgress(
+    String videoKey, {
+    required int durationMs,
+  }) async {
+    if (_disposed) return;
+    if (!videoProgress.containsKey(videoKey) &&
+        durationMs <= VideoProgressSync.localMinDurationMs) {
+      return;
+    }
+    videoProgress[videoKey] = VideoProgressEntry(
+      0,
+      durationMs,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    await db.writeSetting(
+      videoProgressKey,
+      VideoProgressSync.encodeEntries(videoProgress),
+    );
+  }
+
+  Future<void> applySyncedVideoProgress(
+    Map<String, VideoProgressEntry> entries,
+  ) async {
+    videoProgress = entries;
+  }
+
+  Future<void> sweepExpiredVideoProgress() async {
+    final fresh = VideoProgressSync.sweepExpired(
+      videoProgress,
+      DateTime.now().millisecondsSinceEpoch,
+    );
+    if (fresh.length == videoProgress.length) return;
+    videoProgress = fresh;
+    await db.writeSetting(
+      videoProgressKey,
+      VideoProgressSync.encodeEntries(fresh),
+    );
   }
 
   Future<void> setBiliSessdata(String sessdata) async {

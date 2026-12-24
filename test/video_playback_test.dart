@@ -1875,6 +1875,102 @@ void main() {
       return (store, fakePlatform);
     }
 
+    Future<(AppStore, _FakeVideoPlatform)> inlineLongVideo(
+      WidgetTester tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(minutes: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      return (store, fakePlatform);
+    }
+
+    testWidgets('long video records progress and resumes after article switch', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlineLongVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 120);
+      await tester.pump(const Duration(seconds: 6));
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.seeks, contains((2, const Duration(seconds: 120))));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('short video does not record progress', (tester) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 20);
+      await tester.pump(const Duration(seconds: 6));
+      expect(store.videoProgress, isEmpty);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('ended long video resets progress to zero', (tester) async {
+      final (store, fakePlatform) = await inlineLongVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 120);
+      await tester.pump(const Duration(seconds: 6));
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
+      fakePlatform.complete(1);
+      await tester.pump();
+      await tester.pump();
+      expect(store.videoProgress['weibo:Ru4TwcDrj']!.positionMs, 0);
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), isNull);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('pause and article switch flush the latest progress', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlineLongVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 120);
+      await tester.pump(const Duration(seconds: 6));
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
+      fakePlatform.positions[1] = const Duration(seconds: 180);
+      await tester.pump(const Duration(seconds: 1));
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump();
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 180000);
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump();
+      fakePlatform.positions[1] = const Duration(seconds: 240);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 240000);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('inline video menu offers save-as and opens the save panel', (
       tester,
     ) async {
@@ -2423,6 +2519,53 @@ void main() {
       });
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen window proxies progress to main store', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('progress', {
+        'key': 'weibo:Ru4TwcDrj',
+        'p': 120000,
+        'd': 720000,
+      });
+      await tester.pump();
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
+      await _sendVideoWindowMessage('progress-reset', {
+        'key': 'weibo:Ru4TwcDrj',
+        'd': 720000,
+      });
+      await tester.pump();
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), isNull);
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen sub-app records progress through the main store', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlineLongVideo(tester);
+      await _openVideoWindowSurface(tester, store, windowStore: true);
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      fakePlatform.positions[2] = const Duration(seconds: 150);
+      await tester.pump(const Duration(seconds: 6));
+      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 150000);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
       await _teardownVideo(tester, store, fakePlatform);
     });
 

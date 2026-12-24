@@ -7,6 +7,7 @@ import '../data/credential_sync.dart';
 import '../data/filter_sync.dart';
 import '../data/sync_client.dart';
 import '../data/sync_engine.dart';
+import '../data/video_progress_sync.dart';
 
 class HistorySyncState extends ChangeNotifier {
   final AppDb db;
@@ -15,6 +16,7 @@ class HistorySyncState extends ChangeNotifier {
   Future<void> Function(String config, int updatedAt)? onMinifluxConfig;
   AuthorVolumeApply? onAuthorVolumes;
   AuthorVolumeApply? onFeedVolumes;
+  VideoProgressApply? onVideoProgress;
   FilterApply? onFilters;
 
   static const providerKey = 'sync.provider';
@@ -198,6 +200,10 @@ class HistorySyncState extends ChangeNotifier {
         onFeedApplied: onFeedVolumes,
       ).sync(client, device: device);
       await FilterSync(db, onApplied: onFilters).sync(client, device: device);
+      await VideoProgressSync(
+        db,
+        onApplied: onVideoProgress,
+      ).sync(client, device: device);
       lastOkAt = DateTime.now().millisecondsSinceEpoch;
       lastError = '';
       await db.writeSetting(lastOkAtKey, '$lastOkAt');
