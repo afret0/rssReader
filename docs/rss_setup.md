@@ -112,7 +112,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 - **B站**：RSSHub 原生支持——`getCookie` 每请求从所有 `BILIBILI_COOKIE_<uid>` 里**随机选一个**（源码 `Math.random` 核实）。加小号 = 往 `/opt/rss/bili_cookie.env` 追加一行 `BILIBILI_COOKIE_<小号uid>=<整串cookie>`，`docker restart rss-rsshub-1` 即生效。当前仅 1 个账号（uid 7583257）。
 - **抖音**：补丁 `douyin-user-*.mjs` 原只读单个 `douyin.cookie`；2026-12-24 改为**多 cookie 随机轮换**，分隔符 **`|||`**（不能用逗号——现网 DOUYIN_COOKIE 值本身就含逗号，会被切碎）。加小号 = 把 `/opt/rss/douyin_cookie.env` 的 `DOUYIN_COOKIE=` 值改成 `第一串|||第二串`，restart rsshub。单 cookie（无 `|||`）行为不变。补丁备份 `.bak-20261224`，镜像升级 hash 变要重打。
 - **微博**：补丁 `weibo-utils-*.mjs` 的 `getCookies` 原直接返回整串 `WEIBO_COOKIES`；2026-12-24 改为**多 cookie 随机轮换**（与抖音同款），分隔符 **`|||`**。加小号 = 把 `/opt/rss/weibo_cookie.env` 的 `WEIBO_COOKIES=` 值改成 `第一串|||第二串`，restart rsshub。单 cookie（无 `|||`）行为不变（空/单串回落原值）。补丁备份 `.bak-20261224`，镜像升级 hash 变要重打。
-- **三平台轮换机制 2026-12-24 全部就绪**（B站原生 / 抖音+微博补丁），但**现网仍各 1 个账号**——多账号要用户自己往 env 填小号 cookie 才生效。
+- **三平台 2026-12-24 起各 2 账号轮换生效**（B站原生 / 抖音+微博补丁；小号 cookie 由用户提供、已落 env）。**微博小号 cookie 必须从 m.weibo.cn 域导出**（weibo.com 域的 SUB 在 m.weibo.cn 验出 login=false，实测；特征字段 `MLOGIN=1`/`_T_WM`/`mweibo_short_token`）。**填号流程 = 先验后合**：先 `GET m.weibo.cn/api/config`（带该 cookie + 移动 UA + X-Requested-With）验 `data.login==true` 再拼 `|||` 入池——坏号进池会让随机轮换一半请求 503（Cookies expired），比单号还糟；发现坏号立即回滚单号。env 值完整性验证用**容器内 `printenv` 长度**，别用 `docker compose config` 输出（YAML 折叠特殊字符会误判截断）；env_file 是裸 `KEY=VALUE`，别加引号包裹。
 - **账号分层（别混）**：服务器 env 里的 cookie 只用于**采集拉列表**（轮换、可无会员）；**看视频画质**由 App 内登录的主号（`bili.sessdata`/`weibo.cookie`，会员号）决定，App 播放只读 App 自己的登录、永不碰服务器 cookie。故采集挂无会员小号**不影响视频画质**。主号别放进服务器轮换池，保持干净只干低频真人播放；抖音 App 无登录（播放走 feed 直链），只有服务器采集这一层。
 - 凭证只存服务器 env 文件（600），不入 git、不经聊天传递。
 
