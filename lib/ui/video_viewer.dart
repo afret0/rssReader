@@ -50,10 +50,6 @@ String _fmtVideoTime(Duration d) {
   return '$m:${s.toString().padLeft(2, '0')}';
 }
 
-bool get _isTouchUi =>
-    defaultTargetPlatform == TargetPlatform.android ||
-    defaultTargetPlatform == TargetPlatform.iOS;
-
 class VideoSession extends ChangeNotifier {
   final AppStore store;
   final RssVideoRef ref;
@@ -1973,7 +1969,9 @@ class _VideoBlockState extends State<VideoBlock>
                       child: VideoSpeedSurface(
                         session: _session,
                         onTap: _onSurfaceTap,
-                        onDoubleTap: _touchUi ? _openLandscape : null,
+                        onDoubleTap: _touchUi
+                            ? _openLandscape
+                            : () => unawaited(_openFullscreen()),
                         onMenu: (pos) => unawaited(_showMenu(pos)),
                         onInteract: _pokeControls,
                         child: VideoPlayer(c),
@@ -2002,7 +2000,9 @@ class _VideoBlockState extends State<VideoBlock>
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
                           onTap: () => _session.togglePlay(),
-                          onDoubleTap: _touchUi ? _openLandscape : null,
+                          onDoubleTap: _touchUi
+                              ? _openLandscape
+                              : () => unawaited(_openFullscreen()),
                           child: _PlayGlyph(
                             size: 56,
                             replay: _session.showReplay,
@@ -2469,7 +2469,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   child: VideoSpeedSurface(
                     session: _session,
                     onTap: _onSurfaceTap,
-                    onDoubleTap: _isTouchUi ? _close : null,
+                    onDoubleTap: _close,
                     onInteract: _pokeControls,
                     child: c == null
                         ? Center(
@@ -2518,7 +2518,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
                       onTap: () => _session.togglePlay(),
-                      onDoubleTap: _isTouchUi ? _close : null,
+                      onDoubleTap: _close,
                       child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
                   ),

@@ -1960,9 +1960,11 @@ void main() {
       expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 120000);
       await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 180000);
       await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       fakePlatform.positions[1] = const Duration(seconds: 240);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpWidget(const SizedBox());
@@ -2714,7 +2716,7 @@ void main() {
             .first,
       );
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 350));
       expect(videoVolumeNotifier.value, adjusted);
       expect(windowController!.value.volume, adjusted);
       expect(windowGains[windowController!.playerId], contains(adjusted));
@@ -2755,7 +2757,7 @@ void main() {
             .first,
       );
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 350));
       expect(windowGains[id], contains(0.3));
       expect(windowController!.value.volume, 0.3);
       videoGainApplierOverride = null;
@@ -3546,6 +3548,7 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.drag(find.byType(ReaderPane), const Offset(0, -150));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, isEmpty);
       await tester.tap(find.byIcon(Icons.play_arrow));
       await tester.pump();
@@ -3722,6 +3725,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.pausedIds, contains(1));
+      await tester.pump(const Duration(milliseconds: 350));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3771,6 +3775,7 @@ void main() {
       await tester.pump();
       expect(bridged, isNotEmpty);
       expect(fakePlatform.pausedIds, contains(1));
+      await tester.pump(const Duration(milliseconds: 350));
       videoPauseOverride = null;
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
@@ -3900,6 +3905,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.playedIds, contains(1));
+      await tester.pump(const Duration(milliseconds: 350));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -3982,6 +3988,7 @@ void main() {
       expect(fakePlatform.playedIds, contains(1));
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, contains(1));
       final scrollable = find
           .descendant(
@@ -3995,6 +4002,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.playedIds, [1]);
+      await tester.pump(const Duration(milliseconds: 350));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -4107,6 +4115,7 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, contains(1));
       fakePlatform.playedIds.clear();
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
@@ -4186,6 +4195,7 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.tap(find.byType(VideoPlayer));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, contains(1));
       await tester.pump();
       store.dispose();
@@ -4226,6 +4236,7 @@ void main() {
       fakePlatform.pausedIds.clear();
       await tester.tap(find.byType(VideoPlayer), warnIfMissed: false);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.pausedIds, contains(1));
       expect(find.byIcon(Icons.pause), findsNothing);
       expect(find.byIcon(Icons.play_arrow), findsNWidgets(2));
@@ -4342,6 +4353,7 @@ void main() {
         Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.createdSources, hasLength(1));
@@ -4388,6 +4400,7 @@ void main() {
         Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       await tester.pump();
       expect(find.text('视频加载失败'), findsOneWidget);
@@ -4648,6 +4661,53 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('desktop double-click toggles the fullscreen window', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      final center = tester.getCenter(find.byType(VideoPlayer));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(center);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(videoWindowHost.isOpen, isTrue);
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.opened, hasLength(1));
+      final nav = Navigator.of(tester.element(find.byType(ReaderPane)));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => VideoWindowApp(
+              arguments: transport.opened.last,
+              store: store,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      videoCacheOverride = _FakeVideoCache();
+      _FakeVideoWindowSelf.current!.onCloseRoute = () async => nav.pop();
+      final page = find.byType(VideoViewerPage);
+      expect(page, findsOneWidget);
+      final pageCenter = tester.getCenter(
+        find.descendant(of: page, matching: find.byType(VideoPlayer)),
+      );
+      await tester.tapAt(pageCenter);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(pageCenter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(VideoViewerPage), findsNothing);
+      expect(videoWindowHost.isOpen, isFalse);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('landscape overlay bars respect rotated safe area and corners', (
       tester,
     ) async {
@@ -4883,6 +4943,7 @@ void main() {
       await tester.pump();
       await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       fakePlatform.playedIds.clear();
       await _openVideoWindowSurface(tester, store);
       expect(find.byType(VideoViewerPage), findsOneWidget);
@@ -4900,6 +4961,7 @@ void main() {
       );
       await tester.tap(inPage.first);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(fakePlatform.playedIds, isNotEmpty);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
@@ -6170,6 +6232,7 @@ void main() {
       expect(fakePlatform.createdSources, hasLength(1));
       await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       expect(fakePlatform.playedIds, contains(1));
       expect(fakePlatform.createdSources, hasLength(1));
@@ -6573,6 +6636,7 @@ void main() {
       expect(fakePlatform.playedIds, isEmpty);
       await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       expect(fakePlatform.playedIds, contains(1));
       expect(fakePlatform.createdSources, hasLength(1));
@@ -6649,6 +6713,7 @@ void main() {
       expect(find.byIcon(Icons.play_arrow), findsNothing);
       await tester.tap(find.byIcon(Icons.replay).first);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       expect(fakePlatform.seeks, contains((1, Duration.zero)));
       expect(fakePlatform.playedIds.last, 1);
@@ -7188,6 +7253,7 @@ void main() {
         Offset(rect.left + rect.width * 0.5, rect.top + rect.height * 0.25),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pump();
       expect(bridgedSeeks.map((e) => e.$2), contains(Duration.zero));
       expect(bridgedPlays, isNotEmpty);
@@ -7343,7 +7409,7 @@ void main() {
       await tester.pump();
       unlock();
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.tap(find.byIcon(Icons.play_arrow).last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 2600));
       expect(fakePlatform.seeks, isEmpty);
