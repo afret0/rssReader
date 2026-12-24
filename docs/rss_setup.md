@@ -48,7 +48,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 
 | 文件 | 内容 |
 | --- | --- |
-| `compose.yaml` | 五个服务，全 host 网络，restart unless-stopped |
+| `compose.yaml` | 七个服务，全 host 网络，restart unless-stopped |
 | `.env`（600） | `PG_PASSWORD`、`ADMIN_PASSWORD`（Miniflux admin 密码）、`MEDIA_PROXY_PRIVATE_KEY` |
 | `bili_cookie.env`（600） | `BILIBILI_COOKIE_<DedeUserID>`，b站登录 Cookie |
 | `weibo_cookie.env`（600） | `WEIBO_COOKIES=<整串 cookie>`，微博登录 Cookie（RSSHub 原生支持，见「微博 Cookie 维护」） |
@@ -69,6 +69,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | `vendor/opencc/` | 纯 Python 繁转简库（opencc-python-reimplemented wheel 解包 vendored，服务器无 pip，脚本 sys.path 引用） |
 | `feeds/` | 脚本生成的静态 feed（nginx `/feeds/` 出服，imgcache 容器挂载 `./feeds:/usr/share/nginx/feeds:ro`） |
 | `patches/` | RSSHub 路由补丁（compose 单文件只读挂载覆盖 dist chunk）：douyin-user（登录/多图/实况/作者）、jandan-section（mw600 缺档按存在性换档 + 热榜树洞过滤）、bilibili-video（完整简介+空间源视频地址链接）；镜像升级 hash 变要重打 |
+| `qr_login_server.py` / `qr_login_secret`（600） / `qrlogin/Dockerfile` | 三平台扫码续期服务（compose `qrlogin`，127.0.0.1:8091，见「扫码续期」节）；secret 是 URL 密钥，泄漏=任何人可发起换 cookie 流程，别外传 |
 
 | 服务 | 镜像 | 监听（仅回环） | 用途 |
 | --- | --- | --- | --- |
@@ -77,6 +78,8 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | rsshub | `diygod/rsshub:chromium-bundled` | 127.0.0.1:1200 | 把 b站/微博等网页转成 RSS |
 | postgres | `postgres:16-alpine` | 127.0.0.1:5432 | Miniflux 数据（volume `pgdata`） |
 | redis | `redis:7-alpine` | 127.0.0.1:6379 | RSSHub 缓存（不持久化） |
+| feedgen | `python:3-alpine` | 127.0.0.1:8090 | 自制 feed 按需生成（222/238 号源） |
+| qrlogin | `rss-qrlogin:latest`（本地构建 python3.12-slim + playwright chromium + segno） | 127.0.0.1:8091 | 三平台扫码续期（见「扫码续期」节） |
 
 **Miniflux 网页**：`http://121.40.66.234:18080`（ECS frp 转回家）或家里局域网 `http://192.168.31.122:8080`（WSL mirrored，Windows/局域网设备可直达）。账号 `admin`，密码看 `.env`。
 
@@ -119,6 +122,8 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 **Cookie 健康检查**（2026-12-24，用户同意定时：搭现有 cron 车每天查一次；**运维脚本语言统一 Python，用户明确偏好，别再用 node/JS 写**）：`/opt/rss/cookie_health.py`（纯标准库，`python:3-alpine` 跑），由 `fulltext_fallback.sh`（*/30 cron）调用，脚本内 `_lastRun` 20h 闸门实现「每天一次」。逐号探测：B站 `nav` API `data.isLogin` / 微博 `m.weibo.cn/api/config` `data.login`（登录态权威）；到期天数 B站 SESSDATA 第二段 `%2C<10位秒>%2C`、微博 ALF（去 `02_` 前缀）、**抖音 sid_guard = 第二段登录时刻 + 第三段 max-age**（第二段单独是登录时刻不是到期，首版据此误报过 -17 天）；抖音 profile/self 需签名不可匿名判登录，以天数为准。**登录态失效或剩余 ≤7 天 = 异常**，处理：B站/微博重扫码导出（微博必须 m.weibo.cn 域）、抖音重登录导出，按「先验后合」替换 env 对应段。**报警载体 = 往微博源 3139784387 插「[cookie提醒]」unread 条目**（直接 SQL INSERT，`published_at/created_at/changed_at` 都要显式 now()——published_at NOT NULL 无默认；`changed_at=now()` 保证 App 增量拉到），wrapper 把脚本写的 `cookie_health_alert.sql` 灌 psql 后删文件。去重两层：state 每 key 24h 不重复写 + SQL `hash=title@YYYY-MM-DD` `ON CONFLICT DO NOTHING`（f-string 里 `@{day}` 别写成 JS 习惯的 `@${day}`，会多出字面 `$` 破坏防重，实踩）。state=`cookie_health.state`，日志 `cookie_health.log`。**B站死号不会红徽标**：动态游客可抓，SESSDATA 名义未到期但服务端已作废（7583257 实例：剩 57 天但 isLogin=false），只有健康检查能发现。
 
 **B站 Cookie 自动续期**（2026-12-24，用户拍板做；协议真源 = pskdje/bilibili-API-collect fork 的 docs/login/cookie_refresh.md，原仓库已 archived）：`/opt/rss/bili_cookie_refresh.py`（依赖 cryptography 做 RSA-OAEP(SHA-256)，跑在**本地自建镜像 `rss-python:3-alpine`**——python:3-alpine + pip cryptography 一次构建，日常零外网依赖），同一 cron 车、独立 20h 闸门。五步：`cookie/info` 查 `data.refresh`（false 就 skip，B站 cookie 不主动过期、只在浏览器触发刷新链时才轮换）→ RSA 加密 `refresh_<毫秒ts>` 得 CorrespondPath → GET `www.bilibili.com/correspond/1/<path>` 抽 `<div id="1-name">` 的 refresh_csrf → POST `passport…/web/cookie/refresh`（csrf=旧 bili_jct + refresh_csrf + source=main_web + refresh_token）收 set-cookie 新五件套 + `data.refresh_token` 新 token → POST `confirm/refresh`（新 cookie 的 csrf + **旧** token）作废旧 token。新 cookie 原位替换 env 该行、新 token 写 `bili_refresh_tokens.json`（600，不入 git）、写 `.applied` 标志 → wrapper `docker compose up -d rsshub` 重建容器生效（env_file 变更 restart 不重读）。**refresh_token = 浏览器 F12 → Application → Local Storage → bilibili.com → `ac_time_value` 字段**（不叫 refresh_token）；无 token 的号 skip 不刷新。**只要浏览器不再打开 B站（或删掉 ac_time_value），cookie 在真失效前不变**——采集号 cookie 导出后别再用那个浏览器登录态刷 B站页面，否则 token 被浏览器轮换、脚本里的旧 token 失配（86095）。
+
+**扫码续期服务（三平台，2026-12-24 用户拍板「微博+抖音都做」「b站一起」，抖音用无头浏览器）**：微博/抖音**无滑动续期**（实测只轮换 XSRF/short_token 等短命令牌，SUB/ALF/sid_guard 不延长；B站有 refresh_token 自动续期见上条），到期只能重新登录。`/opt/rss/qr_login_server.py`（compose `qrlogin`，镜像 `rss-qrlogin:latest` = python3.12-slim + playwright 1.49.1 chromium + segno，`docker compose build qrlogin` 构建）监听 127.0.0.1:8091，nginx `location /renew/` 代理（`imgcache.conf`，proxy_read_timeout 120s），公网入口 `http://121.40.66.234:18080/renew/<secret>/`（secret 在 `qr_login_secret`，600，URL 即凭证；错密钥 404）。**全部跑在家里 thunderbot，出网=住宅 IP 与采集同出口**，ECS 只 frp 转发。首页列三平台全部账号剩余天数+续期链接；`/login/<plat>/<acct>` 页 meta refresh 3s 驱动状态机（**零后台定时器**，闲置 120s 回收会话，错误 15s 退避，过期自动换新码）；`/qr/<plat>/<acct>.png` 出码。账号键：bili=DedeUserID、weibo/douyin=池内序号（号N→N）。协议：B站 `passport…/web/qrcode/generate`+`poll`（poll 成功响应 Set-Cookie 直接给全套登录 cookie + data.refresh_token 顺带更新 tokens json；QR 用 segno 自渲染）；微博 `login.sina.com.cn/sso/qrcode/image|check?entry=miniblog`（**必须 Referer `https://passport.weibo.cn/signin/login?entry=miniblog`**，无 Referer 403；QR 是 sina 渲染好的 PNG 直取）→ 成功 data.alt 走 login.php crossdomain 换票（双 jar、weibo.cn 域优先，App weibo_login.dart 同款协议）；抖音现行扫码协议要 a_bogus+msToken+签名+P-256 ticket-guard 且 SDK 版本轮换，**放弃硬移植，改按需无头浏览器**：打开 sso.douyin.com/get_qrcode 登录 SPA、截 QR 元素、context.cookies 出现 sessionid 即成功（playwright sync API 绑定创建线程 → DouyinFlow 专属 worker 线程 + queue 命令模式；首访启浏览器 ~10s）。**身份校验防扫错号**：bili DedeUserID / weibo config uid / douyin uid_tt 必须与池内原账号一致，扫错号拒绝并换新码。成功原位替换 env 对应行/段（备份 `.bak-qr-<ts>`）+ touch `bili_cookie_refresh.applied` → 复用 wrapper */30 cron `up -d rsshub`，**最迟 30 分钟生效**；B站合并保留旧 buvid3/buvid4/b_nut/buvid_fp/_uuid（设备指纹连续性）。cookie_health.py 报警正文带「📱 点我扫码续期」深链（读 secret 拼 URL，secret 缺失则不带）。运维：`docker compose restart qrlogin`、日志 `docker logs rss-qrlogin-1`；playwright 升级需重 build 并复验抖音 QR 选择器（img[src^='data:image'] / canvas / .qrcode-img img / #qrcode img 依次试，找不到时整页截图兜底可 GET /qr 取回排查）。
 
 **采集出口本来就是住宅 IP**（2026-12-24 评估实锤，此前「全走 ECS 机房 IP」判断错误）：Miniflux/RSSHub 都跑在家里 thunderbot，出网走家里 Clash（`PROXY_URI/HTTP_PROXY=127.0.0.1:1087`），B站/抖音/微博命中「全球直连」（DIRECT）或 GEOIP,CN 规则 → 出口 = 家里电信住宅 IP（B站 zone API 回显 116.231.x.x 上海电信实证）；ECS 只做 frp 转发不在采集链路上。住宅 IP 出口无需任何改造。附带发现：经 Clash CONNECT 隧道访问 `api.bilibili.com/x/web-interface/zone` 回 412 而直连 200（疑 DNS 解析到不同边缘节点的风控差异），RSSHub 实际抓取一直正常，无需处理。
 
