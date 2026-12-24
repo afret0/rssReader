@@ -7532,6 +7532,50 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('start buffer wait shows a spinner instead of the play glyph', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var buffered = 0.1;
+      videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(
+        tester
+            .widgetList<Icon>(find.byIcon(Icons.play_arrow))
+            .where((i) => (i.size ?? 0) > 30),
+        isEmpty,
+        reason: 'central play glyph must not show while the buffer gate waits',
+      );
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+      buffered = 3.0;
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      videoBufferedOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('slow link doubles the start buffer target', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();
@@ -7981,7 +8025,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('silent autoplay failure self-heals after the cooldown', (
+    testWidgets('silent autoplay failure self-heals on its own cooldown timer', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -8019,16 +8063,14 @@ void main() {
       await tester.pump(const Duration(seconds: 20));
       await tester.pump();
       fail = false;
-      store.notifyListeners();
       await tester.pump();
       await tester.pump();
       expect(attempts, 3, reason: 'cooldown not elapsed yet');
       await tester.pump(const Duration(seconds: 11));
-      store.notifyListeners();
       await tester.pump();
       await tester.pump();
       await tester.pump();
-      expect(attempts, 4);
+      expect(attempts, 4, reason: 'cooldown timer fires without external events');
       expect(fakePlatform.playedIds, contains(1));
       expect(find.text('视频加载失败'), findsNothing);
       store.dispose();

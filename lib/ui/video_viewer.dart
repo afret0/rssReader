@@ -64,6 +64,7 @@ class VideoSession extends ChangeNotifier {
   bool preloading = false;
   Future<void>? _preloadRun;
   bool switching = false;
+  bool startBuffering = false;
   bool userPaused = false;
   bool autoPaused = false;
   bool ended = false;
@@ -495,6 +496,7 @@ class VideoSession extends ChangeNotifier {
     }
     controller = null;
     starting = false;
+    startBuffering = false;
     switching = false;
     preloading = false;
     _stallSince = null;
@@ -879,7 +881,13 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
       if (autoplay) {
-        await _awaitStartBuffer(next, gen, stream);
+        startBuffering = true;
+        notifyListeners();
+        try {
+          await _awaitStartBuffer(next, gen, stream);
+        } finally {
+          if (gen == _gen) startBuffering = false;
+        }
         if (_released || gen != _gen) {
           unawaited(disposeVideoNow(next));
           deleteBiliManifest(stream.manifestPath);
@@ -1289,6 +1297,7 @@ class _VideoBlockState extends State<VideoBlock>
   bool _preloadFailed = false;
   int _autoRetries = 0;
   Timer? _autoRetryTimer;
+  Timer? _autoCooldownTimer;
   bool _goneShown = false;
   static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
@@ -1400,6 +1409,7 @@ class _VideoBlockState extends State<VideoBlock>
     _landscapeEntry = null;
     _hideTimer?.cancel();
     _autoRetryTimer?.cancel();
+    _autoCooldownTimer?.cancel();
     _focus.dispose();
     VideoSession.unregisterForegroundWake(_resumeAfterBackground);
     _session.removeListener(_onSession);
@@ -1701,13 +1711,17 @@ class _VideoBlockState extends State<VideoBlock>
   void _resetAutoRetry() {
     _autoRetryTimer?.cancel();
     _autoRetryTimer = null;
+    _autoCooldownTimer?.cancel();
+    _autoCooldownTimer = null;
     _autoRetries = 0;
   }
 
   void _scheduleAutoRetry() {
-    if (_autoRetryTimer != null || _autoRetries >= videoAutoplayRetryLimit) {
+    if (_autoRetries >= videoAutoplayRetryLimit) {
+      _scheduleCooldownRetry();
       return;
     }
+    if (_autoRetryTimer != null) return;
     if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
     _autoRetryTimer = Timer(videoAutoplayRetryGap, () {
       _autoRetryTimer = null;
@@ -1717,6 +1731,20 @@ class _VideoBlockState extends State<VideoBlock>
       _autoRetries++;
       setState(() => _session.starting = true);
       unawaited(_boot(recover: _controller != null, silent: true));
+    });
+  }
+
+  void _scheduleCooldownRetry() {
+    _autoCooldownTimer?.cancel();
+    _autoCooldownTimer = null;
+    final failAt = _lastBootFailAt;
+    if (failAt == null) return;
+    if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+    final left = videoAutoplayRetryCooldown - clock.now().difference(failAt);
+    _autoCooldownTimer = Timer(left.isNegative ? Duration.zero : left, () {
+      _autoCooldownTimer = null;
+      if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+      _queueMediaCheck();
     });
   }
 
@@ -2225,7 +2253,9 @@ class _VideoBlockState extends State<VideoBlock>
                         (!c.value.hasError || _session.starting) &&
                         posterUrl.isNotEmpty)
                       posterLayer(),
-                    if (c.value.isBuffering || _session.switching)
+                    if (c.value.isBuffering ||
+                        _session.switching ||
+                        _session.startBuffering)
                       const IgnorePointer(
                         child: SizedBox(
                           width: 28,
@@ -2238,7 +2268,8 @@ class _VideoBlockState extends State<VideoBlock>
                       ),
                     if (!_session.displayPlaying &&
                         !c.value.isBuffering &&
-                        !_session.switching)
+                        !_session.switching &&
+                        !_session.startBuffering)
                       MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
@@ -2750,7 +2781,10 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   ),
                 ),
               ),
-              if (c != null && (c.value.isBuffering || _session.switching))
+              if (c != null &&
+                  (c.value.isBuffering ||
+                      _session.switching ||
+                      _session.startBuffering))
                 const Center(
                   child: SizedBox(
                     width: 28,
@@ -2765,7 +2799,8 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   c.value.isInitialized &&
                   !_session.displayPlaying &&
                   !c.value.isBuffering &&
-                  !_session.switching)
+                  !_session.switching &&
+                  !_session.startBuffering)
                 Center(
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
@@ -3111,7 +3146,9 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                         ),
                       ),
                       if (c != null &&
-                          (c.value.isBuffering || _session.switching))
+                          (c.value.isBuffering ||
+                              _session.switching ||
+                              _session.startBuffering))
                         const Center(
                           child: SizedBox(
                             width: 28,
@@ -3126,7 +3163,8 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           c.value.isInitialized &&
                           !_session.displayPlaying &&
                           !c.value.isBuffering &&
-                          !_session.switching)
+                          !_session.switching &&
+                          !_session.startBuffering)
                         Center(
                           child: MouseRegion(
                             cursor: SystemMouseCursors.click,
