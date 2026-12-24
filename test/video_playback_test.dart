@@ -137,6 +137,7 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   int closes = 0;
   int shows = 0;
   final playPositions = <Duration>[];
+  bool holdPlay = false;
   bool open_ = false;
   static Object? openError;
   final _vanished = StreamController<void>.broadcast();
@@ -186,6 +187,7 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   @override
   Future<void> sendPlay(Duration position) async {
     playPositions.add(position);
+    if (holdPlay) return;
     final self = _FakeVideoWindowSelf.current;
     await self?.handler?.call(
       MethodCall('rss-video-play', position.inMilliseconds.toString()),
@@ -2159,6 +2161,46 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('playing fullscreen stays hidden until the child actually plays', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      transport.holdPlay = true;
+      final nav = Navigator.of(tester.element(find.byType(ReaderPane)));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => VideoWindowApp(
+              arguments: transport.opened.last,
+              store: store,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      expect(transport.playPositions, hasLength(1));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(transport.shows, 0);
+      await _FakeVideoWindowSelf.current!.handler!(
+        const MethodCall('rss-video-play', '2000'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      nav.pop();
+      await tester.pump(const Duration(milliseconds: 400));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen handoff carries playing state and resumes on close', (
       tester,
     ) async {
@@ -2179,6 +2221,7 @@ void main() {
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
       expect(fakePlatform.pausedIds, isNot(contains(1)));
+      await tester.pump(const Duration(milliseconds: 150));
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
@@ -2249,6 +2292,7 @@ void main() {
       final transport = _FakeVideoWindowTransport.current!;
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
@@ -5103,7 +5147,7 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('fullscreen handoff skips a sub-tolerance seek to avoid black', (
+    testWidgets('fullscreen handoff syncs to the sent position while hidden', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -5128,8 +5172,8 @@ void main() {
       unawaited(session.playFromHandoff(const Duration(seconds: 6)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
-      expect(fakePlatform.seeks, isEmpty);
-      expect(session.controller!.value.position, const Duration(seconds: 5));
+      expect(fakePlatform.seeks.last, (1, const Duration(seconds: 6)));
+      expect(session.controller!.value.position, const Duration(seconds: 6));
       unawaited(session.playFromHandoff(const Duration(seconds: 30)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));

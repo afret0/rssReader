@@ -34,7 +34,6 @@ const videoShortLoopMax = Duration(seconds: 15);
 const videoStartBufferMinSeconds = 0.5;
 const videoStartBufferWaitCap = Duration(milliseconds: 1500);
 const videoStartBufferPoll = Duration(milliseconds: 50);
-const videoHandoffSeekTolerance = Duration(seconds: 2);
 const videoAspectAnim = Duration(milliseconds: 350);
 const videoPosterFadeAnim = Duration(milliseconds: 220);
 
@@ -960,14 +959,8 @@ class VideoSession extends ChangeNotifier {
     if (c != null && c.value.isInitialized) {
       final target = position > c.value.duration ? c.value.duration : position;
       final drift = target - c.value.position;
-      if (drift.abs() > videoHandoffSeekTolerance) {
+      if (drift != Duration.zero) {
         await seekVideoNow(c, target);
-      } else {
-        debugPrint(
-          'skip, 全屏交接免seek防黑帧, id: ${ref.id}, '
-          'drift: ${drift.inMilliseconds}ms, '
-          'tolerance: ${videoHandoffSeekTolerance.inMilliseconds}ms',
-        );
       }
       _playingIntent = true;
       userPaused = false;
@@ -975,7 +968,12 @@ class VideoSession extends ChangeNotifier {
       claimPlayback();
       await applyVideoGain(c, 0);
       c.value = c.value.copyWith(volume: 0);
-      await _awaitStartBuffer(c, _gen);
+      final buffered = await videoBufferedSeconds(c);
+      debugPrint(
+        'done, 全屏交接起播, id: ${ref.id}, drift: ${drift.inMilliseconds}ms, '
+        'buffered: ${buffered.isFinite ? '${(buffered * 1000).round()}ms' : 'inf'}, '
+        'pos: ${c.value.position.inMilliseconds}ms',
+      );
       await playVideoNow(c);
       if (!_released && controller == c) {
         await _fadeIn(c, _startVolume);

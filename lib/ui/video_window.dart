@@ -372,6 +372,10 @@ class VideoWindowHost {
     if (_readyShown && _firstFrameSeen) {
       _showFallback?.cancel();
       _showFallback = null;
+      debugPrint(
+        'done, 全屏亮窗, playing: $_handoffPlaying, '
+        'pos: ${_lastPosition.inMilliseconds}ms',
+      );
       unawaited(_transport?.show());
     }
   }
@@ -530,9 +534,14 @@ class VideoWindowHost {
         final inline = _session;
         final t = _transport;
         if (_handoffPlaying && t != null) {
-          final pos = inline?.controller?.value.position ?? _lastPosition;
-          unawaited(t.sendPlay(pos));
-          unawaited(_pauseInlineForHandoff());
+          unawaited(() async {
+            await _pauseInlineForHandoff();
+            final pos = inline?.controller?.value.position ?? _lastPosition;
+            debugPrint(
+              'done, 全屏主窗暂停交接, pos: ${pos.inMilliseconds}ms',
+            );
+            await t.sendPlay(pos);
+          }());
         } else {
           unawaited(inline?.pauseForWindow());
         }

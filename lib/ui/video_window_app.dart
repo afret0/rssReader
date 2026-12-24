@@ -206,7 +206,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
         if (gen != _gen || !mounted) return;
         _maybeSendReady();
         final c = session.controller;
-        if (c != null) {
+        if (c != null && !args.playing) {
           await videoFirstFrame(c);
           if (gen != _gen || !mounted || _firstFrameSent) return;
           _firstFrameSent = true;
@@ -236,6 +236,12 @@ class _VideoWindowAppState extends State<VideoWindowApp>
         unawaited(() async {
           await session.playFromHandoff(Duration(milliseconds: ms));
           if (!mounted) return;
+          if (!_firstFrameSent) {
+            _firstFrameSent = true;
+            unawaited(
+              videoWindowCall('first-frame', const {}).catchError((Object _) => null),
+            );
+          }
           await videoWindowCall('handoff-playing', const {}).catchError((
             Object _,
           ) => null);
