@@ -2361,6 +2361,44 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('fullscreen and rotate buttons keep a 56px hit area', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      expect(
+        tester.getSize(
+          find
+              .ancestor(
+                of: find.byIcon(Icons.fullscreen),
+                matching: find.byType(GestureDetector),
+              )
+              .first,
+        ),
+        const Size(56, 56),
+      );
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      expect(
+        tester.getSize(
+          find
+              .ancestor(
+                of: find.byIcon(Icons.screen_rotation),
+                matching: find.byType(GestureDetector),
+              )
+              .first,
+        ),
+        const Size(56, 56),
+      );
+      await tester.pump(const Duration(milliseconds: 3100));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('second click of a fullscreen double-click does not pause', (
       tester,
     ) async {

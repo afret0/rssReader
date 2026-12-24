@@ -2190,14 +2190,14 @@ class _VideoBlockState extends State<VideoBlock>
                                   _ctrlButton(
                                     icon: Icons.screen_rotation,
                                     label: '横屏播放',
-                                    size: 48,
+                                    size: 56,
                                     onTap: _openLandscape,
                                   )
                                 else
                                   _ctrlButton(
                                     icon: Icons.fullscreen,
                                     label: '全屏播放',
-                                    size: 48,
+                                    size: 56,
                                     onTap: () => unawaited(_openFullscreen()),
                                   ),
                               ],
