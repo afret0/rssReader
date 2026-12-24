@@ -20,6 +20,8 @@ const videoWindowHeartbeatGap = Duration(seconds: 2);
 const videoWindowStaleAfter = Duration(seconds: 6);
 const videoWindowResizeSaveDelay = Duration(milliseconds: 800);
 const videoWindowFirstFrameTimeout = Duration(seconds: 3);
+const videoHandoffSyncTolerance = Duration(milliseconds: 150);
+const videoHandoffSyncMaxRounds = 2;
 const videoWindowMinSize = Size(320, 240);
 
 class VideoWindowResult {
@@ -206,6 +208,7 @@ abstract class VideoWindowTransport {
   Future<void> replace(String argsJson);
   Future<void> show();
   Future<void> sendPlay(Duration position);
+  Future<void> sendAudio();
   Future<void> sendClose();
   Future<void> close();
   Stream<void> get onVanished;
@@ -265,6 +268,15 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     if (c == null) return;
     try {
       await c.invokeMethod('rss-video-play', position.inMilliseconds.toString());
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> sendAudio() async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-audio');
     } catch (_) {}
   }
 
@@ -329,6 +341,8 @@ class VideoWindowHost {
   bool _lastPlaying = false;
   bool _lastEnded = false;
   bool _handoffPlaying = false;
+  bool _swapReady = false;
+  int _syncRounds = 0;
   bool _readyShown = false;
   bool _firstFrameSeen = false;
   Timer? _showFallback;
@@ -364,12 +378,16 @@ class VideoWindowHost {
     _showFallback?.cancel();
     _showFallback = null;
     _handoffPlaying = false;
+    _swapReady = false;
+    _syncRounds = 0;
     _releaseTimer?.cancel();
     _releaseTimer = null;
   }
 
   void _maybeShowWindow() {
-    if (_readyShown && _firstFrameSeen) {
+    if (_readyShown &&
+        (_swapReady || (_firstFrameSeen && !_handoffPlaying))) {
+      _swapReady = true;
       _showFallback?.cancel();
       _showFallback = null;
       debugPrint(
@@ -442,6 +460,8 @@ class VideoWindowHost {
     final c = session.controller;
     final handoffPlaying = playing ?? session.displayPlaying;
     _handoffPlaying = handoffPlaying;
+    _swapReady = false;
+    _syncRounds = 0;
     _readyShown = false;
     _firstFrameSeen = false;
     _showFallback?.cancel();
@@ -534,26 +554,27 @@ class VideoWindowHost {
         final inline = _session;
         final t = _transport;
         if (_handoffPlaying && t != null) {
-          unawaited(() async {
-            await _pauseInlineForHandoff();
-            final pos = inline?.controller?.value.position ?? _lastPosition;
-            debugPrint(
-              'done, 全屏主窗暂停交接, pos: ${pos.inMilliseconds}ms',
-            );
-            await t.sendPlay(pos);
-          }());
+          final pos = inline?.controller?.value.position ?? _lastPosition;
+          debugPrint(
+            'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms',
+          );
+          unawaited(t.sendPlay(pos));
         } else {
           unawaited(inline?.pauseForWindow());
         }
         _maybeShowWindow();
         _showFallback?.cancel();
         _showFallback = Timer(videoWindowFirstFrameTimeout, () {
-          if (!_readyShown || _firstFrameSeen) return;
+          if (!_readyShown || _swapReady) return;
           debugPrint(
-            'skip, 视频窗口首帧信号超时回落直接亮窗, '
-            'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms',
+            'skip, 视频窗口交接信号超时回落直接亮窗, '
+            'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms, '
+            'firstFrame: $_firstFrameSeen',
           );
-          unawaited(_transport?.show());
+          _swapReady = true;
+          unawaited(_pauseInlineForHandoff());
+          unawaited(_transport?.sendAudio());
+          _maybeShowWindow();
         });
         return null;
       case 'first-frame':
@@ -561,6 +582,34 @@ class VideoWindowHost {
         _maybeShowWindow();
         return null;
       case 'handoff-playing':
+        _handoffPlaying = true;
+        final inline = _session;
+        final t = _transport;
+        final mainPos =
+            inline?.controller?.value.position ?? _lastPosition;
+        final childPos = Duration(
+          milliseconds: args['positionMs'] as int? ?? 0,
+        );
+        final drift = mainPos - childPos;
+        if (t != null &&
+            drift.abs() > videoHandoffSyncTolerance &&
+            _syncRounds < videoHandoffSyncMaxRounds) {
+          _syncRounds++;
+          debugPrint(
+            'skip, 全屏交接再对齐, drift: ${drift.inMilliseconds}ms, '
+            'round: $_syncRounds, main: ${mainPos.inMilliseconds}ms',
+          );
+          unawaited(t.sendPlay(mainPos));
+          return null;
+        }
+        debugPrint(
+          'done, 全屏主窗暂停交接, pos: ${mainPos.inMilliseconds}ms, '
+          'drift: ${drift.inMilliseconds}ms',
+        );
+        unawaited(_pauseInlineForHandoff());
+        unawaited(t?.sendAudio());
+        _swapReady = true;
+        _maybeShowWindow();
         return null;
       case 'closed':
         if (_done != null && !_done!.isCompleted) {

@@ -194,6 +194,17 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
     );
   }
 
+  int audioSignals = 0;
+
+  @override
+  Future<void> sendAudio() async {
+    audioSignals++;
+    final handler = _FakeVideoWindowSelf.current?.handler;
+    if (handler != null) {
+      await handler(const MethodCall('rss-video-audio'));
+    }
+  }
+
   @override
   Future<void> sendClose() async {
     closeSignals++;
@@ -2165,6 +2176,8 @@ void main() {
       tester,
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
       await tester.pump();
@@ -2226,7 +2239,12 @@ void main() {
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
       await tester.pump();
+      expect(transport.shows, 0);
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
       expect(transport.shows, greaterThanOrEqualTo(1));
+      expect(transport.audioSignals, 1);
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.pausedIds, contains(1));
       expect(fakePlatform.volumes, contains((1, 0.0)));
@@ -2245,6 +2263,38 @@ void main() {
       expect(fakePlatform.volumes.first.$2, lessThan(0.2));
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.volumes, contains((1, 1.0)));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('playing handoff keeps main playing until positions converge', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      fakePlatform.pausedIds.clear();
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      expect(transport.shows, 0);
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
+      await tester.pump();
+      expect(transport.playPositions, hasLength(2));
+      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      expect(transport.shows, 0);
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2050});
+      await tester.pump();
+      expect(transport.playPositions, hasLength(2));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.pausedIds, contains(1));
+      videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });
 
@@ -2290,12 +2340,17 @@ void main() {
       await tester.pump();
       await tester.pump();
       final transport = _FakeVideoWindowTransport.current!;
+      fakePlatform.pausedIds.clear();
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      expect(transport.shows, 0);
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
       await tester.pump();
       expect(transport.shows, greaterThanOrEqualTo(1));
       await tester.pump(const Duration(milliseconds: 150));
@@ -5178,6 +5233,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 30)));
+      expect(fakePlatform.volumes.last.$2, 0.0);
+      unawaited(session.unmuteHandoff());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(fakePlatform.volumes.last.$2, 1.0);
       session.release();
       await tester.pump(const Duration(milliseconds: 150));
       store.dispose();

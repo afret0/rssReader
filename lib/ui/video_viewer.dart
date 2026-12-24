@@ -975,11 +975,14 @@ class VideoSession extends ChangeNotifier {
         'pos: ${c.value.position.inMilliseconds}ms',
       );
       await playVideoNow(c);
-      if (!_released && controller == c) {
-        await _fadeIn(c, _startVolume);
-      }
     }
     notifyListeners();
+  }
+
+  Future<void> unmuteHandoff() async {
+    final c = controller;
+    if (_released || c == null || !c.value.isInitialized) return;
+    await _fadeIn(c, _startVolume);
   }
 
   void release() {

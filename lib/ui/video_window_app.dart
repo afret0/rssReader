@@ -229,6 +229,8 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       if (args != null && mounted) _start(args);
     } else if (call.method == 'rss-video-close') {
       _releaseFromHost();
+    } else if (call.method == 'rss-video-audio') {
+      unawaited(_session?.unmuteHandoff());
     } else if (call.method == 'rss-video-play') {
       final ms = int.tryParse(call.arguments as String? ?? '') ?? 0;
       final session = _session;
@@ -242,9 +244,10 @@ class _VideoWindowAppState extends State<VideoWindowApp>
               videoWindowCall('first-frame', const {}).catchError((Object _) => null),
             );
           }
-          await videoWindowCall('handoff-playing', const {}).catchError((
-            Object _,
-          ) => null);
+          await videoWindowCall('handoff-playing', {
+            'positionMs':
+                session.controller?.value.position.inMilliseconds ?? ms,
+          }).catchError((Object _) => null);
         }());
       }
     }
