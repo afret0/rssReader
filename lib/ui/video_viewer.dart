@@ -1013,6 +1013,7 @@ class VideoSession extends ChangeNotifier {
       _playingIntent = true;
       userPaused = false;
       ended = false;
+      tapSuppressUntil = clock.now().add(const Duration(milliseconds: 450));
       claimPlayback();
       await applyVideoGain(c, 0);
       c.value = c.value.copyWith(volume: 0);
@@ -1025,6 +1026,22 @@ class VideoSession extends ChangeNotifier {
       await playVideoNow(c);
     }
     notifyListeners();
+  }
+
+  void muteForExit() {
+    final c = controller;
+    if (c == null) return;
+    cancelVolumeFade();
+    unawaited(applyVideoGain(c, 0));
+    c.value = c.value.copyWith(volume: 0);
+  }
+
+  DateTime? tapSuppressUntil;
+
+  void tapToggle() {
+    final until = tapSuppressUntil;
+    if (until != null && clock.now().isBefore(until)) return;
+    togglePlay();
   }
 
   Future<void> unmuteHandoff() async {
@@ -1404,7 +1421,7 @@ class _VideoBlockState extends State<VideoBlock>
       unawaited(_boot(recover: true));
       return;
     }
-    _session.togglePlay();
+    _session.tapToggle();
   }
 
   Rect? _globalRect() {
@@ -2067,7 +2084,7 @@ class _VideoBlockState extends State<VideoBlock>
                       MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
-                          onTap: () => _session.togglePlay(),
+                          onTap: _session.tapToggle,
                           onDoubleTap: _touchUi
                               ? _openLandscape
                               : () => unawaited(_openFullscreen()),
@@ -2168,17 +2185,19 @@ class _VideoBlockState extends State<VideoBlock>
                                     ),
                                   ),
                                 ],
-                                const SizedBox(width: RssSpacing.xs),
+                                const SizedBox(width: RssSpacing.sm),
                                 if (_touchUi)
                                   _ctrlButton(
                                     icon: Icons.screen_rotation,
                                     label: '横屏播放',
+                                    size: 48,
                                     onTap: _openLandscape,
                                   )
                                 else
                                   _ctrlButton(
                                     icon: Icons.fullscreen,
                                     label: '全屏播放',
+                                    size: 48,
                                     onTap: () => unawaited(_openFullscreen()),
                                   ),
                               ],
@@ -2200,6 +2219,7 @@ class _VideoBlockState extends State<VideoBlock>
     required IconData icon,
     required String label,
     required VoidCallback onTap,
+    double size = 40,
   }) {
     return Semantics(
       label: label,
@@ -2209,9 +2229,9 @@ class _VideoBlockState extends State<VideoBlock>
         child: GestureDetector(
           onTap: onTap,
           child: SizedBox(
-            width: 32,
-            height: 32,
-            child: Icon(icon, color: Colors.white, size: 20),
+            width: size,
+            height: size,
+            child: Icon(icon, color: Colors.white, size: 22),
           ),
         ),
       ),
@@ -2416,7 +2436,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
       unawaited(_session.recover());
       return;
     }
-    _session.togglePlay();
+    _session.tapToggle();
   }
 
   @override
@@ -2585,7 +2605,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
                     child: GestureDetector(
-                      onTap: () => _session.togglePlay(),
+                      onTap: _session.tapToggle,
                       onDoubleTap: _close,
                       child: _PlayGlyph(size: 56, replay: _session.showReplay),
                     ),
@@ -2831,7 +2851,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
       unawaited(_session.recover());
       return;
     }
-    _session.togglePlay();
+    _session.tapToggle();
   }
 
   Widget _barButton({
@@ -2941,7 +2961,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           child: MouseRegion(
                             cursor: SystemMouseCursors.click,
                             child: GestureDetector(
-                              onTap: () => _session.togglePlay(),
+                              onTap: _session.tapToggle,
                               onDoubleTap: widget.onClose,
                               child: _PlayGlyph(
                                 size: 56,

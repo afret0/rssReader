@@ -139,6 +139,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   Timer? _resizeSave;
   int _gen = 0;
   bool _readySent = false;
+  bool _selfClosed = false;
   bool _firstFrameSent = false;
   String _error = '';
 
@@ -270,7 +271,10 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     unawaited(() async {
       await _session?.fadeOutForRelease();
       _session?.release();
-      await _self?.close();
+      if (!_selfClosed) {
+        _selfClosed = true;
+        await _self?.close();
+      }
     }());
   }
 
@@ -330,6 +334,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _reportWindowSize();
     final playing = session?.displayPlaying ?? false;
     final ended = session?.showReplay ?? false;
+    session?.muteForExit();
     unawaited(() async {
       try {
         await videoWindowCall('closed', {
@@ -338,6 +343,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           'ended': ended,
         });
       } catch (_) {}
+      _selfClosed = true;
       await _self?.close();
     }());
   }

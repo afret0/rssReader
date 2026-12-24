@@ -396,7 +396,9 @@ Future<void> _openVideoWindowSurface(
   await tester.pump();
   await tester.pump();
   videoCacheOverride = _FakeVideoCache();
-  _FakeVideoWindowSelf.current!.onCloseRoute = () async => nav.pop();
+  _FakeVideoWindowSelf.current!.onCloseRoute = () async {
+    nav.pop();
+  };
 }
 
 Future<void> _pushVideoViewerPage(
@@ -2355,6 +2357,41 @@ void main() {
         find.byIcon(Icons.play_arrow).evaluate().length,
         greaterThan(playBefore),
       );
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('second click of a fullscreen double-click does not pause', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await _openVideoWindowSurface(tester, store);
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      fakePlatform.pausedIds.clear();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byType(VideoPlayer),
+        ),
+      );
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isNot(contains(2)));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(VideoViewerPage),
+          matching: find.byType(VideoPlayer),
+        ),
+      );
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(2));
+      await tester.pump(const Duration(milliseconds: 50));
       videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });
@@ -4941,7 +4978,9 @@ void main() {
       await tester.pump();
       await tester.pump();
       videoCacheOverride = _FakeVideoCache();
-      _FakeVideoWindowSelf.current!.onCloseRoute = () async => nav.pop();
+      _FakeVideoWindowSelf.current!.onCloseRoute = () async {
+    nav.pop();
+  };
       final page = find.byType(VideoViewerPage);
       expect(page, findsOneWidget);
       final pageCenter = tester.getCenter(
@@ -5911,6 +5950,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
       store.dispose();
