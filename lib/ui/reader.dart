@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -1315,6 +1316,9 @@ class _ReaderPaneState extends State<ReaderPane> {
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
+    final sidePad = widget.pagerMode
+        ? RssSpacing.xl
+        : RssLayout.readerDesktopSidePad;
     final selected = _effectiveItem;
     if (selected == null) {
       final empty = Text(
@@ -1334,10 +1338,10 @@ class _ReaderPaneState extends State<ReaderPane> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                RssSpacing.xl,
+              padding: EdgeInsets.fromLTRB(
+                sidePad,
                 RssSpacing.lg,
-                RssSpacing.xl,
+                sidePad,
                 RssSpacing.sm,
               ),
               child: Row(children: [widget.leading!]),
@@ -1358,10 +1362,10 @@ class _ReaderPaneState extends State<ReaderPane> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              RssSpacing.xl,
+            padding: EdgeInsets.fromLTRB(
+              sidePad,
               RssSpacing.lg,
-              RssSpacing.xl,
+              sidePad,
               RssSpacing.sm,
             ),
             child: Row(
@@ -1462,10 +1466,10 @@ class _ReaderPaneState extends State<ReaderPane> {
                       : !widget.scrollable
                       ? const NeverScrollableScrollPhysics()
                       : null,
-                  padding: const EdgeInsets.fromLTRB(
-                    RssSpacing.xl,
+                  padding: EdgeInsets.fromLTRB(
+                    sidePad,
                     0,
-                    RssSpacing.xl,
+                    sidePad,
                     RssSpacing.xxl,
                   ),
                   child: SelectionArea(
@@ -2322,6 +2326,34 @@ class _ImageBlockState extends State<_ImageBlock> {
   }
 }
 
+class _MediaHorizontalFlipRecognizer extends ReaderHorizontalFlipRecognizer {
+  _MediaHorizontalFlipRecognizer({
+    required this.overMedia,
+    super.supportedDevices,
+  });
+
+  final bool Function(Offset globalPosition) overMedia;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) {
+    return overMedia(event.position) && super.isPointerAllowed(event);
+  }
+}
+
+class _MediaVerticalDragRecognizer extends VerticalDragGestureRecognizer {
+  _MediaVerticalDragRecognizer({
+    required this.overMedia,
+    super.supportedDevices,
+  });
+
+  final bool Function(Offset globalPosition) overMedia;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) {
+    return overMedia(event.position) && super.isPointerAllowed(event);
+  }
+}
+
 class _ImageCarousel extends StatefulWidget {
   final List<RssImageRef> images;
   final int startIndex;
@@ -2365,6 +2397,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   static const double _edgeFlipPx = 480;
   static const double _panPagePx = 120;
 
+  final GlobalKey _bandKey = GlobalKey();
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
   int _index = 0;
@@ -2489,8 +2522,33 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     );
   }
 
+  Rect? _mediaRect() {
+    final box = _bandKey.currentContext?.findRenderObject() as RenderBox?;
+    final n = _natural[_index];
+    if (box == null || !box.hasSize || n == null) return null;
+    final size = box.size;
+    final aspect = n.width / n.height;
+    var w = math.min(n.width.toDouble(), size.width);
+    if (w / aspect > widget.capHeight) w = widget.capHeight * aspect;
+    final h = w / aspect;
+    return Rect.fromLTWH(
+        (size.width - w) / 2, (size.height - h) / 2, w, h);
+  }
+
+  bool _overMedia(Offset local) {
+    final rect = _mediaRect();
+    return rect == null || rect.contains(local);
+  }
+
+  bool _overMediaGlobal(Offset global) {
+    final box = _bandKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return true;
+    return _overMedia(box.globalToLocal(global));
+  }
+
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    if (!_overMedia(event.localPosition)) return;
     final dx = event.scrollDelta.dx;
     final dy = event.scrollDelta.dy;
     final double delta;
@@ -2596,17 +2654,23 @@ class _ImageCarouselState extends State<_ImageCarousel> {
               onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
               child: SizedBox(
+                key: _bandKey,
                 height: bandH,
                 child: Listener(
                   onPointerSignal: _onWheel,
-                  onPointerPanZoomStart: markReaderPointerConsumed,
+                  onPointerPanZoomStart: (e) {
+                    if (_overMediaGlobal(e.position)) {
+                      markReaderPointerConsumed(e);
+                    }
+                  },
                   child: RawGestureDetector(
                     gestures: {
-                      ReaderHorizontalFlipRecognizer:
+                      _MediaHorizontalFlipRecognizer:
                           GestureRecognizerFactoryWithHandlers<
-                            ReaderHorizontalFlipRecognizer
+                            _MediaHorizontalFlipRecognizer
                           >(
-                            () => ReaderHorizontalFlipRecognizer(
+                            () => _MediaHorizontalFlipRecognizer(
+                              overMedia: _overMediaGlobal,
                               supportedDevices: const {
                                 PointerDeviceKind.touch,
                                 PointerDeviceKind.trackpad,
@@ -2620,11 +2684,12 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                               ..onCancel = _onHorizontalCancel,
                           ),
                       if (widget.scrollPaging)
-                        VerticalDragGestureRecognizer:
+                        _MediaVerticalDragRecognizer:
                             GestureRecognizerFactoryWithHandlers<
-                              VerticalDragGestureRecognizer
+                              _MediaVerticalDragRecognizer
                             >(
-                              () => VerticalDragGestureRecognizer(
+                              () => _MediaVerticalDragRecognizer(
+                                overMedia: _overMediaGlobal,
                                 supportedDevices: const {
                                   PointerDeviceKind.trackpad,
                                 },
@@ -2899,7 +2964,9 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   static const double _edgeFlipPx = 480;
   static const double _panPagePx = 120;
 
+  final GlobalKey _bandKey = GlobalKey();
   final PageController _page = PageController();
+  final Map<int, Size> _natural = {};
   int _index = 0;
   bool _hover = false;
   DateTime? _lastWheelTs;
@@ -2999,8 +3066,33 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     );
   }
 
+  Rect? _mediaRect() {
+    final box = _bandKey.currentContext?.findRenderObject() as RenderBox?;
+    final n = _natural[_index];
+    if (box == null || !box.hasSize || n == null) return null;
+    if (n.width <= 0 || n.height <= 0) return null;
+    final aspect = n.width / n.height;
+    final size = box.size;
+    final w = math.min(widget.capHeight * aspect, size.width);
+    final h = w / aspect;
+    return Rect.fromLTWH(
+        (size.width - w) / 2, (size.height - h) / 2, w, h);
+  }
+
+  bool _overMedia(Offset local) {
+    final rect = _mediaRect();
+    return rect == null || rect.contains(local);
+  }
+
+  bool _overMediaGlobal(Offset global) {
+    final box = _bandKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return true;
+    return _overMedia(box.globalToLocal(global));
+  }
+
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    if (!_overMedia(event.localPosition)) return;
     final dx = event.scrollDelta.dx;
     final dy = event.scrollDelta.dy;
     final double delta;
@@ -3098,15 +3190,21 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                 key: const ValueKey('video-carousel-band'),
                 height: widget.capHeight,
                 child: Listener(
+                  key: _bandKey,
                   onPointerSignal: _onWheel,
-                  onPointerPanZoomStart: markReaderPointerConsumed,
+                  onPointerPanZoomStart: (e) {
+                    if (_overMediaGlobal(e.position)) {
+                      markReaderPointerConsumed(e);
+                    }
+                  },
                   child: RawGestureDetector(
                     gestures: {
-                      ReaderHorizontalFlipRecognizer:
+                      _MediaHorizontalFlipRecognizer:
                           GestureRecognizerFactoryWithHandlers<
-                            ReaderHorizontalFlipRecognizer
+                            _MediaHorizontalFlipRecognizer
                           >(
-                            () => ReaderHorizontalFlipRecognizer(
+                            () => _MediaHorizontalFlipRecognizer(
+                              overMedia: _overMediaGlobal,
                               supportedDevices: const {
                                 PointerDeviceKind.touch,
                                 PointerDeviceKind.trackpad,
@@ -3120,11 +3218,12 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                               ..onCancel = _onHorizontalCancel,
                           ),
                       if (widget.scrollPaging)
-                        VerticalDragGestureRecognizer:
+                        _MediaVerticalDragRecognizer:
                             GestureRecognizerFactoryWithHandlers<
-                              VerticalDragGestureRecognizer
+                              _MediaVerticalDragRecognizer
                             >(
-                              () => VerticalDragGestureRecognizer(
+                              () => _MediaVerticalDragRecognizer(
+                                overMedia: _overMediaGlobal,
                                 supportedDevices: const {
                                   PointerDeviceKind.trackpad,
                                 },
@@ -3164,6 +3263,14 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   resizable: false,
                                   author: widget.author,
                                   feedServerId: widget.feedServerId,
+                                  onNatural: (s) {
+                                    final old = _natural[i];
+                                    if (old == null ||
+                                        old.width != s.width ||
+                                        old.height != s.height) {
+                                      setState(() => _natural[i] = s);
+                                    }
+                                  },
                                 ),
                               );
                             },

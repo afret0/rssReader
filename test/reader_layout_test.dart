@@ -75,12 +75,15 @@ void main() {
     final body = tester.getTopLeft(bodyFinder);
     expect(title.dx, body.dx);
     expect(meta.dx, body.dx);
-    expect(body.dx, RssSpacing.xl);
-    expect(tester.getTopRight(bodyFinder).dx, 1400 - RssSpacing.xl);
+    expect(body.dx, RssLayout.readerDesktopSidePad);
+    expect(
+      tester.getTopRight(bodyFinder).dx,
+      1400 - RssLayout.readerDesktopSidePad,
+    );
     await _close(tester, store);
   });
 
-  testWidgets('narrow pane keeps content off the divider by xl padding', (
+  testWidgets('narrow desktop pane reserves the pager width as side padding', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -88,6 +91,23 @@ void main() {
     addTearDown(tester.view.reset);
     final store = await _store('<p>正文一句话。</p>');
     await _pump(tester, store);
+    final title = tester.getTopLeft(
+      find.text('中欧关系：峰会期间释放积极信号', findRichText: true),
+    );
+    final body = tester.getTopLeft(find.text('正文一句话。', findRichText: true));
+    expect(body.dx, RssLayout.readerDesktopSidePad);
+    expect(title.dx, RssLayout.readerDesktopSidePad);
+    final chip = tester.getTopLeft(find.byKey(const Key('reader-feed-chip')));
+    expect(chip.dx, RssLayout.readerDesktopSidePad);
+    await _close(tester, store);
+  });
+
+  testWidgets('vertical pager keeps xl side padding', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final store = await _store('<p>正文一句话。</p>');
+    await _pump(tester, store, pager: true);
     final title = tester.getTopLeft(
       find.text('中欧关系：峰会期间释放积极信号', findRichText: true),
     );

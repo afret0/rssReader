@@ -2003,6 +2003,139 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('wheel beside a narrowed carousel image scrolls the article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/margin-a.png': _FakeClient(tall),
+      'https://x.example/margin-b.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/margin-a.png"/>'
+      '<img src="https://x.example/margin-b.png"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await _warm(tester, 'https://x.example/margin-a.png');
+    await _warm(tester, 'https://x.example/margin-b.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    Future<void> wheel(Offset delta, Offset pos) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: pos, scrollDelta: delta),
+      );
+      await tester.pump();
+    }
+
+    var band = tester.getRect(find.byType(PageView).first);
+    expect(band.width, greaterThan(400));
+    await wheel(const Offset(0, 120), Offset(band.right - 20, band.center.dy));
+    expect(find.text('1/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+
+    final gesture = await tester.startGesture(
+      Offset(band.right - 20, band.center.dy),
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(
+      Offset(band.right - 20, band.center.dy),
+      pan: const Offset(0, -60),
+    );
+    await tester.pump();
+    await gesture.panZoomUpdate(
+      Offset(band.right - 20, band.center.dy),
+      pan: const Offset(0, -180),
+    );
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    expect(find.text('1/2'), findsOneWidget);
+
+    band = tester.getRect(find.byType(PageView).first);
+    await wheel(const Offset(0, 120), band.center);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/2'), findsOneWidget);
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('wheel beside a narrowed carousel video scrolls the article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/vmargin-a.png': _FakeClient(tall),
+      'https://x.example/vmargin-b.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/vmargin-a.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v1"></source>'
+      '</video>'
+      '<video controls poster="https://x.example/vmargin-b.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v2"></source>'
+      '</video>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/vmargin-a.png');
+    await _warm(tester, 'https://x.example/vmargin-b.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    Future<void> wheel(Offset delta, Offset pos) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: pos, scrollDelta: delta),
+      );
+      await tester.pump();
+    }
+
+    var band = tester.getRect(find.byType(PageView).first);
+    expect(band.width, greaterThan(400));
+    await wheel(const Offset(0, 120), Offset(band.right - 20, band.center.dy));
+    expect(find.text('1/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+
+    band = tester.getRect(find.byType(PageView).first);
+    await wheel(const Offset(0, 120), band.center);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/2'), findsOneWidget);
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('wheel past last image scrolls to the video below, no article flip', (
     tester,
   ) async {
@@ -2192,7 +2325,7 @@ void main() {
     await tester.pump();
     expect(find.text('1/2'), findsOneWidget);
     final band = tester.getRect(find.byType(PageView));
-    expect(band.width, closeTo(1400 - 2 * RssSpacing.xl, 1));
+    expect(band.width, closeTo(1400 - 2 * RssLayout.readerDesktopSidePad, 1));
     expect(band.center.dx, closeTo(700, 1));
     await _teardown(tester, store);
   });

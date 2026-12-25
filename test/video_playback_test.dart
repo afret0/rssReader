@@ -6442,7 +6442,7 @@ void main() {
     testWidgets('video stays within article column and resize persists', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
@@ -6468,7 +6468,7 @@ void main() {
       final before = tester.getSize(find.byType(VideoPlayer));
       expect(before.width, closeTo(720 * 16 / 9, 1));
       final block = tester.getRect(find.byType(VideoBlock));
-      expect(block.center.dx, closeTo(700, 1));
+      expect(block.center.dx, closeTo(720, 1));
       await tester.dragFrom(
         Offset(block.right - 4, block.center.dy),
         const Offset(-300, 0),

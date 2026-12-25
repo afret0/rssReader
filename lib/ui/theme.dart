@@ -47,6 +47,7 @@ class RssLayout {
   static const double listMax = 520;
   static const double readerMin = 420;
   static const double readerMaxMeasure = 760;
+  static const double readerDesktopSidePad = 64;
   static const double handleHit = 7;
   static const double rowMinHeight = 44;
   static const double settingsColumnWidth = 456;
