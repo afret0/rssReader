@@ -2423,6 +2423,36 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('mirrored fullscreen playing never replays the paused inline video', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await _openVideoWindowSurface(tester, store);
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      expect(fakePlatform.pausedIds, contains(1));
+      await _sendVideoWindowMessage('heartbeat', {
+        'positionMs': 2000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      final playsBefore =
+          fakePlatform.playedIds.where((id) => id == 1).length;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(fakePlatform.playedIds.where((id) => id == 1).length, playsBefore);
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen and rotate buttons keep a 56px hit area', (
       tester,
     ) async {

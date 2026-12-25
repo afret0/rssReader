@@ -346,6 +346,8 @@ class VideoSession extends ChangeNotifier {
   void _ensureStallWatch() {
     if (_released) return;
     if (displayPlaying &&
+        remotePlaying == null &&
+        !_handoffBusy &&
         !starting &&
         !startBuffering &&
         !switching &&
@@ -366,6 +368,8 @@ class VideoSession extends ChangeNotifier {
     if (c == null ||
         !c.value.isInitialized ||
         !displayPlaying ||
+        remotePlaying != null ||
+        _handoffBusy ||
         starting ||
         startBuffering ||
         switching ||
@@ -1138,9 +1142,18 @@ class VideoSession extends ChangeNotifier {
   }
 
   Future<void> _handoffTail = Future<void>.value();
+  bool _handoffBusy = false;
 
   Future<void> _runHandoff(Future<void> Function() body) {
-    final run = _handoffTail.then((_) => body());
+    final run = _handoffTail.then((_) async {
+      _handoffBusy = true;
+      try {
+        await body();
+      } finally {
+        _handoffBusy = false;
+        _ensureStallWatch();
+      }
+    });
     _handoffTail = run.then((_) {}, onError: (Object _) {});
     return run;
   }
