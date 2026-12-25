@@ -1812,6 +1812,12 @@ class _VideoBlockState extends State<VideoBlock>
       unawaited(openRssLink(store, ref.pageUrl));
       return;
     }
+    if (_goneShown) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('视频已被作者删除或设为私密')),
+      );
+      return;
+    }
     if (_session.starting) return;
     _bootFailed = false;
     _resetAutoRetry();
@@ -2454,7 +2460,13 @@ class _VideoBlockState extends State<VideoBlock>
             padding: const EdgeInsets.symmetric(horizontal: RssSpacing.md),
             child: Row(
               children: [
-                if (_session.starting)
+                if (_goneShown)
+                  _VideoBadge(
+                    label: '已删除',
+                    background: t.danger,
+                    emphasized: true,
+                  )
+                else if (_session.starting)
                   const SizedBox(
                     width: 32,
                     height: 32,
@@ -2470,7 +2482,7 @@ class _VideoBlockState extends State<VideoBlock>
                   const _PlayGlyph(size: 32),
                 const SizedBox(width: RssSpacing.md),
                 Text(
-                  '播放视频 · ${ref.label}',
+                  _goneShown ? '视频已被作者删除或设为私密' : '播放视频 · ${ref.label}',
                   style: TextStyle(fontSize: 13, color: t.ink),
                 ),
               ],
@@ -2545,7 +2557,13 @@ class _VideoBlockState extends State<VideoBlock>
                             ),
                           ),
                         ),
-                        if (_session.starting)
+                        if (_goneShown)
+                          _VideoBadge(
+                            label: '已删除',
+                            background: t.danger,
+                            emphasized: true,
+                          )
+                        else if (_session.starting)
                           Container(
                             width: 56,
                             height: 56,
@@ -2561,19 +2579,7 @@ class _VideoBlockState extends State<VideoBlock>
                           )
                         else
                           const _PlayGlyph(size: 56),
-                        if (_goneShown)
-                          Align(
-                            alignment: Alignment.center,
-                            child: Transform.translate(
-                              offset: const Offset(0, -52),
-                              child: _VideoBadge(
-                                label: '已删除',
-                                background: t.danger,
-                                emphasized: true,
-                              ),
-                            ),
-                          )
-                        else
+                        if (!_goneShown)
                           Positioned(
                             top: RssSpacing.sm,
                             right: RssSpacing.sm,

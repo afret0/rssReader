@@ -4250,8 +4250,12 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fake = _FakeLauncher();
       UrlLauncherPlatform.instance = fake;
+      var requests = 0;
       final store = await seedStore(
-        MockClient((req) async => http.Response('', 404)),
+        MockClient((req) async {
+          requests++;
+          return http.Response('', 404);
+        }),
         '<video controls poster="https://p3.example/cover.jpeg">'
         '<source src="https://www.douyin.com/aweme/v1/play/?video_id=dead"></source>'
         '</video>',
@@ -4272,16 +4276,22 @@ void main() {
       expect(find.text('视频已被作者删除或设为私密'), findsOneWidget);
       expect(find.text('视频加载失败'), findsNothing);
       expect(find.text('已删除'), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       final badgeRect = tester
           .getRect(find.text('已删除'))
           .expandToInclude(tester.getRect(find.byIcon(Icons.error_outline)));
-      final glyphRect = tester.getRect(find.byIcon(Icons.play_arrow));
-      expect((badgeRect.center.dx - glyphRect.center.dx).abs(), lessThan(1));
-      expect(
-        glyphRect.center.dy - badgeRect.center.dy,
-        moreOrLessEquals(52, epsilon: 1),
-      );
-      expect(badgeRect.bottom, lessThan(glyphRect.top));
+      final posterRect = tester.getRect(find.byType(Image).first);
+      expect((badgeRect.center.dx - posterRect.center.dx).abs(), lessThan(1));
+      expect((badgeRect.center.dy - posterRect.center.dy).abs(), lessThan(1));
+      final requestsAfterFail = requests;
+      await tester.tap(find.text('已删除'), warnIfMissed: false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(requests, requestsAfterFail);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      expect(find.text('视频已被作者删除或设为私密'), findsOneWidget);
       expect(find.text('抖音视频'), findsNothing);
       expect(fake.launched, isEmpty);
       expect(store.isVideoGone('douyin:7716611802474519013'), isTrue);
