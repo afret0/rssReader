@@ -35,6 +35,9 @@ Future<double> platformVideoBufferedSeconds(
 Future<double> platformVideoCacheSpeed(VideoPlayerController controller) async =>
     0;
 
+Future<bool> platformVideoActualPlaying(VideoPlayerController controller) async =>
+    controller.value.isPlaying;
+
 Future<void> platformVideoFirstFrame(VideoPlayerController controller) async {}
 
 Future<void> platformApplyVideoGain(

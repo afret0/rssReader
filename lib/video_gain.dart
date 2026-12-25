@@ -86,6 +86,17 @@ Future<double> videoCacheSpeed(VideoPlayerController controller) {
   return platformVideoCacheSpeed(controller);
 }
 
+typedef VideoPlayingProbe =
+    Future<bool> Function(VideoPlayerController controller);
+
+VideoPlayingProbe? videoPlayingProbeOverride;
+
+Future<bool> videoActualPlaying(VideoPlayerController controller) {
+  final override = videoPlayingProbeOverride;
+  if (override != null) return override(controller);
+  return platformVideoActualPlaying(controller);
+}
+
 typedef VideoFirstFrameWaiter =
     Future<void> Function(VideoPlayerController controller);
 

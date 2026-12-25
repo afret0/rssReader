@@ -83,6 +83,25 @@ Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {
   _seekFramedropReady[platform] = true;
 }
 
+Future<bool> platformVideoActualPlaying(
+  VideoPlayerController controller,
+) async {
+  if (Platform.isMacOS || Platform.isAndroid) {
+    final platform = _mediaKitPlayer(controller)?.platform;
+    if (platform is NativePlayer) {
+      try {
+        final v = await platform.getProperty(
+          'pause',
+          waitForInitialization: false,
+        );
+        if (v == 'yes') return false;
+        if (v == 'no') return true;
+      } catch (_) {}
+    }
+  }
+  return controller.value.isPlaying;
+}
+
 Future<double> platformVideoCacheSpeed(VideoPlayerController controller) async {
   if (Platform.isMacOS || Platform.isAndroid) {
     final platform = _mediaKitPlayer(controller)?.platform;

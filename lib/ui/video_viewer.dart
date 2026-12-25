@@ -393,6 +393,7 @@ class VideoSession extends ChangeNotifier {
   int _echoChecks = 0;
   int _stallPlayChecks = 0;
   bool _stallPlayReissued = false;
+  bool _echoPauseBusy = false;
   Timer? _stallTimer;
   bool _released = false;
 
@@ -404,7 +405,9 @@ class VideoSession extends ChangeNotifier {
 
   void _ensureStallWatch() {
     if (_released) return;
-    if (displayPlaying &&
+    final echoWatch =
+        (autoPaused || userPaused) && !ended && controller != null;
+    if ((displayPlaying || echoWatch) &&
         remotePlaying == null &&
         !_handoffBusy &&
         !starting &&
@@ -424,6 +427,21 @@ class VideoSession extends ChangeNotifier {
   void checkStall() {
     _ensureStallWatch();
     final c = controller;
+    if (!displayPlaying &&
+        (autoPaused || userPaused) &&
+        !ended &&
+        remotePlaying == null &&
+        !_handoffBusy &&
+        !starting &&
+        !startBuffering &&
+        !switching &&
+        !preloading &&
+        c != null &&
+        c.value.isInitialized &&
+        !_echoPauseBusy) {
+      _echoPauseBusy = true;
+      unawaited(_silenceEchoPlay(c));
+    }
     if (c == null ||
         !c.value.isInitialized ||
         !displayPlaying ||
@@ -483,6 +501,39 @@ class VideoSession extends ChangeNotifier {
     final stalled = now.difference(_stallSince!);
     if (_stallRecovering || stalled < stallTimeout) return;
     unawaited(_recoverIfFrozen(c, at, stalled));
+  }
+
+  Future<void> _silenceEchoPlay(VideoPlayerController c) async {
+    try {
+      final bool playing;
+      try {
+        playing = await videoActualPlaying(
+          c,
+        ).timeout(const Duration(seconds: 2), onTimeout: () => false);
+      } catch (_) {
+        return;
+      }
+      if (_released ||
+          !identical(controller, c) ||
+          displayPlaying ||
+          remotePlaying != null ||
+          _handoffBusy ||
+          starting ||
+          startBuffering ||
+          switching ||
+          preloading ||
+          !playing) {
+        return;
+      }
+      debugPrint(
+        'done, 意图已停但播放器仍在播补发暂停, provider: ${ref.provider.name}, '
+        'id: ${ref.id}, position: ${c.value.position.inMilliseconds}ms, '
+        'valuePlaying: ${c.value.isPlaying}',
+      );
+      await pauseVideoNow(c);
+    } finally {
+      _echoPauseBusy = false;
+    }
   }
 
   Future<void> _markStallBuffered(VideoPlayerController c, Duration at) async {
@@ -545,6 +596,7 @@ class VideoSession extends ChangeNotifier {
   bool _rebufferWaiting = false;
 
   void _onControllerValue() {
+    _ensureStallWatch();
     _observeEnded();
     _maybeResumeRebuffer();
   }

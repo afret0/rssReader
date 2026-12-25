@@ -8654,6 +8654,81 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('late play echo after re-background is silenced to match the paused UI', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      void lock() {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      }
+
+      void unlock() {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+
+      lock();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      VideoPlayerController? echoC;
+      videoPlayOverride = (c) async {
+        echoC = c;
+        await Future.delayed(const Duration(milliseconds: 600));
+        await c.play();
+      };
+      addTearDown(() => videoPlayOverride = null);
+      unlock();
+      await tester.pump();
+      await tester.pump();
+      lock();
+      await tester.pump();
+      fakePlatform.pausedIds.clear();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(echoC, isNotNull);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        echoC!.value.isPlaying,
+        isFalse,
+        reason: 'intent paused must silence a late play echo',
+      );
+      expect(fakePlatform.pausedIds, contains(1));
+      videoPlayOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('native-only play echo is re-paused through the player probe', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.pausedIds.clear();
+      fakePlatform.playedIds.clear();
+      videoPlayingProbeOverride = (_) async => true;
+      addTearDown(() => videoPlayingProbeOverride = null);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.pausedIds,
+        contains(1),
+        reason: 'mpv playing against a paused intent must re-assert pause',
+      );
+      expect(fakePlatform.playedIds, isNot(contains(1)));
+      videoPlayingProbeOverride = null;
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('frozen position with stale playing flag re-asserts play then recovers', (
       tester,
     ) async {
