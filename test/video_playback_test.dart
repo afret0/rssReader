@@ -269,6 +269,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final createdSources = <String>[];
   final playedIds = <int>[];
   final pausedIds = <int>[];
+  final playingNow = <int>{};
   final seeks = <(int, Duration)>[];
   final volumes = <(int, double)>[];
   final speeds = <(int, double)>[];
@@ -318,6 +319,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> play(int playerId) async {
     playedIds.add(playerId);
+    playingNow.add(playerId);
     _playClock[playerId] = clock.now();
     _streams[playerId]?.add(
       VideoEvent(
@@ -330,6 +332,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> pause(int playerId) async {
     pausedIds.add(playerId);
+    playingNow.remove(playerId);
     _freeze(playerId);
     _streams[playerId]?.add(
       VideoEvent(
@@ -424,6 +427,15 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
       PlatformException(code: 'VideoError', message: 'cdn 403'),
     );
   }
+
+  double gainOf(int id) {
+    for (final v in volumes.reversed) {
+      if (v.$1 == id) return v.$2;
+    }
+    return 1.0;
+  }
+
+  bool audible(int id) => playingNow.contains(id) && gainOf(id) > 0.001;
 
   Future<void> closeAll() async {
     for (final c in _streams.values) {
@@ -2753,6 +2765,86 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(fakePlatform.playedIds.where((id) => id == 1).length, playsBefore);
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('closing during the entry fade never unmutes the child after exit', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await tester.pump();
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final audioBefore = transport.audioSignals;
+      expect(fakePlatform.playingNow, contains(1));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 2000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 1600));
+      await tester.pump();
+      expect(
+        transport.audioSignals,
+        audioBefore,
+        reason: 'child must not be unmuted after the window closed',
+      );
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen entry and exit never leave two windows audible', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      void check() {
+        expect(
+          fakePlatform.audible(1) && fakePlatform.audible(2),
+          isFalse,
+          reason:
+              'main playing=${fakePlatform.playingNow.contains(1)} '
+              'gain=${fakePlatform.gainOf(1)} | '
+              'child playing=${fakePlatform.playingNow.contains(2)} '
+              'gain=${fakePlatform.gainOf(2)}',
+        );
+      }
+
+      Future<void> step([Duration d = Duration.zero]) async {
+        await tester.pump(d);
+        check();
+      }
+
+      await tester.pump(const Duration(milliseconds: 120));
+      await _openVideoWindowSurface(tester, store);
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await step();
+      await _sendVideoWindowMessage('first-frame', {});
+      await step();
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      for (var i = 0; i < 12; i++) {
+        await step(const Duration(milliseconds: 20));
+      }
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await _FakeVideoWindowSelf.current!.onCloseRoute?.call();
+      for (var i = 0; i < 30; i++) {
+        await step(const Duration(milliseconds: 40));
+      }
+      await step(const Duration(milliseconds: 1600));
       videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });

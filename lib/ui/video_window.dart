@@ -472,8 +472,10 @@ class VideoWindowHost {
 
   void _armShowFallback() {
     _showFallback?.cancel();
+    final done = _done;
     _showFallback = Timer(videoWindowFirstFrameTimeout, () {
       if (!_readyShown || _swapReady) return;
+      if (done == null || done.isCompleted) return;
       debugPrint(
         'skip, 视频窗口交接信号超时回落直接亮窗, '
         'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms, '
@@ -487,6 +489,7 @@ class VideoWindowHost {
             ? _handoffPlaying
             : !s.userPaused && !s.ended;
         await _pauseInlineForHandoff();
+        if (done.isCompleted) return;
         final t = _transport;
         if (t != null) {
           unawaited(playingNow ? t.sendAudio() : t.sendPause());
@@ -912,6 +915,7 @@ class VideoWindowHost {
             : !inline.userPaused && !inline.ended;
         unawaited(() async {
           await _pauseInlineForHandoff();
+          if (done.isCompleted) return;
           if (t != null) {
             unawaited(playingNow ? t.sendAudio() : t.sendPause());
           }
