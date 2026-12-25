@@ -853,7 +853,7 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 }
 
 class ReaderPane extends StatefulWidget {
-  static const double endSwipeFraction = 1 / 6;
+  static const double endSwipeFraction = 1 / 10;
 
   final AppStore store;
   final bool showBack;

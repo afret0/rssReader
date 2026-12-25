@@ -1709,7 +1709,8 @@ class _VideoBlockState extends State<VideoBlock>
     if (!isDesktopWindow || !widget.active) return;
     final c = _session.controller;
     if (c == null || !c.value.isInitialized || _session.hasError) return;
-    if (!identical(_activeInlineController, c)) return;
+    final claimed = _activeInlineController;
+    if (claimed != null && !identical(claimed, c)) return;
     final sig = '${identityHashCode(c)}|${_session.displayPlaying}';
     if (sig == _warmSig) return;
     _warmSig = sig;

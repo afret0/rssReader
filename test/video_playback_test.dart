@@ -3271,6 +3271,40 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('preloaded paused video primes mpv without playing', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      store.videoPreload = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(fakePlatform.playedIds, isEmpty);
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.replaced, isNotEmpty);
+      final prime = VideoWindowArgs.decode(transport.replaced.last)!;
+      expect(prime.prime, isTrue);
+      expect(prime.playing, isFalse);
+      expect(prime.ref.id, 'Ru4TwcDrj');
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('warm idle TTL releases the primed mpv but keeps the engine', (
       tester,
     ) async {
