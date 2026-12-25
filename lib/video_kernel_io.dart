@@ -8,6 +8,8 @@ import 'package:video_player/video_player.dart';
 import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import 'video_command_gate.dart';
+
 void installVideoKernel() {
   if (Platform.isMacOS || Platform.isAndroid) {
     VideoPlayerMediaKit.ensureInitialized(android: true, macOS: true);
@@ -22,9 +24,14 @@ Future<void> platformPauseVideo(VideoPlayerController controller) async {
     final platform = _mediaKitPlayer(controller)?.platform;
     if (platform is NativePlayer) native = platform;
   }
-  if (native != null) unawaited(native.pause(synchronized: false));
-  await controller.pause();
-  if (native != null) unawaited(native.pause(synchronized: false));
+  await runVideoCommand(
+    controller: controller,
+    action: 'pause',
+    native: native == null
+        ? null
+        : (isCurrent) => _nativeCommand(native!, false, isCurrent),
+    syncController: controller.pause,
+  );
 }
 
 Future<void> platformPlayVideo(VideoPlayerController controller) async {
@@ -33,9 +40,32 @@ Future<void> platformPlayVideo(VideoPlayerController controller) async {
     final platform = _mediaKitPlayer(controller)?.platform;
     if (platform is NativePlayer) native = platform;
   }
-  if (native != null) unawaited(native.play(synchronized: false));
-  await controller.play();
-  if (native != null) unawaited(native.play(synchronized: false));
+  await runVideoCommand(
+    controller: controller,
+    action: 'play',
+    native: native == null
+        ? null
+        : (isCurrent) => _nativeCommand(native!, true, isCurrent),
+    syncController: controller.play,
+  );
+}
+
+Future<void> _nativeCommand(
+  NativePlayer native,
+  bool play,
+  bool Function() isCurrent,
+) async {
+  await native.waitForPlayerInitialization;
+  await native.waitForVideoControllerInitializationIfAttached;
+  if (!isCurrent()) {
+    debugPrint('skip, 丢弃过期播放指令, action: ${play ? 'play' : 'pause'}');
+    return;
+  }
+  if (play) {
+    unawaited(native.play(synchronized: false));
+  } else {
+    unawaited(native.pause(synchronized: false));
+  }
 }
 
 Future<void> platformSeekVideo(
