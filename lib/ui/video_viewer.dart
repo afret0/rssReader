@@ -2258,6 +2258,15 @@ class _VideoBlockState extends State<VideoBlock>
                         onDoubleTapUndo: _undoSurfaceTap,
                         onMenu: (pos) => unawaited(_showMenu(pos)),
                         onInteract: _pokeControls,
+                        bottomInset: RssSpacing.lg + 56 + RssSpacing.xs,
+                        onBottomTap: () {
+                          _focus.requestFocus();
+                          if (!_controlsVisible) {
+                            _pokeControls();
+                            return;
+                          }
+                          _onSurfaceTap();
+                        },
                         child: VideoPlayer(c),
                       ),
                     ),
@@ -2768,6 +2777,14 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     onDoubleTap: _close,
                     onDoubleTapUndo: _undoSurfaceTap,
                     onInteract: _pokeControls,
+                    bottomInset: safe.bottom + RssSpacing.sm + 40,
+                    onBottomTap: () {
+                      if (!_controlsVisible) {
+                        _pokeControls();
+                        return;
+                      }
+                      _onSurfaceTap();
+                    },
                     child: c == null
                         ? Center(
                             child: _error != null
@@ -3137,6 +3154,14 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           onDoubleTap: widget.onClose,
                           onDoubleTapUndo: _undoSurfaceTap,
                           onInteract: _pokeControls,
+                          bottomInset: insetBottom + RssSpacing.sm + 40,
+                          onBottomTap: () {
+                            if (!_controlsVisible) {
+                              _pokeControls();
+                              return;
+                            }
+                            _onSurfaceTap();
+                          },
                           child: c == null
                               ? const Center(
                                   child: SizedBox(
@@ -3342,6 +3367,8 @@ class VideoSpeedSurface extends StatefulWidget {
   final VoidCallback? onDoubleTapUndo;
   final void Function(Offset globalPosition)? onMenu;
   final VoidCallback? onInteract;
+  final double bottomInset;
+  final VoidCallback? onBottomTap;
   const VideoSpeedSurface({
     super.key,
     required this.session,
@@ -3351,6 +3378,8 @@ class VideoSpeedSurface extends StatefulWidget {
     this.onDoubleTapUndo,
     this.onMenu,
     this.onInteract,
+    this.bottomInset = 0,
+    this.onBottomTap,
   });
 
   static const rewindStep = Duration(seconds: 2);
@@ -3374,6 +3403,16 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
   void _onTapUp(TapUpDetails d) {
     final box = context.findRenderObject();
     final size = box is RenderBox && box.hasSize ? box.size : Size.zero;
+    final bottom = widget.onBottomTap;
+    if (bottom != null &&
+        widget.bottomInset > 0 &&
+        size.height > 0 &&
+        d.localPosition.dy >= size.height - widget.bottomInset) {
+      _lastTapAt = null;
+      _lastTapPos = null;
+      bottom();
+      return;
+    }
     final center = size.center(Offset.zero);
     final off = d.localPosition - center;
     final half = VideoSpeedSurface.centerSingleZone / 2;
