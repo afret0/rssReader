@@ -129,7 +129,7 @@ Future<AppStore> _store() async {
   return store;
 }
 
-Future<void> _seed(AppStore store) async {
+Future<void> _seed(AppStore store, {bool carouselAtEnd = false}) async {
   await store.db.insertFeed(
     FeedsCompanion.insert(
       id: 'f1',
@@ -157,7 +157,9 @@ Future<void> _seed(AppStore store) async {
       feedId: 'f1',
       title: '荷兰法院宣布禁售Meta智慧眼镜',
       contentHtml: Value(
-        '<img src="$_imgUrl"/>${paras.join()}$carousel${tail.join()}',
+        carouselAtEnd
+            ? '${paras.join()}$carousel'
+            : '<img src="$_imgUrl"/>${paras.join()}$carousel${tail.join()}',
       ),
       publishedAt: 1001,
       fetchedAt: 1,
@@ -301,6 +303,92 @@ void main() {
       store.selectedArticleId,
       'mf-2',
       reason: '单图上触摸板横滑应翻到下一篇',
+    );
+
+    debugDefaultTargetPlatformOverride = null;
+    debugNetworkImageHttpClientProvider = null;
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('vertical trackpad on last carousel image at article bottom flips', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final png = await _png(tester, 1153, 755);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final store = await _store();
+    await _seed(store, carouselAtEnd: true);
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(
+      () => precacheImage(
+        NetworkImage(_imgUrl, headers: imageRequestHeaders(_imgUrl)),
+        tester.element(find.byType(SizedBox)),
+      ),
+    );
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final pane = tester.getRect(find.byType(DesktopReaderPager));
+    final scroll = tester
+        .state<ScrollableState>(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('mf-1')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        )
+        .position;
+
+    Future<void> swipe(Offset at, Offset pan) async {
+      final g = await tester.startGesture(at, kind: PointerDeviceKind.trackpad);
+      await g.panZoomUpdate(at, pan: pan);
+      await g.panZoomEnd();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    final textAt = Offset(pane.center.dx, pane.top + 80);
+    var guard = 0;
+    while (scroll.pixels < scroll.maxScrollExtent - 1 && guard < 40) {
+      await swipe(textAt, const Offset(0, -300));
+      guard++;
+    }
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(scroll.pixels, closeTo(scroll.maxScrollExtent, 1));
+
+    final band = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('mf-1')),
+            matching: find.byType(PageView),
+          )
+          .first,
+    );
+    for (var i = 0; i < 3; i++) {
+      await swipe(band.center, const Offset(0, -130));
+    }
+    expect(store.selectedArticleId, 'mf-1', reason: '翻图手势不应翻文章');
+
+    await swipe(band.center, const Offset(0, -120));
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      store.selectedArticleId,
+      'mf-2',
+      reason: '末张图+文末的竖滑应翻下一篇（consumed 推迟到识别器 accept）',
     );
 
     debugDefaultTargetPlatformOverride = null;

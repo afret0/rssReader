@@ -56,6 +56,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   Offset _hLastPos = Offset.zero;
   bool _hActive = false;
   bool _hSkip = false;
+  PointerPanZoomStartEvent? _hStartEvent;
   bool _snapping = false;
   bool _flipping = false;
   Axis _axis = Axis.horizontal;
@@ -265,11 +266,14 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
 
   void _onPanStart(PointerPanZoomStartEvent event) {
     _hPan = Offset.zero;
+    _hStartEvent = event;
     _hSkip = readerPointerConsumed(event);
   }
 
   void _onPanUpdate(PointerPanZoomUpdateEvent event) {
-    if (_hSkip || readerPointerConsumed(event)) return;
+    final start = _hStartEvent;
+    if (!_hSkip && start != null && readerPointerConsumed(start)) _hSkip = true;
+    if (_hSkip) return;
     _hPan += event.panDelta;
     _hLastPos = event.position;
     final page = _page;
@@ -305,6 +309,9 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
   }
 
   void _onPanEnd(PointerPanZoomEndEvent event) {
+    final start = _hStartEvent;
+    _hStartEvent = null;
+    if (!_hSkip && start != null && readerPointerConsumed(start)) _hSkip = true;
     if (_hSkip || !_hActive) {
       _hPan = Offset.zero;
       return;

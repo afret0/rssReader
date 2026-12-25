@@ -2336,6 +2336,8 @@ class _MediaHorizontalFlipRecognizer extends ReaderHorizontalFlipRecognizer {
   final bool Function(Offset globalPosition) overMedia;
   double _panDx = 0;
   double _panDy = 0;
+  PointerPanZoomStartEvent? _panStart;
+  int? _panPointer;
 
   @override
   bool isPointerAllowed(PointerEvent event) {
@@ -2348,10 +2350,27 @@ class _MediaHorizontalFlipRecognizer extends ReaderHorizontalFlipRecognizer {
   }
 
   @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _panPointer = null;
+    super.addAllowedPointer(event);
+  }
+
+  @override
   void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
     _panDx = 0;
     _panDy = 0;
+    _panStart = event;
+    _panPointer = event.pointer;
     super.addAllowedPointerPanZoom(event);
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    final start = _panStart;
+    if (pointer == _panPointer && start != null) {
+      markReaderPointerConsumed(start);
+    }
+    super.acceptGesture(pointer);
   }
 
   @override
@@ -2382,6 +2401,8 @@ class _MediaVerticalDragRecognizer extends VerticalDragGestureRecognizer {
   final int Function() count;
   int _startIndex = 0;
   double _dy = 0;
+  PointerPanZoomStartEvent? _panStart;
+  int? _panPointer;
 
   @override
   bool isPointerAllowed(PointerEvent event) {
@@ -2395,6 +2416,7 @@ class _MediaVerticalDragRecognizer extends VerticalDragGestureRecognizer {
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
+    _panPointer = null;
     _beginGesture();
     super.addAllowedPointer(event);
   }
@@ -2402,7 +2424,18 @@ class _MediaVerticalDragRecognizer extends VerticalDragGestureRecognizer {
   @override
   void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
     _beginGesture();
+    _panStart = event;
+    _panPointer = event.pointer;
     super.addAllowedPointerPanZoom(event);
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    final start = _panStart;
+    if (pointer == _panPointer && start != null) {
+      markReaderPointerConsumed(start);
+    }
+    super.acceptGesture(pointer);
   }
 
   void _beginGesture() {
@@ -2713,11 +2746,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                 height: bandH,
                 child: Listener(
                   onPointerSignal: _onWheel,
-                  onPointerPanZoomStart: (e) {
-                    if (_overMediaGlobal(e.position)) {
-                      markReaderPointerConsumed(e);
-                    }
-                  },
                   child: RawGestureDetector(
                     gestures: {
                       _MediaHorizontalFlipRecognizer:
@@ -3282,11 +3310,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                 child: Listener(
                   key: _bandKey,
                   onPointerSignal: _onWheel,
-                  onPointerPanZoomStart: (e) {
-                    if (_overMediaGlobal(e.position)) {
-                      markReaderPointerConsumed(e);
-                    }
-                  },
                   child: RawGestureDetector(
                     gestures: {
                       _MediaHorizontalFlipRecognizer:
