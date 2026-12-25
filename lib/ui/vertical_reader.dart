@@ -764,4 +764,7 @@ class _VerticalBoundaryHost implements ReaderBoundaryHost {
 
   @override
   void boundaryCancel() => _state._onHorizontalCancel();
+
+  @override
+  void boundaryWheelFlip(int delta) {}
 }

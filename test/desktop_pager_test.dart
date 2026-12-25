@@ -487,7 +487,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('desktop vertical trackpad over carousel scrolls article, not images', (
+  testWidgets('desktop vertical trackpad over carousel pages images, not article', (
     tester,
   ) async {
     final store = await _store();
@@ -553,9 +553,81 @@ void main() {
     await tester.pump();
     await gesture.up();
     await tester.pump();
-    expect(find.text('1/2'), findsOneWidget);
-    expect(inner().position.pixels, greaterThan(0));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, 0);
     expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('desktop wheel at carousel edge flips article on a fresh burst', (
+    tester,
+  ) async {
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-1',
+        feedId: 'f1',
+        title: 'T1',
+        contentHtml: Value(
+          '<img src="https://x.example/a.jpg"/>'
+          '<img src="https://x.example/b.jpg"/>'
+          '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+        ),
+        publishedAt: 998,
+        fetchedAt: 1,
+      ),
+      ArticlesCompanion.insert(
+        id: 'mf-2',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>body 2</p>'),
+        publishedAt: 999,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-1');
+    await _wide(tester, store);
+
+    final band = tester.getCenter(
+      find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(PageView),
+          )
+          .first,
+    );
+    Future<void> wheel(Offset delta) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: band, scrollDelta: delta),
+      );
+      await tester.pump();
+    }
+
+    await wheel(const Offset(0, 120));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/2'), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-1');
+
+    await wheel(const Offset(0, 120));
+    await wheel(const Offset(0, 120));
+    await wheel(const Offset(0, 120));
+    expect(store.selectedArticleId, 'mf-1');
+    await wheel(const Offset(0, 120));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

@@ -6,6 +6,7 @@ abstract class ReaderBoundaryHost {
   void boundaryUpdate(DragUpdateDetails details);
   void boundaryEnd(DragEndDetails details);
   void boundaryCancel();
+  void boundaryWheelFlip(int delta);
 }
 
 class ReaderBoundaryScope extends InheritedWidget {

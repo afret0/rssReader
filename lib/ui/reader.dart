@@ -1726,6 +1726,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   startIndex: 0,
                   galleryIndex: _galleryIndex,
                   capHeight: cap,
+                  scrollPaging: !widget.pagerMode,
                   onLoaded: _onImageLoaded,
                   onOpen: (url) => _openLink(url),
                   onView: (g) => _openViewer(articleId, g),
@@ -1751,6 +1752,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 articleId: articleId,
                 videos: [for (final k in g.at) _blocks[k].video!],
                 capHeight: cap,
+                scrollPaging: !widget.pagerMode,
                 author: _effectiveItem?.article.author ?? '',
                 feedServerId: _effectiveItem?.feed.serverId ?? 0,
               ),
@@ -1792,6 +1794,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   articleId: articleId,
                   videos: [for (var k = i; k < j; k++) _blocks[k].video!],
                   capHeight: cap,
+                  scrollPaging: !widget.pagerMode,
                   author: _effectiveItem?.article.author ?? '',
                   feedServerId: _effectiveItem?.feed.serverId ?? 0,
                 ),
@@ -1848,6 +1851,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                 startIndex: startGlobal,
                 galleryIndex: _galleryIndex,
                 capHeight: cap,
+                scrollPaging: !widget.pagerMode,
                 onLoaded: _onImageLoaded,
                 onOpen: (url) => _openLink(url),
                 onView: (g) => _openViewer(articleId, g),
@@ -2327,6 +2331,7 @@ class _ImageCarousel extends StatefulWidget {
   final void Function(String url) onOpen;
   final void Function(int globalIndex) onView;
   final void Function(int localIndex, Size natural)? onNatural;
+  final bool scrollPaging;
   const _ImageCarousel({
     super.key,
     required this.images,
@@ -2337,6 +2342,7 @@ class _ImageCarousel extends StatefulWidget {
     required this.onOpen,
     required this.onView,
     this.onNatural,
+    this.scrollPaging = false,
   });
 
   @override
@@ -2356,6 +2362,8 @@ class _CarouselPhysics extends PageScrollPhysics {
 
 class _ImageCarouselState extends State<_ImageCarousel> {
   static const int _wheelBurstGapMs = 150;
+  static const double _edgeFlipPx = 480;
+  static const double _panPagePx = 120;
 
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
@@ -2363,6 +2371,14 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   bool _hover = false;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
+  bool _wheelBurstEdgeNext = false;
+  bool _wheelBurstEdgePrev = false;
+  double _wheelEdgeAccum = 0;
+  int _wheelEdgeSign = 0;
+  double _panAccum = 0;
+  int _panSign = 0;
+  int _panStartIndex = 0;
+  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -2484,10 +2500,19 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     final dx = event.scrollDelta.dx;
-    if (dx == 0 || dx.abs() <= event.scrollDelta.dy.abs()) return;
-    final next = dx > 0;
+    final dy = event.scrollDelta.dy;
+    final double delta;
+    if (widget.scrollPaging) {
+      delta = dy.abs() >= dx.abs() ? dy : dx;
+    } else {
+      if (dx == 0 || dx.abs() <= dy.abs()) return;
+      delta = dx;
+    }
+    if (delta == 0) return;
+    final next = delta > 0;
     final target = _index + (next ? 1 : -1);
-    if (target < 0 || target >= widget.images.length) return;
+    final outward = target < 0 || target >= widget.images.length;
+    if (outward && !widget.scrollPaging) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
     final newBurst =
@@ -2497,16 +2522,87 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     _lastWheelTs = now;
     if (newBurst) {
       _wheelFlipped = false;
+      _wheelBurstEdgeNext = _index == widget.images.length - 1;
+      _wheelBurstEdgePrev = _index == 0;
+      _wheelEdgeAccum = 0;
+      _wheelEdgeSign = 0;
     }
-    if (_wheelFlipped) {
+    if (!outward) {
+      if (_wheelFlipped) {
+        GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+        return;
+      }
+      _wheelFlipped = true;
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _go(next ? 1 : -1),
+      );
+      return;
+    }
+    final sign = next ? 1 : -1;
+    if (sign != _wheelEdgeSign) {
+      _wheelEdgeSign = sign;
+      _wheelEdgeAccum = 0;
+    }
+    _wheelEdgeAccum += delta.abs();
+    final freshEdge = next ? _wheelBurstEdgeNext : _wheelBurstEdgePrev;
+    if (!freshEdge || _wheelFlipped || _wheelEdgeAccum < _edgeFlipPx) {
       GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
       return;
     }
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _go(next ? 1 : -1),
+      (_) => _boundaryHost?.boundaryWheelFlip(sign),
     );
+  }
+
+  void _onPanStart(DragStartDetails details) {
+    _panAccum = 0;
+    _panSign = 0;
+    _panStartIndex = _index;
+    _panFlipped = false;
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    final dy = details.primaryDelta ?? details.delta.dy;
+    if (dy == 0) return;
+    final sign = dy < 0 ? 1 : -1;
+    if (sign != _panSign) {
+      _panSign = sign;
+      _panAccum = 0;
+    }
+    _panAccum += dy.abs();
+    final outward =
+        (sign > 0 && _panStartIndex == widget.images.length - 1) ||
+        (sign < 0 && _panStartIndex == 0);
+    if (outward) {
+      if (_panFlipped || _panAccum < _edgeFlipPx) return;
+      _panFlipped = true;
+      _boundaryHost?.boundaryWheelFlip(sign);
+      return;
+    }
+    while (_panAccum >= _panPagePx) {
+      final target = _index + sign;
+      if (target < 0 || target >= widget.images.length) {
+        _panAccum = 0;
+        return;
+      }
+      _panAccum -= _panPagePx;
+      _go(sign);
+    }
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _panAccum = 0;
+    _panSign = 0;
+    _panFlipped = false;
+  }
+
+  void _onPanCancel() {
+    _panAccum = 0;
+    _panSign = 0;
+    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -2593,6 +2689,23 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                               ..onEnd = _onHorizontalEnd
                               ..onCancel = _onHorizontalCancel,
                           ),
+                      if (widget.scrollPaging)
+                        VerticalDragGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                              VerticalDragGestureRecognizer
+                            >(
+                              () => VerticalDragGestureRecognizer(
+                                supportedDevices: const {
+                                  PointerDeviceKind.trackpad,
+                                },
+                              ),
+                              (r) => r
+                                ..dragStartBehavior = DragStartBehavior.down
+                                ..onStart = _onPanStart
+                                ..onUpdate = _onPanUpdate
+                                ..onEnd = _onPanEnd
+                                ..onCancel = _onPanCancel,
+                            ),
                     },
                     child: Stack(
                       children: [
@@ -2817,19 +2930,19 @@ class _ImageCarouselState extends State<_ImageCarousel> {
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onTap : null,
         child: SizedBox(
-          width: 56,
-          height: 56,
+          width: 60,
+          height: 60,
           child: Center(
             child: Opacity(
               opacity: enabled ? 1 : 0.35,
               child: Container(
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.45),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: Colors.white, size: 28),
+                child: Icon(icon, color: Colors.white, size: 30),
               ),
             ),
           ),
@@ -2846,6 +2959,7 @@ class _VideoCarousel extends StatefulWidget {
   final double capHeight;
   final String author;
   final int feedServerId;
+  final bool scrollPaging;
   const _VideoCarousel({
     super.key,
     required this.store,
@@ -2854,6 +2968,7 @@ class _VideoCarousel extends StatefulWidget {
     required this.capHeight,
     this.author = '',
     this.feedServerId = 0,
+    this.scrollPaging = false,
   });
 
   @override
@@ -2862,6 +2977,8 @@ class _VideoCarousel extends StatefulWidget {
 
 class _VideoCarouselState extends State<_VideoCarousel> {
   static const int _wheelBurstGapMs = 150;
+  static const double _edgeFlipPx = 480;
+  static const double _panPagePx = 120;
 
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
@@ -2870,6 +2987,14 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   bool _hover = false;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
+  bool _wheelBurstEdgeNext = false;
+  bool _wheelBurstEdgePrev = false;
+  double _wheelEdgeAccum = 0;
+  int _wheelEdgeSign = 0;
+  double _panAccum = 0;
+  int _panSign = 0;
+  int _panStartIndex = 0;
+  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -2964,10 +3089,19 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   void _onWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
     final dx = event.scrollDelta.dx;
-    if (dx == 0 || dx.abs() <= event.scrollDelta.dy.abs()) return;
-    final next = dx > 0;
+    final dy = event.scrollDelta.dy;
+    final double delta;
+    if (widget.scrollPaging) {
+      delta = dy.abs() >= dx.abs() ? dy : dx;
+    } else {
+      if (dx == 0 || dx.abs() <= dy.abs()) return;
+      delta = dx;
+    }
+    if (delta == 0) return;
+    final next = delta > 0;
     final target = _index + (next ? 1 : -1);
-    if (target < 0 || target >= widget.videos.length) return;
+    final outward = target < 0 || target >= widget.videos.length;
+    if (outward && !widget.scrollPaging) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
     final newBurst =
@@ -2977,16 +3111,87 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     _lastWheelTs = now;
     if (newBurst) {
       _wheelFlipped = false;
+      _wheelBurstEdgeNext = _index == widget.videos.length - 1;
+      _wheelBurstEdgePrev = _index == 0;
+      _wheelEdgeAccum = 0;
+      _wheelEdgeSign = 0;
     }
-    if (_wheelFlipped) {
+    if (!outward) {
+      if (_wheelFlipped) {
+        GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+        return;
+      }
+      _wheelFlipped = true;
+      GestureBinding.instance.pointerSignalResolver.register(
+        event,
+        (_) => _go(next ? 1 : -1),
+      );
+      return;
+    }
+    final sign = next ? 1 : -1;
+    if (sign != _wheelEdgeSign) {
+      _wheelEdgeSign = sign;
+      _wheelEdgeAccum = 0;
+    }
+    _wheelEdgeAccum += delta.abs();
+    final freshEdge = next ? _wheelBurstEdgeNext : _wheelBurstEdgePrev;
+    if (!freshEdge || _wheelFlipped || _wheelEdgeAccum < _edgeFlipPx) {
       GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
       return;
     }
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _go(next ? 1 : -1),
+      (_) => _boundaryHost?.boundaryWheelFlip(sign),
     );
+  }
+
+  void _onPanStart(DragStartDetails details) {
+    _panAccum = 0;
+    _panSign = 0;
+    _panStartIndex = _index;
+    _panFlipped = false;
+  }
+
+  void _onPanUpdate(DragUpdateDetails details) {
+    final dy = details.primaryDelta ?? details.delta.dy;
+    if (dy == 0) return;
+    final sign = dy < 0 ? 1 : -1;
+    if (sign != _panSign) {
+      _panSign = sign;
+      _panAccum = 0;
+    }
+    _panAccum += dy.abs();
+    final outward =
+        (sign > 0 && _panStartIndex == widget.videos.length - 1) ||
+        (sign < 0 && _panStartIndex == 0);
+    if (outward) {
+      if (_panFlipped || _panAccum < _edgeFlipPx) return;
+      _panFlipped = true;
+      _boundaryHost?.boundaryWheelFlip(sign);
+      return;
+    }
+    while (_panAccum >= _panPagePx) {
+      final target = _index + sign;
+      if (target < 0 || target >= widget.videos.length) {
+        _panAccum = 0;
+        return;
+      }
+      _panAccum -= _panPagePx;
+      _go(sign);
+    }
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    _panAccum = 0;
+    _panSign = 0;
+    _panFlipped = false;
+  }
+
+  void _onPanCancel() {
+    _panAccum = 0;
+    _panSign = 0;
+    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -3050,6 +3255,23 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                               ..onEnd = _onHorizontalEnd
                               ..onCancel = _onHorizontalCancel,
                           ),
+                      if (widget.scrollPaging)
+                        VerticalDragGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                              VerticalDragGestureRecognizer
+                            >(
+                              () => VerticalDragGestureRecognizer(
+                                supportedDevices: const {
+                                  PointerDeviceKind.trackpad,
+                                },
+                              ),
+                              (r) => r
+                                ..dragStartBehavior = DragStartBehavior.down
+                                ..onStart = _onPanStart
+                                ..onUpdate = _onPanUpdate
+                                ..onEnd = _onPanEnd
+                                ..onCancel = _onPanCancel,
+                            ),
                     },
                     child: Stack(
                       children: [
@@ -3176,19 +3398,19 @@ class _VideoCarouselState extends State<_VideoCarousel> {
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onTap : null,
         child: SizedBox(
-          width: 56,
-          height: 56,
+          width: 60,
+          height: 60,
           child: Center(
             child: Opacity(
               opacity: enabled ? 1 : 0.35,
               child: Container(
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.45),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: Colors.white, size: 28),
+                child: Icon(icon, color: Colors.white, size: 30),
               ),
             ),
           ),

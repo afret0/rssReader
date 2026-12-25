@@ -1844,7 +1844,7 @@ void main() {
     final hit = find
         .ancestor(of: arrow, matching: find.byType(GestureDetector))
         .first;
-    expect(tester.getSize(hit), const Size(56, 56));
+    expect(tester.getSize(hit), const Size(60, 60));
     final spot = tester.getCenter(arrow);
     await tester.tapAt(spot);
     await tester.pump();
@@ -1866,7 +1866,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('vertical wheel over carousel scrolls article, horizontal pages', (
+  testWidgets('wheel over carousel pages images, outside scrolls article', (
     tester,
   ) async {
     final store = await _store();
@@ -1887,30 +1887,36 @@ void main() {
               .first,
         )
         .controller!;
-    Future<void> wheel(Offset delta) async {
+    Future<void> wheel(Offset delta, Offset pos) async {
       await tester.sendEventToBinding(
-        PointerScrollEvent(
-          position: tester.getCenter(find.byType(PageView).first),
-          scrollDelta: delta,
-        ),
+        PointerScrollEvent(position: pos, scrollDelta: delta),
       );
       await tester.pump();
     }
 
     expect(inner().position.pixels, 0);
-    await wheel(const Offset(120, 0));
+    final band = tester.getCenter(find.byType(PageView).first);
+    await wheel(const Offset(120, 0), band);
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('2/3'), findsOneWidget);
     expect(inner().position.pixels, 0);
 
-    await wheel(const Offset(0, 120));
-    await wheel(const Offset(0, 120));
-    expect(find.text('2/3'), findsOneWidget);
+    await wheel(const Offset(0, 120), band);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+
+    await wheel(const Offset(0, 120), band);
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+
+    await wheel(const Offset(0, 120), tester.getCenter(find.text('T')));
+    expect(find.text('3/3'), findsOneWidget);
     expect(inner().position.pixels, greaterThan(0));
     await _teardown(tester, store);
   });
 
-  testWidgets('vertical trackpad swipe over carousel scrolls article not images', (
+  testWidgets('vertical trackpad swipe over carousel pages images not article', (
     tester,
   ) async {
     final store = await _store();
@@ -1941,8 +1947,9 @@ void main() {
     await tester.pump();
     await gesture.up();
     await tester.pump();
-    expect(find.text('1/2'), findsOneWidget);
-    expect(inner().position.pixels, greaterThan(0));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, 0);
     expect(find.byType(ImageViewerPage), findsNothing);
     await _teardown(tester, store);
   });
@@ -2937,7 +2944,7 @@ void main() {
     final leftHit = find
         .ancestor(of: left, matching: find.byType(GestureDetector))
         .first;
-    expect(tester.getSize(leftHit), const Size(56, 56));
+    expect(tester.getSize(leftHit), const Size(60, 60));
     expect(
       tester
           .widget<Opacity>(

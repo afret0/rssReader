@@ -61,6 +61,7 @@ class _HomeShellState extends State<HomeShell> {
   double _panDy = 0;
   double _panDx = 0;
   bool _panActive = false;
+  bool _panConsumed = false;
   DateTime? _lastWheelTs;
   bool _wheelBurstEdgeDown = false;
   bool _wheelBurstEdgeUp = false;
@@ -294,6 +295,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _onReaderPanStart(PointerPanZoomStartEvent event) {
     _panActive = true;
+    _panConsumed = readerPointerConsumed(event);
     _panDy = 0;
     _panDx = 0;
     final scroll = _readerScroll;
@@ -314,6 +316,8 @@ class _HomeShellState extends State<HomeShell> {
 
   void _onReaderPanEnd(PointerPanZoomEndEvent event) {
     _panActive = false;
+    final consumed = _panConsumed;
+    _panConsumed = false;
     _lastWheelTs = clock.now();
     _wheelBurstEdgeDown = false;
     _wheelBurstEdgeUp = false;
@@ -323,7 +327,7 @@ class _HomeShellState extends State<HomeShell> {
     var down = false;
     var up = false;
     final horizontalDominant = _panDx.abs() >= 2 * _panDy.abs();
-    if (!horizontalDominant && scroll != null && scroll.hasClients) {
+    if (!consumed && !horizontalDominant && scroll != null && scroll.hasClients) {
       final pos = scroll.position;
       down =
           _panEdgeDown && _panDy < 0 && pos.pixels >= pos.maxScrollExtent - 1;

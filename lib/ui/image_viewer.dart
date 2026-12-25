@@ -418,19 +418,19 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         behavior: HitTestBehavior.opaque,
         onTap: enabled ? onTap : null,
         child: SizedBox(
-          width: 56,
-          height: 56,
+          width: 60,
+          height: 60,
           child: Center(
             child: Opacity(
               opacity: enabled ? 1 : 0.35,
               child: Container(
-                width: 44,
-                height: 44,
+                width: 48,
+                height: 48,
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.45),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, color: Colors.white, size: 28),
+                child: Icon(icon, color: Colors.white, size: 30),
               ),
             ),
           ),

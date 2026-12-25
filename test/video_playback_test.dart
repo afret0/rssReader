@@ -4437,7 +4437,7 @@ void main() {
       final hit = find
           .ancestor(of: arrow, matching: find.byType(GestureDetector))
           .first;
-      expect(tester.getSize(hit), const Size(56, 56));
+      expect(tester.getSize(hit), const Size(60, 60));
       await tester.tapAt(tester.getCenter(arrow) + const Offset(25, 0));
       await tester.pumpAndSettle();
       expect(find.text('2/2'), findsOneWidget);

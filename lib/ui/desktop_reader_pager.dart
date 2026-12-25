@@ -378,6 +378,11 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
     setState(() {});
   }
 
+  void wheelFlip(int delta) {
+    if (widget.isFlipProtected()) return;
+    unawaited(flipBy(delta));
+  }
+
   void boundaryStart(DragStartDetails details) =>
       _beginHorizontal(details.globalPosition);
 
@@ -476,4 +481,7 @@ class _DesktopBoundaryHost implements ReaderBoundaryHost {
 
   @override
   void boundaryCancel() => _state.boundaryCancel();
+
+  @override
+  void boundaryWheelFlip(int delta) => _state.wheelFlip(delta);
 }
