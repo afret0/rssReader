@@ -2195,6 +2195,77 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('replay stays hidden while content plays past the reported end', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      fakePlatform.duration = const Duration(minutes: 12);
+      fakePlatform.positions[1] = fakePlatform.duration;
+      await session.controller!.play();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.controller!.value.isCompleted, isTrue);
+      expect(session.controller!.value.isPlaying, isTrue);
+      expect(session.showReplay, isFalse);
+      expect(session.displayPlaying, isTrue);
+      expect(session.atEof, isFalse);
+      expect(session.ended, isFalse);
+      await session.controller!.pause();
+      await tester.pump();
+      expect(session.showReplay, isTrue);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('stuck ended latch clears when playback resumes at the clamped end', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      fakePlatform.duration = const Duration(minutes: 12);
+      fakePlatform.complete(1);
+      await tester.pump();
+      expect(session.showReplay, isTrue);
+      fakePlatform.positions[1] = fakePlatform.duration;
+      await session.controller!.play();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.controller!.value.isPlaying, isTrue);
+      expect(session.showReplay, isFalse);
+      expect(session.displayPlaying, isTrue);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('pause and article switch flush the latest progress', (
       tester,
     ) async {

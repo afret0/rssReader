@@ -216,7 +216,9 @@ class VideoSession extends ChangeNotifier {
   }
 
   bool get _atEnd =>
-      !nativeLooping && (controller?.value.isCompleted ?? false);
+      !nativeLooping &&
+      (controller?.value.isCompleted ?? false) &&
+      !(controller?.value.isPlaying ?? false);
 
   bool get displayPlaying {
     final remote = remotePlaying;
@@ -238,8 +240,9 @@ class VideoSession extends ChangeNotifier {
       return ended;
     }
     return ended ||
-        c.value.isCompleted ||
-        c.value.position >= c.value.duration - videoEofSlack;
+        (!c.value.isPlaying &&
+            (c.value.isCompleted ||
+                c.value.position >= c.value.duration - videoEofSlack));
   }
 
   bool get _shortLoopWanted {
@@ -272,13 +275,12 @@ class VideoSession extends ChangeNotifier {
         c.value.isCompleted ||
         (c.value.duration > Duration.zero &&
             c.value.position >= c.value.duration - videoEofSlack);
-    if (!atEnd || c.value.isPlaying) {
-      if (c.value.position < c.value.duration) {
-        _loopRestarted = false;
-        if (ended && c.value.isPlaying) {
-          ended = false;
-          notifyListeners();
-        }
+    if (!atEnd || c.value.isPlaying || c.value.isBuffering) {
+      if (c.value.position < c.value.duration) _loopRestarted = false;
+      if (ended && c.value.isPlaying) {
+        ended = false;
+        _playingIntent = true;
+        notifyListeners();
       }
       return;
     }
