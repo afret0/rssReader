@@ -67,6 +67,7 @@ class VideoSession extends ChangeNotifier {
   bool switching = false;
   bool startBuffering = false;
   bool Function()? playbackAllowed;
+  bool Function()? foregroundAllowed;
   bool userPaused = false;
   bool autoPaused = false;
   bool ended = false;
@@ -184,10 +185,11 @@ class VideoSession extends ChangeNotifier {
         return true;
       }
     }
-    final active = _activeInlineController;
-    if (active != null) {
-      final s = _byController[active];
-      if (s != null && !s._released && !s.ended && s.controller != null) {
+    for (final s in _sessions) {
+      if (!s._released &&
+          !s.ended &&
+          s.controller != null &&
+          (s.foregroundAllowed?.call() ?? false)) {
         s.togglePlay();
         return true;
       }
@@ -1589,6 +1591,7 @@ class _VideoBlockState extends State<VideoBlock>
     super.initState();
     _goneShown = store.isVideoGone(_videoKey);
     _session.playbackAllowed = _audibleAllowed;
+    _session.foregroundAllowed = _foregroundAllowed;
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
     VideoSession.registerForegroundWake(_resumeAfterBackground);
@@ -1871,6 +1874,14 @@ class _VideoBlockState extends State<VideoBlock>
   bool _audibleAllowed() {
     if (!mounted) return false;
     if (_lent) return true;
+    if (!TickerMode.valuesOf(context).enabled) return false;
+    final rect = _globalRect();
+    if (rect == null) return false;
+    return rect.overlaps(_visibleRect());
+  }
+
+  bool _foregroundAllowed() {
+    if (!mounted || _lent || !_playableHere || !widget.active) return false;
     if (!TickerMode.valuesOf(context).enabled) return false;
     final rect = _globalRect();
     if (rect == null) return false;
