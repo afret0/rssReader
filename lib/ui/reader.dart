@@ -2381,9 +2381,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   int _hStartIndex = 0;
   bool _hDecided = false;
   bool _hHandoff = false;
-  final GlobalKey _bandKey = GlobalKey();
-  int _centerGen = 0;
-  double? _centerTarget;
 
   @override
   void initState() {
@@ -2416,7 +2413,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   @override
   void dispose() {
     widget.galleryIndex.removeListener(_onGalleryIndex);
-    _centerGen++;
     _hDrag?.cancel();
     _page.dispose();
     super.dispose();
@@ -2586,51 +2582,13 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     return h > widget.capHeight ? widget.capHeight : h;
   }
 
-  void _scheduleCenter() {
-    final gen = ++_centerGen;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _centerCurrent(gen));
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  Future<void> _centerCurrent(int gen) async {
-    if (!mounted || gen != _centerGen) return;
-    final ctx = _bandKey.currentContext;
-    if (ctx == null) return;
-    final box = ctx.findRenderObject() as RenderBox?;
-    if (box == null || !box.attached || !box.hasSize) return;
-    final viewport = RenderAbstractViewport.maybeOf(box);
-    final scrollable = Scrollable.maybeOf(ctx);
-    if (viewport == null || scrollable == null) return;
-    final pos = scrollable.position;
-    final target = clampDouble(
-      viewport.getOffsetToReveal(box, 0.5).offset,
-      pos.minScrollExtent,
-      pos.maxScrollExtent,
-    );
-    _centerTarget = target;
-    if ((pos.pixels - target).abs() < 1) return;
-    final nat = _natural[_index];
-    await pos.animateTo(
-      target,
-      duration: RssMotion.base,
-      curve: RssMotion.curve,
-    );
-    if (!mounted || gen != _centerGen) return;
-    if ((pos.pixels - target).abs() > 1) return;
-    if (_natural[_index] != nat) _scheduleCenter();
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = inkOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        var bandH = 120.0;
-        for (var i = 0; i < widget.images.length; i++) {
-          final h = _displayHeight(i, width);
-          if (h > bandH) bandH = h;
-        }
+        final bandH = widget.capHeight;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2638,7 +2596,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
               onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
               child: SizedBox(
-                key: _bandKey,
                 height: bandH,
                 child: Listener(
                   onPointerSignal: _onWheel,
@@ -2693,7 +2650,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                             itemCount: widget.images.length,
                             onPageChanged: (i) {
                               setState(() => _index = i);
-                              _scheduleCenter();
                             },
                             itemBuilder: (context, i) {
                               final ref = widget.images[i];
@@ -2768,20 +2724,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                                                 old.width != s.width ||
                                                 old.height != s.height) {
                                               setState(() => _natural[i] = s);
-                                              final target = _centerTarget;
-                                              final ctx = _bandKey.currentContext;
-                                              final pos = ctx == null
-                                                  ? null
-                                                  : Scrollable.maybeOf(
-                                                      ctx,
-                                                    )?.position;
-                                              if (i == _index &&
-                                                  target != null &&
-                                                  pos != null &&
-                                                  (pos.pixels - target).abs() <
-                                                      1) {
-                                                _scheduleCenter();
-                                              }
                                             }
                                           },
                                           frameBuilder:
@@ -2958,8 +2900,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   static const double _panPagePx = 120;
 
   final PageController _page = PageController();
-  final Map<int, Size> _natural = {};
-  final Map<int, double> _videoAspect = {};
   int _index = 0;
   bool _hover = false;
   DateTime? _lastWheelTs;
@@ -3144,45 +3084,19 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     _panFlipped = false;
   }
 
-  double _displayHeight(int i, double width) {
-    final aspect = _videoAspect[i] ?? _posterAspect(i);
-    if (aspect == null) return 120;
-    final capW = widget.capHeight * aspect;
-    final targetW = capW < width ? capW : width;
-    return targetW / aspect;
-  }
-
-  double? _posterAspect(int i) {
-    final n = _natural[i];
-    if (n == null || n.height <= 0 || n.width <= 0) return null;
-    return n.width / n.height;
-  }
-
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        var bandH = 120.0;
-        for (var i = 0; i < widget.videos.length; i++) {
-          final h = _displayHeight(i, width);
-          if (h > bandH) bandH = h;
-        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             MouseRegion(
               onEnter: (_) => setState(() => _hover = true),
               onExit: (_) => setState(() => _hover = false),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(end: bandH),
-                duration: videoAspectAnim,
-                curve: Curves.easeInOutCubic,
-                builder: (context, animH, child) => SizedBox(
-                  key: const ValueKey('video-carousel-band'),
-                  height: animH,
-                  child: child,
-                ),
+              child: SizedBox(
+                key: const ValueKey('video-carousel-band'),
+                height: widget.capHeight,
                 child: Listener(
                   onPointerSignal: _onWheel,
                   onPointerPanZoomStart: markReaderPointerConsumed,
@@ -3250,21 +3164,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   resizable: false,
                                   author: widget.author,
                                   feedServerId: widget.feedServerId,
-                                  onNatural: (s) {
-                                    if (!mounted) return;
-                                    final old = _natural[i];
-                                    if (old == null ||
-                                        old.width != s.width ||
-                                        old.height != s.height) {
-                                      setState(() => _natural[i] = s);
-                                    }
-                                  },
-                                  onAspect: (a) {
-                                    if (!mounted) return;
-                                    if (_videoAspect[i] != a) {
-                                      setState(() => _videoAspect[i] = a);
-                                    }
-                                  },
                                 ),
                               );
                             },

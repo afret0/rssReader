@@ -524,6 +524,45 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('carousel band is fixed from the first frame before images load', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final wide = await _png(tester, 800, 400);
+    final tall = await _png(tester, 400, 1600);
+    final wideGate = _GatedClient(wide);
+    final tallGate = _GatedClient(tall);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/first-frame-wide.png': wideGate,
+      'https://x.example/first-frame-tall.png': tallGate,
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/first-frame-wide.png"/>'
+      '<img src="https://x.example/first-frame-tall.png"/>',
+    );
+    await _pumpReader(tester, store);
+    final pageView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    expect(tester.getRect(pageView).height, closeTo(800 * 0.8, 1));
+    wideGate.gate.complete();
+    tallGate.gate.complete();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(tester.getRect(pageView).height, closeTo(800 * 0.8, 1));
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
   testWidgets('small image keeps natural size without upscaling', (
     tester,
   ) async {
@@ -1884,6 +1923,7 @@ void main() {
     addTearDown(mouse.removePointer);
     await mouse.moveTo(tester.getCenter(find.byType(PageView).first));
     await tester.pump();
+    await tester.pump();
     final leftArrow = find.byIcon(Icons.chevron_left);
     expect(leftArrow, findsOneWidget);
     final arrow = find.byIcon(Icons.chevron_right);
@@ -2559,7 +2599,8 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('carousel band height follows the video aspect', (tester) async {
+  testWidgets('video carousel band stays fixed while the video box follows '
+      'its aspect', (tester) async {
     final png = await _png(tester, 1600, 400);
     debugNetworkImageHttpClientProvider = () => _FakeClient(png);
     final fake = _AspectFakeVideoPlatform();
@@ -2599,30 +2640,20 @@ void main() {
     }
     final band = find.byKey(const ValueKey('video-carousel-band'));
     expect(band, findsOneWidget);
-    final before = tester.getSize(band).height;
-    expect(before, greaterThan(121));
+    expect(tester.getSize(band).height, closeTo(600 * 0.8, 1));
     await tester.tap(find.byIcon(Icons.play_arrow).first);
     await tester.pump();
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 100)),
     );
-    double? mid;
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 65; i++) {
       await tester.pump(const Duration(milliseconds: 25));
-      final h = tester.getSize(band).height;
-      if (h > before + 5) {
-        mid = h;
-        break;
-      }
+      expect(tester.getSize(band).height, closeTo(600 * 0.8, 1));
     }
-    expect(mid, isNotNull);
-    for (var i = 0; i < 25; i++) {
-      await tester.pump(const Duration(milliseconds: 25));
-    }
-    final after = tester.getSize(band).height;
-    expect(after, greaterThan(mid! + 20));
-    expect(after, closeTo(tester.getSize(find.byType(VideoPlayer)).height, 1));
+    final player = tester.getSize(find.byType(VideoPlayer));
+    expect(player.height, closeTo(600 * 0.8, 1));
+    expect(player.width, closeTo(player.height * 720 / 1280, 1));
     await _teardown(tester, store);
     await fake.closeAll();
     await tester.pump();
@@ -2771,7 +2802,7 @@ void main() {
     await _teardown(tester, store);
   });
 
-  testWidgets('carousel switch centers the new image in the viewport', (
+  testWidgets('carousel switch keeps the article scroll position', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -2825,7 +2856,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('2/2'), findsOneWidget);
-    expect(inner.position.pixels, greaterThan(before));
+    expect(inner.position.pixels, closeTo(before, 1));
+    final bandRect = tester.getRect(pageView);
     final shortRect = tester.getRect(
       find
           .descendant(of: pageView, matching: find.byType(RssFallbackImage))
@@ -2833,14 +2865,13 @@ void main() {
           .first,
     );
     expect(shortRect.height, closeTo(shortRect.width * 0.5, 1));
-    expect(shortRect.center.dy, closeTo(viewportRect.center.dy, 2));
-    expect(shortRect.top, greaterThan(viewportRect.top));
-    expect(shortRect.bottom, lessThan(viewportRect.bottom));
+    expect(shortRect.center.dy, closeTo(bandRect.center.dy, 2));
     await tester.drag(pageView, const Offset(300, 0));
     for (var k = 0; k < 8; k++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('1/2'), findsOneWidget);
+    expect(inner.position.pixels, closeTo(before, 1));
     final tallRect = tester.getRect(
       find
           .descendant(of: pageView, matching: find.byType(RssFallbackImage))
@@ -2848,13 +2879,13 @@ void main() {
           .first,
     );
     expect(tallRect.height, closeTo(tallRect.width * 1.6, 1));
-    expect(tallRect.center.dy, closeTo(viewportRect.center.dy, 2));
+    expect(tallRect.center.dy, closeTo(bandRect.center.dy, 2));
     debugNetworkImageHttpClientProvider = null;
     await _teardown(tester, store);
   });
 
   testWidgets(
-    'vertical carousel late load recenters unless the user scrolled away',
+    'vertical carousel flip and late load never move the article scroll',
     (tester) async {
       tester.view.physicalSize = const Size(400, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -2904,14 +2935,16 @@ void main() {
           viewportRect.top +
           inner.position.pixels;
       inner.jumpTo(
-        (bandOffset - 450).clamp(0.0, inner.position.maxScrollExtent),
+        (bandOffset - 250).clamp(0.0, inner.position.maxScrollExtent),
       );
       await tester.pump();
+      final parked = inner.position.pixels;
       await tester.drag(pageView, const Offset(-300, 0));
       for (var k = 0; k < 8; k++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(find.text('2/3'), findsOneWidget);
+      expect(inner.position.pixels, closeTo(parked, 1));
       tallGate.gate.complete();
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
@@ -2919,17 +2952,19 @@ void main() {
       for (var k = 0; k < 8; k++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
+      expect(inner.position.pixels, closeTo(parked, 1));
+      final bandRect = tester.getRect(pageView);
       final tallRect = tester.getRect(
         find.descendant(of: pageView, matching: find.byType(RssFallbackImage)),
       );
       expect(tallRect.height, closeTo(tallRect.width * 1.6, 1));
-      expect(tallRect.center.dy, closeTo(viewportRect.center.dy, 2));
+      expect(tallRect.center.dy, closeTo(bandRect.center.dy, 2));
       await tester.drag(pageView, const Offset(-300, 0));
       for (var k = 0; k < 8; k++) {
         await tester.pump(const Duration(milliseconds: 100));
       }
       expect(find.text('3/3'), findsOneWidget);
-      final parked = inner.position.pixels;
+      expect(inner.position.pixels, closeTo(parked, 1));
       inner.jumpTo(parked + 150);
       await tester.pump();
       lateGate.gate.complete();
