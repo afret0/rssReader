@@ -2357,7 +2357,7 @@ void main() {
       await tester.pump();
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       await tester.pump(const Duration(milliseconds: 150));
-      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.playPositions.last, const Duration(milliseconds: 2300));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
       await tester.pump();
@@ -2489,7 +2489,7 @@ void main() {
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
       await tester.pump();
       expect(transport.playPositions, hasLength(2));
-      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.playPositions.last, const Duration(seconds: 3));
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
@@ -2830,7 +2830,7 @@ void main() {
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
-      expect(transport.playPositions.last, const Duration(seconds: 2));
+      expect(transport.playPositions.last, const Duration(milliseconds: 2300));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
       await tester.pump();

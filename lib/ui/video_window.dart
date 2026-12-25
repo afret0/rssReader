@@ -22,6 +22,8 @@ const videoWindowResizeSaveDelay = Duration(milliseconds: 800);
 const videoWindowFirstFrameTimeout = Duration(seconds: 3);
 const videoHandoffSyncTolerance = Duration(milliseconds: 150);
 const videoHandoffSyncMaxRounds = 2;
+const videoHandoffLeadInit = Duration(milliseconds: 300);
+const videoHandoffLeadMax = Duration(milliseconds: 1000);
 const videoWindowMinSize = Size(320, 240);
 
 class VideoWindowResult {
@@ -376,6 +378,7 @@ class VideoWindowHost {
   bool _handoffPlaying = false;
   bool _swapReady = false;
   int _syncRounds = 0;
+  Duration _handoffLead = videoHandoffLeadInit;
   bool _readyShown = false;
   bool _firstFrameSeen = false;
   bool _windowShown = false;
@@ -418,6 +421,7 @@ class VideoWindowHost {
     _handoffPlaying = false;
     _swapReady = false;
     _syncRounds = 0;
+    _handoffLead = videoHandoffLeadInit;
     _releaseTimer?.cancel();
     _releaseTimer = null;
   }
@@ -513,6 +517,7 @@ class VideoWindowHost {
     _handoffPlaying = handoffPlaying;
     _swapReady = false;
     _syncRounds = 0;
+    _handoffLead = videoHandoffLeadInit;
     _readyShown = false;
     _firstFrameSeen = false;
     _windowShown = false;
@@ -620,11 +625,13 @@ class VideoWindowHost {
         final t = _transport;
         if (_handoffPlaying && t != null) {
           final pos = inline?.controller?.value.position ?? _lastPosition;
+          final target = pos + _handoffLead;
           debugPrint(
-            'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms',
+            'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms, '
+            'lead: ${_handoffLead.inMilliseconds}ms',
           );
           _firstFrameSeen = false;
-          unawaited(t.sendPlay(pos));
+          unawaited(t.sendPlay(target));
         } else {
           unawaited(inline?.pauseForWindow());
         }
@@ -671,12 +678,17 @@ class VideoWindowHost {
             drift.abs() > videoHandoffSyncTolerance &&
             _syncRounds < videoHandoffSyncMaxRounds) {
           _syncRounds++;
+          final lead = _handoffLead + drift;
+          _handoffLead = lead < Duration.zero
+              ? Duration.zero
+              : (lead > videoHandoffLeadMax ? videoHandoffLeadMax : lead);
           debugPrint(
             'skip, 全屏交接再对齐, drift: ${drift.inMilliseconds}ms, '
-            'round: $_syncRounds, main: ${mainPos.inMilliseconds}ms',
+            'round: $_syncRounds, main: ${mainPos.inMilliseconds}ms, '
+            'lead: ${_handoffLead.inMilliseconds}ms',
           );
           _firstFrameSeen = false;
-          unawaited(t.sendPlay(mainPos));
+          unawaited(t.sendPlay(mainPos + _handoffLead));
           return null;
         }
         debugPrint(
