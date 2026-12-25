@@ -275,11 +275,14 @@ class VideoSession extends ChangeNotifier {
       if (c.value.position < c.value.duration) _loopRestarted = false;
       return;
     }
-    final atEnd =
-        c.value.isCompleted ||
-        (c.value.duration > Duration.zero &&
-            c.value.position >= c.value.duration - videoEofSlack);
-    if (!atEnd || c.value.isPlaying || c.value.isBuffering) {
+    final eofByPosition =
+        c.value.duration > Duration.zero &&
+        !c.value.isPlaying &&
+        c.value.position >= c.value.duration - videoEofSlack;
+    final atEnd = c.value.isCompleted || eofByPosition;
+    if (!atEnd ||
+        c.value.isPlaying ||
+        (c.value.isBuffering && !eofByPosition)) {
       if (c.value.position < c.value.duration) _loopRestarted = false;
       if (ended && c.value.isPlaying) {
         ended = false;
@@ -431,6 +434,9 @@ class VideoSession extends ChangeNotifier {
   void checkStall() {
     _ensureStallWatch();
     final c = controller;
+    if (c != null && c.value.isInitialized && atEof && !ended && !nativeLooping) {
+      _observeEnded();
+    }
     if (!displayPlaying &&
         (autoPaused || userPaused) &&
         !ended &&

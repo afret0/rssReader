@@ -2139,6 +2139,57 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('keep-open eof with stuck buffering latches ended and shows replay', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(minutes: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await tester.pump();
+      expect(session.displayPlaying, isTrue);
+      fakePlatform.positions[1] =
+          fakePlatform.duration - const Duration(milliseconds: 100);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.controller!.value.position, fakePlatform.duration - const Duration(milliseconds: 100));
+      videoBufferedOverride = (_) async => 0.0;
+      addTearDown(() => videoBufferedOverride = null);
+      fakePlatform.buffering(1, true);
+      await tester.pump();
+      expect(session.controller!.value.isBuffering, isTrue);
+      expect(session.controller!.value.isPlaying, isTrue);
+      fakePlatform.stall(1);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.controller!.value.isBuffering, isTrue);
+      expect(session.controller!.value.isPlaying, isFalse);
+      expect(session.controller!.value.isCompleted, isFalse);
+      expect(session.ended, isTrue);
+      expect(session.displayPlaying, isFalse);
+      expect(session.showReplay, isTrue);
+      final playsBefore = fakePlatform.playedIds.length;
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(fakePlatform.playedIds.length, playsBefore);
+      expect(session.ended, isTrue);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('replay glyph clears once playback runs below the end', (
       tester,
     ) async {
