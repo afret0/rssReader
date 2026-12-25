@@ -7,9 +7,11 @@ import 'data/app_db.dart';
 import 'data/bili_manifest.dart';
 import 'state/app_store.dart';
 import 'state/bg_state.dart';
+import 'state/playback_activity.dart';
 import 'synthetic_paste.dart';
 import 'ui/home_shell.dart';
 import 'ui/theme.dart';
+import 'ui/video_viewer.dart';
 import 'ui/video_window_app.dart';
 import 'update/update_checker.dart';
 import 'update/update_flow.dart';
@@ -40,6 +42,7 @@ Future<void> main() async {
     }
   }
   SyntheticPaste.install();
+  setDefaultPlaybackActivityProbe(() => VideoSession.anyPlaying);
   final db = AppDb.open();
   final store = AppStore(db);
   await store.init();

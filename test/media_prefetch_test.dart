@@ -13,6 +13,7 @@ import 'package:rss_reader/data/video_cache_engine.dart';
 import 'package:rss_reader/state/app_store.dart';
 import 'package:rss_reader/state/media_net.dart';
 import 'package:rss_reader/state/media_prefetch.dart';
+import 'package:rss_reader/state/playback_activity.dart';
 
 String _douyinLink(String id) => 'https://www.douyin.com/video/$id';
 
@@ -63,6 +64,7 @@ void main() {
     failIds = {};
     biliTimelength = 0;
     biliBytes = 4;
+    playbackActivityOverride = null;
     dir = Directory.systemTemp.createTempSync('rss_prefetch_test');
     log = TrafficLog()..dirOverride = dir.path;
     trafficLogOverride = log;
@@ -160,6 +162,7 @@ void main() {
     videoCacheOverride = null;
     imageDiskCacheOverride = null;
     mediaPrefetchOverride = null;
+    playbackActivityOverride = null;
     await log.close();
     trafficLogOverride = null;
     dir.deleteSync(recursive: true);
@@ -208,6 +211,50 @@ void main() {
     expect(await videos.lookup('bilibili:BV1big'), isNull);
     final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
     expect(rows['video|bilibili|prefetch'], [4, 1, 0, 0, 0, 0]);
+  });
+
+  test('video prefetch yields bandwidth while a video is playing', () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+    );
+    playbackActivityOverride = () => true;
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    expect(await videos.lookup('douyin:111'), isNull);
+    expect(requests.any((r) => r.contains('/aweme/v1/play')), isFalse);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+    playbackActivityOverride = () => false;
+    await prefetch.runArticle(store, 'mf-1');
+    await videos.idle();
+    expect(await videos.lookup('douyin:111'), isNotNull);
+  });
+
+  test('next-article lookahead yields while playing', () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+      publishedAt: 2,
+    );
+    await seedArticle(
+      'mf-2',
+      _douyinLink('222'),
+      _videoHtml('v2', 'https://img.example/p2.jpg'),
+      publishedAt: 1,
+    );
+    await store.reloadArticles();
+    playbackActivityOverride = () => true;
+    await prefetch.runArticle(store, 'mf-2');
+    await videos.idle();
+    expect(await videos.lookup('douyin:222'), isNull);
+    expect(await videos.lookup('douyin:111'), isNull);
+    playbackActivityOverride = () => false;
+    await prefetch.runArticle(store, 'mf-2');
+    await videos.idle();
+    expect(await videos.lookup('douyin:222'), isNotNull);
+    expect(await videos.lookup('douyin:111'), isNotNull);
   });
 
   test('traffic log separates refresh prefetch from article preload', () async {

@@ -11,6 +11,7 @@ import '../ui/image_fallback.dart';
 import '../ui/reader.dart';
 import 'app_store.dart';
 import 'media_net.dart';
+import 'playback_activity.dart';
 
 const prefetchVideoGap = Duration(seconds: 3);
 const prefetchVideoJitter = Duration(seconds: 2);
@@ -30,6 +31,8 @@ class MediaPrefetch {
   final Map<String, DateTime> _lastResolveAt = {};
   bool _articleRunning = false;
   String? _articlePending;
+
+  bool get playing => playbackActive;
 
   void kick(AppStore store) {
     if (kIsWeb || !store.imagePrefetch) return;
@@ -87,6 +90,10 @@ class MediaPrefetch {
         if (store.videoPrefetch) {
           for (final next in _nextArticleIds(store, id, prefetchLookaheadCount)) {
             if (_articlePending != null) break;
+            if (playing) {
+              debugPrint('skip, 播放中暂停下一篇视频预取, id: $next');
+              break;
+            }
             await _articleRound(store, next, videosOnly: true);
           }
         }
@@ -183,6 +190,12 @@ class MediaPrefetch {
             for (final ref in group) {
               if (!store.videoPrefetch) return;
               if (_articlePending != null) return;
+              if (playing) {
+                debugPrint(
+                  'skip, 播放中暂停视频预取, key: ${ref.provider.name}:${ref.id}',
+                );
+                return;
+              }
               await _fetchVideo(store, ref, trigger);
             }
           }(),
@@ -324,6 +337,10 @@ class MediaPrefetch {
     }
     if (!store.videoPrefetchCellular && await videoCache.isMetered()) {
       debugPrint('skip, 蜂窝网络跳过视频取流, key: $key');
+      return false;
+    }
+    if (playing) {
+      debugPrint('skip, 播放中让位带宽暂停视频取流, key: $key');
       return false;
     }
     await _pace(ref.provider.name);
