@@ -3131,6 +3131,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
 
   void _wakeForeground() {
     if (!mounted) return;
+    if (!_session.autoPaused) return;
     if (_session.userPaused || _session.ended) return;
     _session.autoplayResume();
   }
@@ -3599,6 +3600,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
 
   void _wakeForeground() {
     if (!mounted) return;
+    if (!_session.autoPaused) return;
     if (_session.userPaused || _session.ended) return;
     _session.autoplayResume();
   }

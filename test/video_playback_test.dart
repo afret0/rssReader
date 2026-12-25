@@ -519,6 +519,15 @@ Future<void> _teardownVideo(
   debugDefaultTargetPlatformOverride = null;
 }
 
+void _backgroundRoundTrip(WidgetTester tester) {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+}
+
 const _weiboOk = {
   'ok': 1,
   'data': {
@@ -3597,6 +3606,137 @@ void main() {
       expect(fakePlatform.playedIds, isEmpty);
       expect(fakePlatform.gainOf(1), 0);
       expect(fakePlatform.audible(1), isFalse);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('primed hidden child never autoplays on foreground resume', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final args = const VideoWindowArgs(
+        ref: RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+        url: 'https://f.video.weibocdn.com/fresh720.mp4',
+        playing: false,
+        prime: true,
+        volume: 1.0,
+      ).encode();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: VideoWindowApp(arguments: args, store: store),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      _backgroundRoundTrip(tester);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(fakePlatform.gainOf(1), 0);
+      expect(fakePlatform.audible(1), isFalse);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('paused fullscreen child stays paused across background resume', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final args = const VideoWindowArgs(
+        ref: RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+        url: 'https://f.video.weibocdn.com/fresh720.mp4',
+        playing: false,
+        volume: 1.0,
+      ).encode();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: VideoWindowApp(arguments: args, store: store),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      _backgroundRoundTrip(tester);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('paused landscape overlay stays paused across background resume', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      const ref = RssVideoRef(
+        provider: VideoProvider.weibo,
+        id: 'Ru4TwcDrj',
+        pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(store, ref);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: VideoLandscapeOverlay(
+            store: store,
+            ref: ref,
+            session: session,
+            onClose: () {},
+          ),
+        ),
+      );
+      unawaited(
+        session.bootFromStream(
+          VideoStream(url: 'https://f.video.weibocdn.com/fresh720.mp4'),
+          autoplay: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      _backgroundRoundTrip(tester);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+      session.release();
       await _teardownVideo(tester, store, fakePlatform);
     });
 
