@@ -814,11 +814,13 @@ class VideoSession extends ChangeNotifier {
 
   Future<void> waitRenderedAt(
     Duration target, {
-    Duration cap = const Duration(milliseconds: 1500),
+    Duration cap = const Duration(milliseconds: 2500),
   }) async {
     final gen = _gen;
     final deadline = clock.now().add(cap);
-    final floor = target - const Duration(milliseconds: 250);
+    final dur = controller?.value.duration ?? Duration.zero;
+    final progress = target + const Duration(milliseconds: 120);
+    final floor = dur > Duration.zero && progress > dur ? dur : progress;
     while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
       final c = controller;
       if (c != null &&
@@ -834,6 +836,24 @@ class VideoSession extends ChangeNotifier {
       'pos: ${controller?.value.position.inMilliseconds}ms, '
       'target: ${target.inMilliseconds}ms',
     );
+  }
+
+  Future<void> waitPlayable({
+    Duration cap = const Duration(milliseconds: 1500),
+  }) async {
+    final gen = _gen;
+    final deadline = clock.now().add(cap);
+    while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
+      final c = controller;
+      if (c != null &&
+          c.value.isInitialized &&
+          c.value.isPlaying &&
+          !c.value.isBuffering) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    debugPrint('skip, 退全屏等内联可播超时先继续, id: ${ref.id}');
   }
 
   Future<void> _awaitStartBuffer(
@@ -1170,12 +1190,13 @@ class VideoSession extends ChangeNotifier {
 
   Future<void> _runHandoff(Future<void> Function() body) {
     final run = _handoffTail.then((_) async {
+      if (_released) return;
       _handoffBusy = true;
       try {
         await body();
       } finally {
         _handoffBusy = false;
-        _ensureStallWatch();
+        if (!_released) _ensureStallWatch();
       }
     });
     _handoffTail = run.then((_) {}, onError: (Object _) {});
@@ -1245,6 +1266,7 @@ class VideoSession extends ChangeNotifier {
         unawaited(_applyGain(c, store.videoVolume));
       }
     }
+    if (_released) return;
     notifyListeners();
   }
 
@@ -1276,6 +1298,7 @@ class VideoSession extends ChangeNotifier {
       await playVideoNow(c);
       await waitRenderedAt(target);
     }
+    if (_released) return;
     notifyListeners();
   }
 
@@ -1969,7 +1992,11 @@ class _VideoBlockState extends State<VideoBlock>
   }
 
   void _enterFullscreen() {
-    if (_controller == null) return;
+    if (_landscapeEntry != null) {
+      _closeLandscape();
+      return;
+    }
+    if (_lent || _controller == null) return;
     if (_touchUi) {
       _openLandscape();
     } else {
@@ -1998,7 +2025,7 @@ class _VideoBlockState extends State<VideoBlock>
       setState(() => _lent = false);
       await _session.resumeFromWindow(result, openedAt: at);
       if (result.playing) {
-        await _session.waitRenderedAt(result.position);
+        await _session.waitPlayable();
       }
       videoWindowHost.releaseWindowAudio();
       if (!mounted) return;
@@ -2912,6 +2939,8 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _close,
+        const SingleActivator(LogicalKeyboardKey.enter): _close,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _close,
         const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _session.seekBy(const Duration(seconds: -5)),
@@ -3284,6 +3313,8 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.enter): widget.onClose,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): widget.onClose,
         const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _session.seekBy(const Duration(seconds: -5)),

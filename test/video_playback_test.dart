@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:file_picker/file_picker.dart';
@@ -250,6 +251,8 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   final speeds = <(int, double)>[];
   final loopCalls = <(int, bool)>[];
   final positions = <int, Duration>{};
+  final autoProgress = <int>{};
+  final _playClock = <int, DateTime>{};
   Size size = const Size(1280, 720);
   Duration duration = const Duration(seconds: 42);
   int hangCreates = 0;
@@ -292,6 +295,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> play(int playerId) async {
     playedIds.add(playerId);
+    _playClock[playerId] = clock.now();
     _streams[playerId]?.add(
       VideoEvent(
         eventType: VideoEventType.isPlayingStateUpdate,
@@ -303,6 +307,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<void> pause(int playerId) async {
     pausedIds.add(playerId);
+    _freeze(playerId);
     _streams[playerId]?.add(
       VideoEvent(
         eventType: VideoEventType.isPlayingStateUpdate,
@@ -312,6 +317,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 
   void stall(int playerId) {
+    _freeze(playerId);
     _streams[playerId]?.add(
       VideoEvent(
         eventType: VideoEventType.isPlayingStateUpdate,
@@ -331,6 +337,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 
   void complete(int playerId) {
+    _playClock.remove(playerId);
     positions[playerId] = duration;
     _streams[playerId]?.add(VideoEvent(eventType: VideoEventType.completed));
   }
@@ -339,11 +346,26 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   Future<void> seekTo(int playerId, Duration position) async {
     seeks.add((playerId, position));
     positions[playerId] = position;
+    if (_playClock.containsKey(playerId)) _playClock[playerId] = clock.now();
+  }
+
+  void _freeze(int playerId) {
+    final at = _playClock.remove(playerId);
+    if (at != null && autoProgress.contains(playerId)) {
+      positions[playerId] =
+          (positions[playerId] ?? Duration.zero) + clock.now().difference(at);
+    }
   }
 
   @override
-  Future<Duration> getPosition(int playerId) async =>
-      positions[playerId] ?? Duration.zero;
+  Future<Duration> getPosition(int playerId) async {
+    final at = _playClock[playerId];
+    final base = positions[playerId] ?? Duration.zero;
+    if (at != null && autoProgress.contains(playerId)) {
+      return base + clock.now().difference(at);
+    }
+    return base;
+  }
 
   @override
   Future<void> setLooping(int playerId, bool looping) async {
@@ -389,6 +411,7 @@ Future<void> _openVideoWindowSurface(
   AppStore store, {
   bool windowStore = false,
 }) async {
+  (VideoPlayerPlatform.instance as _FakeVideoPlatform).autoProgress.addAll([1, 2]);
   await tester.tap(find.byIcon(Icons.fullscreen));
   await tester.pump();
   await tester.pump();
@@ -2264,6 +2287,7 @@ void main() {
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       fakePlatform.positions[1] = const Duration(seconds: 2);
+      fakePlatform.autoProgress.addAll([1, 2]);
       await tester.pump(const Duration(milliseconds: 120));
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
@@ -2355,6 +2379,86 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('late heartbeat after close does not re-mirror the inline session', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 2000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      await _sendVideoWindowMessage('heartbeat', {
+        'positionMs': 2000,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow), findsNothing);
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('hidden window resize is not remembered', (tester) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      await _sendVideoWindowMessage('resized', {'width': 300.0, 'height': 300.0});
+      await tester.pump();
+      expect(store.videoWindowSize, isNull);
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      await _sendVideoWindowMessage('resized', {
+        'width': 1400.0,
+        'height': 900.0,
+      });
+      await tester.pump();
+      expect(store.videoWindowSize, const Size(1400, 900));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('enter exits the mobile fullscreen page', (tester) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await _pushVideoViewerPage(tester, store);
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('playing handoff keeps main playing until positions converge', (
       tester,
     ) async {
@@ -2423,7 +2527,12 @@ void main() {
         find.byIcon(Icons.play_arrow).evaluate().length,
         greaterThan(playBefore),
       );
+      await tester.pump(const Duration(milliseconds: 200));
+      await _FakeVideoWindowSelf.current!.onCloseRoute?.call();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 5));
       videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 300));
       await _teardownVideo(tester, store, fakePlatform);
     });
 
@@ -2513,6 +2622,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(done, isFalse);
       fakePlatform.buffering(1, false);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(done, isFalse);
+      fakePlatform.positions[1] = const Duration(milliseconds: 1200);
       await tester.pump(const Duration(milliseconds: 120));
       expect(done, isTrue);
       session.release();
@@ -2640,6 +2752,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
       final transport = _FakeVideoWindowTransport.current!;
       expect(transport.shows, greaterThanOrEqualTo(1));
+      await tester.pump(const Duration(milliseconds: 500));
       final rect = tester.getRect(
         find.descendant(
           of: find.byType(VideoViewerPage),
@@ -2949,6 +3062,11 @@ void main() {
       await tester.pump();
       final transport = _FakeVideoWindowTransport.current!;
       expect(transport.sizes.single, const Size(600, 450));
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       await _sendVideoWindowMessage('resized', {
         'width': 1400.0,
         'height': 900.0,
@@ -3114,11 +3232,16 @@ void main() {
       tester,
     ) async {
       final (store, fakePlatform) = await inlineLongVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 150);
+      await tester.pump(const Duration(milliseconds: 150));
       await _openVideoWindowSurface(tester, store, windowStore: true);
       expect(find.byType(VideoViewerPage), findsOneWidget);
-      fakePlatform.positions[2] = const Duration(seconds: 150);
+      fakePlatform.autoProgress.clear();
       await tester.pump(const Duration(seconds: 6));
-      expect(store.videoResumePositionMs('weibo:Ru4TwcDrj'), 150000);
+      expect(
+        store.videoResumePositionMs('weibo:Ru4TwcDrj'),
+        greaterThanOrEqualTo(150000),
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       await tester.pump(const Duration(seconds: 2));
@@ -3240,6 +3363,7 @@ void main() {
         windowController = c;
       };
       await _openVideoWindowSurface(tester, store, windowStore: true);
+      await tester.pump(const Duration(milliseconds: 400));
       final page = find.byType(VideoViewerPage);
       final fsVolume = find.descendant(
         of: page,
@@ -3336,7 +3460,7 @@ void main() {
       };
       videoVolumeNotifier.value = 1.0;
       await _openVideoWindowSurface(tester, store, windowStore: true);
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 400));
       await tester.pump();
       expect(videoVolumeNotifier.value, 0.3);
       expect(windowController, isNotNull);
@@ -5493,6 +5617,12 @@ void main() {
       expect(exit.bottom, closeTo(volumeGroup.bottom, 0.01));
       expect(exit.left, closeTo(close.left, 0.01));
       expect(volume.left, closeTo(play.left, 0.01));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(overlay, findsNothing);
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();
@@ -5814,13 +5944,17 @@ void main() {
         ),
       );
       await session.boot();
+      fakePlatform.autoProgress.add(1);
       await session.controller!.seekTo(const Duration(seconds: 5));
       fakePlatform.seeks.clear();
       unawaited(session.playFromHandoff(const Duration(seconds: 6)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 6)));
-      expect(session.controller!.value.position, const Duration(seconds: 6));
+      expect(
+        session.controller!.value.position,
+        greaterThanOrEqualTo(const Duration(seconds: 6)),
+      );
       unawaited(session.playFromHandoff(const Duration(seconds: 30)));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));

@@ -246,12 +246,10 @@ class _VideoWindowAppState extends State<VideoWindowApp>
         unawaited(() async {
           await session.playFromHandoff(Duration(milliseconds: ms));
           if (!mounted) return;
-          if (!_firstFrameSent) {
-            _firstFrameSent = true;
-            unawaited(
-              videoWindowCall('first-frame', const {}).catchError((Object _) => null),
-            );
-          }
+          _firstFrameSent = true;
+          unawaited(
+            videoWindowCall('first-frame', const {}).catchError((Object _) => null),
+          );
           await videoWindowCall('handoff-playing', {
             'positionMs':
                 session.controller?.value.position.inMilliseconds ?? ms,

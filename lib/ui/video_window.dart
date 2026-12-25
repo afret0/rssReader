@@ -365,6 +365,7 @@ class VideoWindowHost {
   int _syncRounds = 0;
   bool _readyShown = false;
   bool _firstFrameSeen = false;
+  bool _windowShown = false;
   Timer? _showFallback;
   Timer? _releaseTimer;
   Size? _openedSize;
@@ -396,6 +397,7 @@ class VideoWindowHost {
     _ownerArticleId = null;
     _readyShown = false;
     _firstFrameSeen = false;
+    _windowShown = false;
     _showFallback?.cancel();
     _showFallback = null;
     _handoffPlaying = false;
@@ -417,6 +419,7 @@ class VideoWindowHost {
         'done, 全屏亮窗, playing: $_handoffPlaying, '
         'pos: ${_lastPosition.inMilliseconds}ms',
       );
+      _windowShown = true;
       unawaited(_transport?.show());
     }
   }
@@ -496,6 +499,7 @@ class VideoWindowHost {
     _syncRounds = 0;
     _readyShown = false;
     _firstFrameSeen = false;
+    _windowShown = false;
     _showFallback?.cancel();
     _showFallback = null;
     final args = VideoWindowArgs(
@@ -570,6 +574,8 @@ class VideoWindowHost {
   Future<Object?> _handle(String method, Object? raw) async {
     final args = raw is Map ? raw : const {};
     final store = _store;
+    final done = _done;
+    if (done == null || done.isCompleted) return null;
     switch (method) {
       case 'heartbeat':
         _lastBeat = clock.now();
@@ -698,8 +704,8 @@ class VideoWindowHost {
           w.clamp(videoWindowMinSize.width, double.infinity),
           h.clamp(videoWindowMinSize.height, double.infinity),
         );
-        if (!isOpen || store == null) {
-          debugPrint('skip, 视频窗口已关不记尺寸, size: $size');
+        if (!isOpen || store == null || !_windowShown) {
+          debugPrint('skip, 视频窗口未亮窗不记尺寸, size: $size');
           return null;
         }
         if (size == _openedSize && store.videoWindowSize == null) {
