@@ -71,6 +71,7 @@ class VideoSession extends ChangeNotifier {
   bool userPaused = false;
   bool autoPaused = false;
   bool ended = false;
+  bool carouselLinked = false;
   bool? _loopApplied;
   bool _loopRestarted = false;
   Duration lastPosition = Duration.zero;
@@ -247,7 +248,10 @@ class VideoSession extends ChangeNotifier {
 
   bool get _shortLoopWanted {
     final c = controller;
-    if (!store.videoShortLoop || c == null || !c.value.isInitialized) {
+    if (carouselLinked ||
+        !store.videoShortLoop ||
+        c == null ||
+        !c.value.isInitialized) {
       return false;
     }
     final d = c.value.duration;
@@ -1588,6 +1592,9 @@ class VideoBlock extends StatefulWidget {
   final int feedServerId;
   final void Function(Size size)? onNatural;
   final void Function(double aspect)? onAspect;
+  final bool carouselLinked;
+  final VoidCallback? onEnded;
+  final ValueListenable<int>? playSignal;
   const VideoBlock({
     super.key,
     required this.store,
@@ -1599,6 +1606,9 @@ class VideoBlock extends StatefulWidget {
     this.feedServerId = 0,
     this.onNatural,
     this.onAspect,
+    this.carouselLinked = false,
+    this.onEnded,
+    this.playSignal,
   });
 
   @override
@@ -1627,6 +1637,8 @@ class _VideoBlockState extends State<VideoBlock>
   Timer? _autoRetryTimer;
   Timer? _autoCooldownTimer;
   bool _goneShown = false;
+  bool _endedSeen = false;
+  ValueListenable<int>? _playSignalBound;
   String? _warmSig;
   static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
@@ -1653,6 +1665,8 @@ class _VideoBlockState extends State<VideoBlock>
   void initState() {
     super.initState();
     _goneShown = store.isVideoGone(_videoKey);
+    _session.carouselLinked = widget.carouselLinked;
+    _bindPlaySignal();
     _session.playbackAllowed = _audibleAllowed;
     _session.foregroundAllowed = _foregroundAllowed;
     _session.addListener(_onSession);
@@ -1702,9 +1716,26 @@ class _VideoBlockState extends State<VideoBlock>
     }
   }
 
+  void _bindPlaySignal() {
+    if (identical(_playSignalBound, widget.playSignal)) return;
+    _playSignalBound?.removeListener(_onPlaySignal);
+    _playSignalBound = widget.playSignal;
+    _playSignalBound?.addListener(_onPlaySignal);
+  }
+
+  void _onPlaySignal() {
+    if (!mounted || _lent || !_playableHere || !widget.active) return;
+    unawaited(_boot(silent: true));
+  }
+
   @override
   void didUpdateWidget(VideoBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _bindPlaySignal();
+    if (oldWidget.carouselLinked != widget.carouselLinked) {
+      _session.carouselLinked = widget.carouselLinked;
+      _session.syncShortLoop();
+    }
     if (oldWidget.ref.posterUrl != widget.ref.posterUrl) {
       _posterNatural = null;
       _reportedAspect = null;
@@ -1742,6 +1773,7 @@ class _VideoBlockState extends State<VideoBlock>
     _autoRetryTimer?.cancel();
     _autoCooldownTimer?.cancel();
     _focus.dispose();
+    _playSignalBound?.removeListener(_onPlaySignal);
     VideoSession.unregisterForegroundWake(_resumeAfterBackground);
     _session.removeListener(_onSession);
     store.removeListener(_onStoreNotice);
@@ -1790,6 +1822,11 @@ class _VideoBlockState extends State<VideoBlock>
       _bootFailed = true;
       _lastBootFailAt = clock.now();
       _scheduleAutoRetry();
+    }
+    final ended = _session.ended;
+    if (ended != _endedSeen) {
+      _endedSeen = ended;
+      if (ended) widget.onEnded?.call();
     }
     _maybeWarmWindow();
     setState(() {});

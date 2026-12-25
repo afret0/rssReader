@@ -5130,6 +5130,144 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('carousel advances to the next video when one finishes', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      expect(store.videoAutoplay, isFalse);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.complete(1);
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.createdSources, hasLength(2));
+      expect(fakePlatform.playedIds, contains(2));
+      final playsBefore = fakePlatform.playedIds.length;
+      fakePlatform.complete(2);
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.playedIds.length, playsBefore);
+      expect(find.byIcon(Icons.replay), findsWidgets);
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('carousel short videos skip looping and advance on finish', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      expect(store.videoShortLoop, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(fakePlatform.loopCalls, isNot(contains((1, true))));
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(fakePlatform.loopCalls, isNot(contains((1, true))));
+      fakePlatform.complete(1);
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.playedIds, contains(2));
+      expect(fakePlatform.loopCalls, isNot(contains((2, true))));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('finished video off the current carousel page does not advance', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$_weiboHtml',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.drag(find.byType(PageView), const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2/2'), findsOneWidget);
+      fakePlatform.complete(1);
+      await tester.pump();
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.text('2/2'), findsOneWidget);
+      expect(fakePlatform.createdSources, hasLength(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('video separated by text or image stays standalone', (
       tester,
     ) async {

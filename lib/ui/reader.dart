@@ -2967,6 +2967,8 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   final GlobalKey _bandKey = GlobalKey();
   final PageController _page = PageController();
   final Map<int, Size> _natural = {};
+  final List<ValueNotifier<int>> _playSignals = [];
+  int? _pendingPlay;
   int _index = 0;
   bool _hover = false;
   DateTime? _lastWheelTs;
@@ -2983,6 +2985,27 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   bool _hHandoff = false;
 
   @override
+  void initState() {
+    super.initState();
+    _syncPlaySignals();
+  }
+
+  @override
+  void didUpdateWidget(_VideoCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPlaySignals();
+  }
+
+  void _syncPlaySignals() {
+    while (_playSignals.length < widget.videos.length) {
+      _playSignals.add(ValueNotifier(0));
+    }
+    while (_playSignals.length > widget.videos.length) {
+      _playSignals.removeLast().dispose();
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _boundaryHost = ReaderBoundaryScope.of(context);
@@ -2992,7 +3015,33 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   void dispose() {
     _hDrag?.cancel();
     _page.dispose();
+    for (final s in _playSignals) {
+      s.dispose();
+    }
     super.dispose();
+  }
+
+  void _onVideoEnded(int i) {
+    if (!mounted || i != _index) return;
+    if (i >= widget.videos.length - 1) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    if (!_page.hasClients) return;
+    _pendingPlay = i + 1;
+    _go(1);
+  }
+
+  void _onPageChanged(int i) {
+    setState(() => _index = i);
+    final pending = _pendingPlay;
+    if (pending == null) return;
+    _pendingPlay = null;
+    if (pending != i) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && i == _index && i < _playSignals.length) {
+        _playSignals[i].value++;
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _onHorizontalStart(DragStartDetails details) {
@@ -3247,7 +3296,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                               1000000,
                             ),
                             itemCount: widget.videos.length,
-                            onPageChanged: (i) => setState(() => _index = i),
+                            onPageChanged: _onPageChanged,
                             itemBuilder: (context, i) {
                               final video = widget.videos[i];
                               return Center(
@@ -3263,6 +3312,9 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   resizable: false,
                                   author: widget.author,
                                   feedServerId: widget.feedServerId,
+                                  carouselLinked: true,
+                                  onEnded: () => _onVideoEnded(i),
+                                  playSignal: _playSignals[i],
                                   onNatural: (s) {
                                     final old = _natural[i];
                                     if (old == null ||
