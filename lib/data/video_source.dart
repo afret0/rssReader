@@ -89,7 +89,7 @@ class VideoStream {
   final int quality;
   final String? manifestPath;
   final VideoCacheSpec? cache;
-  final Future<List<VideoQuality>> Function()? qualitiesProbe;
+  Future<List<VideoQuality>> Function()? qualitiesProbe;
   VoidCallback? onQualities;
   Future<void>? _probing;
   VideoStream({

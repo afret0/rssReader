@@ -71,6 +71,7 @@ class VideoCache {
       videoPartial.useDir(dir);
       videoPartial.client = _client;
       videoPartial.meteredProbe = isMetered;
+      videoPartial.onPersist = _afterPartialPersist;
       if (!_legacyDouyinSwept) {
         _legacyDouyinSwept = true;
         await _sweepLegacyDouyin(dir);
@@ -429,6 +430,42 @@ class VideoCache {
     throw VideoCacheException('download failed: $last');
   }
 
+  DateTime? _lastPartialCap;
+
+  void _afterPartialPersist(String hash, bool complete) {
+    if (complete) _ready.add(hash);
+    final now = DateTime.now();
+    final last = _lastPartialCap;
+    if (!complete &&
+        last != null &&
+        now.difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    _lastPartialCap = now;
+    unawaited(enforceCap());
+  }
+
+  Future<void> rememberQualities(
+    String videoKey,
+    int quality,
+    List<VideoCacheQuality> qualities,
+  ) async {
+    if (qualities.isEmpty) return;
+    try {
+      final dir = await _cacheDir();
+      final file = File('${dir.path}/${_sidecarName(hashOf(videoKey, quality))}');
+      if (!await file.exists()) return;
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return;
+      raw['qualities'] = [
+        for (final q in qualities) {'id': q.id, 'label': q.label},
+      ];
+      await file.writeAsString(jsonEncode(raw));
+    } catch (e) {
+      debugPrint('fail, 缓存画质记录失败, key: $videoKey, err: $e');
+    }
+  }
+
   Future<void> enforceCap() async {
     try {
       final dir = await _cacheDir();
@@ -460,7 +497,7 @@ class VideoCache {
       final deleted = <String>[];
       for (final hash in order) {
         if (total <= capBytes) break;
-        if (_active.containsKey(hash)) continue;
+        if (_active.containsKey(hash) || videoPartial.servingOf(hash)) continue;
         total -= groups[hash]!.bytes;
         await _logWaste(dir, hash, groups[hash]!.bytes);
         await _deleteHash(dir, hash, partial: true);

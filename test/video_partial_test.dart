@@ -140,8 +140,57 @@ void main() {
       await videoPartial.cachedBytes(VideoCache.hashOf('douyin:small', 0)),
       _total,
     );
-    expect(await cache0.lookup('douyin:small', quality: 0), isNull);
-    expect(today()['video|douyin|play'], [_total, 1, 0, 0, 0, 0]);
+    expect(await cache0.lookup('douyin:small', quality: 0), isNotNull);
+    expect(today()['video|douyin|play'], [_total, 1, 1, 0, 0, 0]);
+  });
+
+  test('relay completion marks the sidecar whole and enforces the cap',
+      () async {
+    final cache0 = cache()..capBytes = 201000;
+    cache0.enqueue(
+      const VideoCacheSpec(
+        videoKey: 'weibo:old',
+        quality: 720,
+        parts: [
+          VideoCachePart(
+            role: videoCacheRoleMedia,
+            urls: ['https://cdn.example/old.mp4'],
+          ),
+        ],
+      ),
+    );
+    await cache0.idle();
+    expect(await cache0.lookup('weibo:old', quality: 720), isNotNull);
+
+    final spec = VideoCacheSpec(
+      videoKey: 'douyin:whole',
+      quality: 0,
+      parts: const [
+        VideoCachePart(
+          role: videoCacheRoleMedia,
+          urls: ['https://v.douyinvod.com/w.mp4'],
+        ),
+      ],
+      sizeBytes: _total,
+      relay: true,
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+    final hash = VideoCache.hashOf('douyin:whole', 0);
+    final sidecar = File('${tmp.path}/video_cache/${VideoPartialCache.indexName(hash)}');
+    final raw = sidecar.readAsStringSync();
+    expect(raw, contains('"partial":false'));
+    expect(await cache0.lookup('douyin:whole', quality: 0), isNotNull);
+    for (var i = 0; i < 200; i++) {
+      if (await cache0.lookup('weibo:old', quality: 720) == null) break;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      await cache0.lookup('weibo:old', quality: 720),
+      isNull,
+      reason: 'relay writes must enforce the shared cap',
+    );
+    expect(await cache0.lookup('douyin:whole', quality: 0), isNotNull);
   });
 
   test('small spec without relay flag gets no relay url', () async {

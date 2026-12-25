@@ -7727,6 +7727,75 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('late pause echo is healed by the intent watchdog', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.playedIds.clear();
+      fakePlatform.stall(1);
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(
+        fakePlatform.playedIds,
+        contains(1),
+        reason: 'intent playing while mpv paused must re-assert play promptly',
+      );
+      expect(fakePlatform.createdSources.length, 1);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fully cached douyin starts without any network resolve', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var resolveBeforePlay = false;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.toString().contains('douyin') &&
+              fakePlatform.playedIds.isEmpty) {
+            resolveBeforePlay = true;
+          }
+          return http.Response('no network expected', 500);
+        }),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.videoPrefetch = false;
+      store.videoPreload = false;
+      store.imagePrefetch = false;
+      store.imagePreload = false;
+      store.imageFullPrefetch = false;
+      (videoCacheOverride as _FakeVideoCache).anyHit = const VideoCacheHit(
+        url: 'file:///tmp/cached_douyin.mp4',
+        quality: 0,
+        qualities: [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        ['file:///tmp/cached_douyin.mp4'],
+      );
+      expect(resolveBeforePlay, isFalse);
+      expect(fakePlatform.playedIds, contains(1));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('slow link doubles the start buffer target', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();

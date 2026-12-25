@@ -333,12 +333,23 @@ class VideoSession extends ChangeNotifier {
   bool _stallRecovering = false;
   bool _stallProbing = false;
   double _stallBuffered = -1;
+  int _echoChecks = 0;
   Timer? _stallTimer;
   bool _released = false;
 
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _ensureStallWatch();
+  }
+
   void _ensureStallWatch() {
     if (_released) return;
-    if (displayPlaying && !starting && !switching && !preloading) {
+    if (displayPlaying &&
+        !starting &&
+        !startBuffering &&
+        !switching &&
+        !preloading) {
       _stallTimer ??= Timer.periodic(
         const Duration(seconds: 1),
         (_) => checkStall(),
@@ -356,12 +367,28 @@ class VideoSession extends ChangeNotifier {
         !c.value.isInitialized ||
         !displayPlaying ||
         starting ||
+        startBuffering ||
         switching ||
         preloading) {
       _stallSince = null;
       _stallRecovering = false;
       _stallBuffered = -1;
+      _echoChecks = 0;
       return;
+    }
+    if (!c.value.isPlaying) {
+      _echoChecks++;
+      if (_echoChecks >= 2) {
+        _echoChecks = 0;
+        debugPrint(
+          'done, 意图在播但播放器暂停补发播放, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, position: ${c.value.position.inMilliseconds}ms, '
+          'buffering: ${c.value.isBuffering}',
+        );
+        unawaited(playVideoNow(c));
+      }
+    } else {
+      _echoChecks = 0;
     }
     final at = c.value.position;
     final now = clock.now();
@@ -654,7 +681,27 @@ class VideoSession extends ChangeNotifier {
     for (var attempt = 1; ; attempt++) {
       final preset = _presetStream;
       _presetStream = null;
-      var stream = preset ?? await _resolveStream(quality, cacheKey);
+      VideoStream? preCached;
+      if (preset == null &&
+          quality == null &&
+          ref.provider == VideoProvider.douyin) {
+        final pre = await videoCache.lookup(cacheKey);
+        if (_released || gen != _gen) return null;
+        if (pre != null) {
+          preCached = _cachedStream(pre);
+          debugPrint(
+            'done, 命中整片缓存零网络起播, provider: ${ref.provider.name}, '
+            'id: ${ref.id}, quality: ${pre.quality}',
+          );
+        }
+      }
+      var stream = preset ?? preCached ?? await _resolveStream(quality, cacheKey);
+      if (preCached != null && stream.qualities.isEmpty) {
+        stream.qualitiesProbe = () async {
+          final resolved = await _resolveStream(null, cacheKey);
+          return resolved.qualities;
+        };
+      }
       if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
@@ -797,6 +844,16 @@ class VideoSession extends ChangeNotifier {
     if (stream.qualitiesProbe == null || stream.qualities.isNotEmpty) return;
     stream.onQualities = () {
       if (_released || gen != _gen || !identical(this.stream, stream)) return;
+      unawaited(
+        videoCache.rememberQualities(
+          '${ref.provider.name}:${ref.id}',
+          stream.quality,
+          [
+            for (final q in stream.qualities)
+              VideoCacheQuality(id: q.id, label: q.label),
+          ],
+        ),
+      );
       notifyListeners();
     };
     unawaited(
@@ -1869,6 +1926,7 @@ class _VideoBlockState extends State<VideoBlock>
       unawaited(_boot(silent: true));
     } else if (!_session.displayPlaying && !_session.userPaused) {
       _session.autoplayResume();
+      _focus.requestFocus();
     }
   }
 

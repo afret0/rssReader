@@ -35,6 +35,7 @@ class _PartialEntry {
   bool readAheadRunning = false;
   String trigger = 'play';
   bool served = false;
+  bool completeLogged = false;
   int serving = 0;
 }
 
@@ -52,6 +53,7 @@ class VideoPartialCache {
   http.Client? _client;
   http.Client? _own;
   Future<bool> Function()? meteredProbe;
+  void Function(String hash, bool complete)? onPersist;
   Directory? _dir;
   HttpServer? _server;
   Future<int>? _starting;
@@ -143,6 +145,7 @@ class VideoPartialCache {
     e.ranges
       ..clear()
       ..addAll(merged);
+    final complete = e.total > 0 && _covers(e, 0, e.total - 1);
     await _indexFile(e.hash).writeAsString(
       jsonEncode({
         'v': 2,
@@ -150,7 +153,7 @@ class VideoPartialCache {
         'quality': e.quality,
         'dash': false,
         'roles': [videoCacheRoleMedia],
-        'partial': true,
+        'partial': !complete,
         'total': e.total,
         'durationMs': e.durationMs,
         'ranges': e.ranges,
@@ -159,6 +162,14 @@ class VideoPartialCache {
         ],
       }),
     );
+    if (complete && !e.completeLogged) {
+      e.completeLogged = true;
+      debugPrint(
+        'done, 分段缓存补全转整片, key: ${e.videoKey}, quality: ${e.quality}, '
+        'bytes: ${e.total}',
+      );
+    }
+    onPersist?.call(e.hash, complete);
   }
 
   bool _covers(_PartialEntry e, int start, int end) =>
@@ -499,6 +510,8 @@ class VideoPartialCache {
   }
 
   bool servedOf(String hash) => _entries[hash]?.served ?? false;
+
+  bool servingOf(String hash) => (_entries[hash]?.serving ?? 0) > 0;
 
   Future<void> forget(String hash) async {
     _entries.remove(hash);

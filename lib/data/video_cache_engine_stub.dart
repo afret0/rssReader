@@ -27,6 +27,12 @@ class VideoCache {
 
   Future<void> enforceCap() async {}
 
+  Future<void> rememberQualities(
+    String videoKey,
+    int quality,
+    List<VideoCacheQuality> qualities,
+  ) async {}
+
   Future<int> bytes() async => 0;
 
   Future<void> clear() async {}

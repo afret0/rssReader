@@ -12,6 +12,7 @@ class VideoPartialCache {
   static const rangeRetryGap = Duration(milliseconds: 250);
 
   Future<bool> Function()? meteredProbe;
+  void Function(String hash, bool complete)? onPersist;
 
   set client(http.Client? client) {}
 
@@ -36,6 +37,8 @@ class VideoPartialCache {
       throw UnsupportedError('partial video cache requires dart:io');
 
   bool servedOf(String hash) => false;
+
+  bool servingOf(String hash) => false;
 
   Future<void> forget(String hash) async {}
 
