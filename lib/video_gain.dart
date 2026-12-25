@@ -53,6 +53,17 @@ Future<void> seekVideoNow(VideoPlayerController controller, Duration at) {
   return platformSeekVideo(controller, at);
 }
 
+typedef VideoMuteApplier =
+    Future<void> Function(VideoPlayerController controller, bool muted);
+
+VideoMuteApplier? videoMuteOverride;
+
+Future<void> setVideoMuteNow(VideoPlayerController controller, bool muted) {
+  final override = videoMuteOverride;
+  if (override != null) return override(controller, muted);
+  return platformSetVideoMute(controller, muted);
+}
+
 typedef VideoSeekTuner =
     Future<void> Function(VideoPlayerController controller);
 

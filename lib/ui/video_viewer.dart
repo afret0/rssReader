@@ -138,6 +138,7 @@ class VideoSession extends ChangeNotifier {
     Duration(milliseconds: 1000),
     Duration(milliseconds: 2500),
   ];
+  static const frameRepaintUnmuteGrace = Duration(milliseconds: 600);
   final List<Timer> _repaintTimers = [];
 
   void _cancelFrameRepaint() {
@@ -157,6 +158,7 @@ class VideoSession extends ChangeNotifier {
       'done, 后台返回补画暂停帧, provider: ${ref.provider.name}, id: ${ref.id}, '
       'position: ${c.value.position.inMilliseconds}ms',
     );
+    unawaited(setVideoMuteNow(c, true));
     for (final delay in frameRepaintDelays) {
       _repaintTimers.add(
         Timer(delay, () {
@@ -166,6 +168,12 @@ class VideoSession extends ChangeNotifier {
         }),
       );
     }
+    _repaintTimers.add(
+      Timer(frameRepaintDelays.last + frameRepaintUnmuteGrace, () {
+        if (_released || gen != _gen || !identical(controller, c)) return;
+        unawaited(setVideoMuteNow(c, false));
+      }),
+    );
   }
 
   static bool get anyPlaying {

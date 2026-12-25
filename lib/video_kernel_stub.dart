@@ -26,6 +26,11 @@ Future<void> platformSetVideoSpeed(
   await controller.setPlaybackSpeed(rate);
 }
 
+Future<void> platformSetVideoMute(
+  VideoPlayerController controller,
+  bool muted,
+) async {}
+
 Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {}
 
 Future<double> platformVideoBufferedSeconds(

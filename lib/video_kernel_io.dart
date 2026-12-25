@@ -62,6 +62,7 @@ Future<void> _nativeCommand(
     return;
   }
   if (play) {
+    await native.setProperty('mute', 'no');
     unawaited(native.play(synchronized: false));
   } else {
     unawaited(native.pause(synchronized: false));
@@ -79,6 +80,16 @@ Future<void> platformSeekVideo(
     }
   }
   await controller.seekTo(at);
+}
+
+Future<void> platformSetVideoMute(
+  VideoPlayerController controller,
+  bool muted,
+) async {
+  if (!(Platform.isMacOS || Platform.isAndroid)) return;
+  final platform = _mediaKitPlayer(controller)?.platform;
+  if (platform is! NativePlayer) return;
+  await platform.setProperty('mute', muted ? 'yes' : 'no');
 }
 
 Future<void> platformSetVideoSpeed(

@@ -596,6 +596,7 @@ void main() {
     videoWindowPrewarmEnabled = true;
     videoCacheOverride = null;
     videoSeekTuneOverride = null;
+    videoMuteOverride = null;
     videoWindowHost.reset();
     videoWindowTransportFactory = null;
     videoWindowHandlerInstallOverride = null;
@@ -10368,6 +10369,11 @@ void main() {
       await tester.pump();
       fakePlatform.playedIds.clear();
 
+      final muteCalls = <(int, bool)>[];
+      videoMuteOverride = (c, muted) async {
+        muteCalls.add((c.playerId, muted));
+      };
+
       void lock() {
         tester.binding.handleAppLifecycleStateChanged(
           AppLifecycleState.inactive,
@@ -10390,6 +10396,7 @@ void main() {
       unlock();
       await tester.pump();
       expect(fakePlatform.seeks, isEmpty);
+      expect(muteCalls, contains((1, true)));
       await tester.pump(const Duration(milliseconds: 300));
       expect(fakePlatform.seeks, contains((1, Duration.zero)));
       expect(fakePlatform.playedIds, isNot(contains(1)));
@@ -10397,6 +10404,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 700));
       await tester.pump(const Duration(milliseconds: 1500));
       expect(fakePlatform.seeks.length, greaterThan(firstRepaints));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(muteCalls, contains((1, false)));
 
       fakePlatform.seeks.clear();
       lock();
