@@ -2560,17 +2560,24 @@ class _VideoBlockState extends State<VideoBlock>
                           )
                         else
                           const _PlayGlyph(size: 56),
-                        Positioned(
-                          top: RssSpacing.sm,
-                          right: RssSpacing.sm,
-                          child: _goneShown
-                              ? _VideoBadge(
-                                  label: '已删除',
-                                  background: t.danger,
-                                  emphasized: true,
-                                )
-                              : _VideoBadge(label: ref.label),
-                        ),
+                        if (_goneShown)
+                          Align(
+                            alignment: Alignment.center,
+                            child: Transform.translate(
+                              offset: const Offset(0, -52),
+                              child: _VideoBadge(
+                                label: '已删除',
+                                background: t.danger,
+                                emphasized: true,
+                              ),
+                            ),
+                          )
+                        else
+                          Positioned(
+                            top: RssSpacing.sm,
+                            right: RssSpacing.sm,
+                            child: _VideoBadge(label: ref.label),
+                          ),
                       ],
                     ),
                   ),
