@@ -466,6 +466,10 @@ class VideoPartialCache {
             await raf.setPosition(pos);
             final bytes = await raf.read(n);
             if (bytes.isEmpty) break;
+            if (!e.served) {
+              e.served = true;
+              trafficLog.hit(source: videoSourceOf(e.videoKey), kind: 'video', trigger: 'play');
+            }
             out.add(bytes);
             pos += bytes.length;
             served += bytes.length;
@@ -474,12 +478,7 @@ class VideoPartialCache {
           await raf.close();
         }
         if (served > 0) {
-          final source = videoSourceOf(e.videoKey);
-          if (!e.served) {
-            e.served = true;
-            trafficLog.hit(source: source, kind: 'video', trigger: 'play');
-          }
-          trafficLog.played(source: source, bytes: served);
+          trafficLog.played(source: videoSourceOf(e.videoKey), bytes: served);
         }
         try {
           await out.close();
