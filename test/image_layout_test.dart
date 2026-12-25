@@ -2076,6 +2076,102 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('trackpad beside a narrowed carousel image scrolls only the article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/tpmargin-a.png': _FakeClient(tall),
+      'https://x.example/tpmargin-b.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/tpmargin-a.png"/>'
+      '<img src="https://x.example/tpmargin-b.png"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await _warm(tester, 'https://x.example/tpmargin-a.png');
+    await _warm(tester, 'https://x.example/tpmargin-b.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getRect(find.byType(PageView).first);
+    expect(band.width, greaterThan(400));
+    final margin = Offset(band.right - 20, band.center.dy);
+    final gesture = await tester.startGesture(
+      margin,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(margin, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomUpdate(margin, pan: const Offset(0, -240));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(inner().position.pixels, greaterThan(0));
+    expect(find.text('1/2'), findsOneWidget);
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('trackpad past the last carousel image scrolls the article', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await _pumpReader(tester, store);
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getCenter(find.byType(PageView).first);
+    await tester.sendEventToBinding(
+      PointerScrollEvent(position: band, scrollDelta: const Offset(0, 120)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+
+    final gesture = await tester.startGesture(
+      band,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomUpdate(band, pan: const Offset(0, -240));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(inner().position.pixels, greaterThan(0));
+    expect(find.text('2/2'), findsOneWidget);
+    await _teardown(tester, store);
+  });
+
   testWidgets('wheel beside a narrowed carousel video scrolls the article', (
     tester,
   ) async {
@@ -2132,6 +2228,69 @@ void main() {
     await wheel(const Offset(0, 120), band.center);
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('2/2'), findsOneWidget);
+    await _teardown(tester, store);
+    debugNetworkImageHttpClientProvider = null;
+  });
+
+  testWidgets('trackpad beside a narrowed carousel video scrolls only the article', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/vtpmargin-a.png': _FakeClient(tall),
+      'https://x.example/vtpmargin-b.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    store.videoPrefetch = false;
+    store.imagePrefetch = false;
+    store.imagePreload = false;
+    store.imageFullPrefetch = false;
+    await _seed(
+      store,
+      '<video controls poster="https://x.example/vtpmargin-a.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v1"></source>'
+      '</video>'
+      '<video controls poster="https://x.example/vtpmargin-b.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v2"></source>'
+      '</video>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/vtpmargin-a.png');
+    await _warm(tester, 'https://x.example/vtpmargin-b.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getRect(find.byType(PageView).first);
+    expect(band.width, greaterThan(400));
+    final margin = Offset(band.right - 20, band.center.dy);
+    final gesture = await tester.startGesture(
+      margin,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await gesture.panZoomUpdate(margin, pan: const Offset(0, -60));
+    await tester.pump();
+    await gesture.panZoomUpdate(margin, pan: const Offset(0, -240));
+    await tester.pump();
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(inner().position.pixels, greaterThan(0));
+    expect(find.text('1/2'), findsOneWidget);
     await _teardown(tester, store);
     debugNetworkImageHttpClientProvider = null;
   });

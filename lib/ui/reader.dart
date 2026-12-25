@@ -2333,24 +2333,94 @@ class _MediaHorizontalFlipRecognizer extends ReaderHorizontalFlipRecognizer {
   });
 
   final bool Function(Offset globalPosition) overMedia;
+  double _panDx = 0;
+  double _panDy = 0;
 
   @override
   bool isPointerAllowed(PointerEvent event) {
     return overMedia(event.position) && super.isPointerAllowed(event);
+  }
+
+  @override
+  bool isPointerPanZoomAllowed(PointerPanZoomStartEvent event) {
+    return overMedia(event.position) && super.isPointerPanZoomAllowed(event);
+  }
+
+  @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    _panDx = 0;
+    _panDy = 0;
+    super.addAllowedPointerPanZoom(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerPanZoomUpdateEvent) {
+      _panDx += event.panDelta.dx.abs();
+      _panDy += event.panDelta.dy.abs();
+      if (_panDy >
+          _panDx + computeHitSlop(event.kind, gestureSettings)) {
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+    }
+    super.handleEvent(event);
   }
 }
 
 class _MediaVerticalDragRecognizer extends VerticalDragGestureRecognizer {
   _MediaVerticalDragRecognizer({
     required this.overMedia,
+    required this.index,
+    required this.count,
     super.supportedDevices,
   });
 
   final bool Function(Offset globalPosition) overMedia;
+  final int Function() index;
+  final int Function() count;
+  int _startIndex = 0;
+  double _dy = 0;
 
   @override
   bool isPointerAllowed(PointerEvent event) {
     return overMedia(event.position) && super.isPointerAllowed(event);
+  }
+
+  @override
+  bool isPointerPanZoomAllowed(PointerPanZoomStartEvent event) {
+    return overMedia(event.position) && super.isPointerPanZoomAllowed(event);
+  }
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _beginGesture();
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void addAllowedPointerPanZoom(PointerPanZoomStartEvent event) {
+    _beginGesture();
+    super.addAllowedPointerPanZoom(event);
+  }
+
+  void _beginGesture() {
+    _dy = 0;
+    _startIndex = index();
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent) _dy += event.delta.dy;
+    if (event is PointerPanZoomUpdateEvent) _dy += event.panDelta.dy;
+    final outward =
+        (_dy < 0 && _startIndex >= count() - 1) ||
+        (_dy > 0 && _startIndex <= 0);
+    if (outward) {
+      resolve(GestureDisposition.rejected);
+      return;
+    }
+    super.handleEvent(event);
   }
 }
 
@@ -2394,7 +2464,6 @@ class _CarouselPhysics extends PageScrollPhysics {
 
 class _ImageCarouselState extends State<_ImageCarousel> {
   static const int _wheelBurstGapMs = 150;
-  static const double _edgeFlipPx = 480;
   static const double _panPagePx = 120;
 
   final GlobalKey _bandKey = GlobalKey();
@@ -2406,8 +2475,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   bool _wheelFlipped = false;
   double _panAccum = 0;
   int _panSign = 0;
-  int _panStartIndex = 0;
-  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -2587,8 +2654,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   void _onPanStart(DragStartDetails details) {
     _panAccum = 0;
     _panSign = 0;
-    _panStartIndex = _index;
-    _panFlipped = false;
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
@@ -2600,15 +2665,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
       _panAccum = 0;
     }
     _panAccum += dy.abs();
-    final outward =
-        (sign > 0 && _panStartIndex == widget.images.length - 1) ||
-        (sign < 0 && _panStartIndex == 0);
-    if (outward) {
-      if (_panFlipped || _panAccum < _edgeFlipPx) return;
-      _panFlipped = true;
-      _boundaryHost?.boundaryPanFlip(sign);
-      return;
-    }
     while (_panAccum >= _panPagePx) {
       final target = _index + sign;
       if (target < 0 || target >= widget.images.length) {
@@ -2623,13 +2679,11 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   void _onPanEnd(DragEndDetails details) {
     _panAccum = 0;
     _panSign = 0;
-    _panFlipped = false;
   }
 
   void _onPanCancel() {
     _panAccum = 0;
     _panSign = 0;
-    _panFlipped = false;
   }
 
   double _displayHeight(int i, double width) {
@@ -2690,6 +2744,8 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                             >(
                               () => _MediaVerticalDragRecognizer(
                                 overMedia: _overMediaGlobal,
+                                index: () => _index,
+                                count: () => widget.images.length,
                                 supportedDevices: const {
                                   PointerDeviceKind.trackpad,
                                 },
@@ -2961,7 +3017,6 @@ class _VideoCarousel extends StatefulWidget {
 
 class _VideoCarouselState extends State<_VideoCarousel> {
   static const int _wheelBurstGapMs = 150;
-  static const double _edgeFlipPx = 480;
   static const double _panPagePx = 120;
 
   final GlobalKey _bandKey = GlobalKey();
@@ -2975,8 +3030,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   bool _wheelFlipped = false;
   double _panAccum = 0;
   int _panSign = 0;
-  int _panStartIndex = 0;
-  bool _panFlipped = false;
   ReaderBoundaryHost? _boundaryHost;
   DragStartDetails? _hStart;
   Drag? _hDrag;
@@ -3180,8 +3233,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   void _onPanStart(DragStartDetails details) {
     _panAccum = 0;
     _panSign = 0;
-    _panStartIndex = _index;
-    _panFlipped = false;
   }
 
   void _onPanUpdate(DragUpdateDetails details) {
@@ -3193,15 +3244,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
       _panAccum = 0;
     }
     _panAccum += dy.abs();
-    final outward =
-        (sign > 0 && _panStartIndex == widget.videos.length - 1) ||
-        (sign < 0 && _panStartIndex == 0);
-    if (outward) {
-      if (_panFlipped || _panAccum < _edgeFlipPx) return;
-      _panFlipped = true;
-      _boundaryHost?.boundaryPanFlip(sign);
-      return;
-    }
     while (_panAccum >= _panPagePx) {
       final target = _index + sign;
       if (target < 0 || target >= widget.videos.length) {
@@ -3216,13 +3258,11 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   void _onPanEnd(DragEndDetails details) {
     _panAccum = 0;
     _panSign = 0;
-    _panFlipped = false;
   }
 
   void _onPanCancel() {
     _panAccum = 0;
     _panSign = 0;
-    _panFlipped = false;
   }
 
   @override
@@ -3273,6 +3313,8 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                             >(
                               () => _MediaVerticalDragRecognizer(
                                 overMedia: _overMediaGlobal,
+                                index: () => _index,
+                                count: () => widget.videos.length,
                                 supportedDevices: const {
                                   PointerDeviceKind.trackpad,
                                 },

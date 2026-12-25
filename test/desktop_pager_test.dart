@@ -563,6 +563,95 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('desktop trackpad at carousel edge scrolls body, not article', (
+    tester,
+  ) async {
+    final store = await _store();
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-1',
+        feedId: 'f1',
+        title: 'T1',
+        contentHtml: Value(
+          '<img src="https://x.example/a.jpg"/>'
+          '<img src="https://x.example/b.jpg"/>'
+          '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+        ),
+        publishedAt: 998,
+        fetchedAt: 1,
+      ),
+      ArticlesCompanion.insert(
+        id: 'mf-2',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>body 2</p>'),
+        publishedAt: 999,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-1');
+    await _wide(tester, store);
+
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    final band = tester.getCenter(
+      find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(PageView),
+          )
+          .first,
+    );
+    await tester.sendEventToBinding(
+      PointerScrollEvent(position: band, scrollDelta: const Offset(0, 120)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2/2'), findsOneWidget);
+
+    Future<void> swipe(Offset pan) async {
+      final gesture = await tester.startGesture(
+        band,
+        kind: PointerDeviceKind.trackpad,
+      );
+      await gesture.panZoomUpdate(band, pan: Offset(0, pan.dy / 3));
+      await tester.pump();
+      await gesture.panZoomUpdate(band, pan: pan);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await swipe(const Offset(0, -240));
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
+
+    await swipe(const Offset(0, -600));
+    await swipe(const Offset(0, -600));
+    expect(store.selectedArticleId, 'mf-1');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('desktop wheel at carousel edge scrolls body, not article', (
     tester,
   ) async {
