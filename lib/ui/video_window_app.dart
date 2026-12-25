@@ -218,6 +218,12 @@ class _VideoWindowAppState extends State<VideoWindowApp>
         );
         if (gen != _gen || !mounted) return;
         if (args.prime) {
+          final c = session.controller;
+          if (c != null) {
+            await applyVideoGain(c, 0);
+            if (gen != _gen || !mounted) return;
+            c.value = c.value.copyWith(volume: 0);
+          }
           _maybeSendPrimed();
           return;
         }

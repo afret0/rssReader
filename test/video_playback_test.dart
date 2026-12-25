@@ -3510,6 +3510,45 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('primed child window stays muted until the host plays', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final args = const VideoWindowArgs(
+        ref: RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+        url: 'https://f.video.weibocdn.com/fresh720.mp4',
+        playing: false,
+        prime: true,
+        volume: 1.0,
+      ).encode();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: VideoWindowApp(arguments: args, store: store),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isNotEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      expect(fakePlatform.gainOf(1), 0);
+      expect(fakePlatform.audible(1), isFalse);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('warm idle TTL releases the primed mpv but keeps the engine', (
       tester,
     ) async {
