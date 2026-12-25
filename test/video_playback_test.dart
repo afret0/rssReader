@@ -4371,6 +4371,65 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('global space after flip plays the new article video, not the stale claim', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-12',
+          feedId: 'f1',
+          title: 'SecondVideo',
+          link: const Value('https://weibo.com/1835110811/Ru4TwcDrjB'),
+          contentHtml: Value(_weiboHtml),
+          publishedAt: 0,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      store.videoPreload = true;
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await store.openArticle('mf-12');
+      for (var i = 0; i < 25; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(fakePlatform.pausedIds, contains(1));
+      expect(fakePlatform.createdSources.length, 2);
+      fakePlatform.playedIds.clear();
+      expect(VideoSession.toggleGlobal(), isTrue);
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(2));
+      expect(fakePlatform.playedIds, isNot(contains(1)));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('errored video is paused through the bridge on article switch', (
       tester,
     ) async {
