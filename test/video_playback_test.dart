@@ -3163,6 +3163,45 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('prewarmed idle child renders the player when opened', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final argsJson = _FakeVideoWindowTransport.current!.opened.last;
+      videoWindowHost.reset();
+      final nav = Navigator.of(tester.element(find.byType(ReaderPane)));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => VideoWindowApp(
+              arguments: videoWindowPrewarmArgs,
+              store: store,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('视频加载中…'), findsOneWidget);
+      expect(find.byType(VideoViewerPage), findsNothing);
+      await _FakeVideoWindowSelf.current!.handler!(
+        MethodCall('rss-video-open', argsJson),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(find.text('视频加载中…'), findsNothing);
+      expect(find.byType(VideoViewerPage), findsOneWidget);
+      nav.pop();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fullscreen resize is remembered globally across reopen', (
       tester,
     ) async {

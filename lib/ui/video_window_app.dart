@@ -202,6 +202,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       volumeAuthor: args.author,
       volumeFeedId: args.feedServerId,
     );
+    _args = args;
     _store = store;
     _session = session;
     session.addListener(_onSession);
