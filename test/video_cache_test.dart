@@ -313,6 +313,19 @@ void main() {
     expect(await cache.lookup('weibo:multi'), isNull);
   });
 
+  test('douyin lookup prefers the lowest line index (best tier)', () async {
+    final cache = cacheWith(
+      (req) async => http.Response.bytes(List.filled(256, 1), 200),
+    );
+    cache.enqueue(_media('douyin:multi', quality: 6));
+    await cache.idle();
+    cache.enqueue(_media('douyin:multi', quality: 1));
+    await cache.idle();
+    final hit = await cache.lookup('douyin:multi');
+    expect(hit, isNotNull);
+    expect(hit!.quality, 1);
+  });
+
   test('legacy douyin cache is swept and fresh downloads mark v2', () async {
     final dir = Directory('${tmp.path}/video_cache')..createSync();
     void seed(String key, int quality, int v, {bool partial = false}) {

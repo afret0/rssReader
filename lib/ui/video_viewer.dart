@@ -740,12 +740,6 @@ class VideoSession extends ChangeNotifier {
         }
       }
       var stream = preset ?? preCached ?? await _resolveStream(quality, cacheKey);
-      if (preCached != null && stream.qualities.isEmpty) {
-        stream.qualitiesProbe = () async {
-          final resolved = await _resolveStream(null, cacheKey);
-          return resolved.qualities;
-        };
-      }
       if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
@@ -844,13 +838,26 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  VideoStream _cachedStream(VideoCacheHit hit) => VideoStream(
-    url: hit.url,
-    qualities: [
-      for (final q in hit.qualities) VideoQuality(id: q.id, label: q.label),
-    ],
-    quality: hit.quality,
-  );
+  VideoStream _cachedStream(VideoCacheHit hit) {
+    final cacheKey = '${ref.provider.name}:${ref.id}';
+    return VideoStream(
+      url: hit.url,
+      qualities: [
+        for (final q in hit.qualities) VideoQuality(id: q.id, label: q.label),
+      ],
+      quality: hit.quality,
+      qualitiesProbe: hit.qualities.isNotEmpty
+          ? null
+          : () async {
+              final resolved = await _resolveStream(null, cacheKey);
+              if (resolved.cache == null) return resolved.qualities;
+              await resolved.probeQualities();
+              final tiers = resolved.qualities;
+              deleteBiliManifest(resolved.manifestPath);
+              return tiers;
+            },
+    );
+  }
 
   Future<void> waitRenderedAt(
     Duration target, {

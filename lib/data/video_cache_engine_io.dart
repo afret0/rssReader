@@ -106,6 +106,7 @@ class VideoCache {
         return _hitOf(dir, entry);
       }
       _CacheEntry? best;
+      final higherIsBetter = sourceOf(videoKey) != 'douyin';
       await for (final f in dir.list()) {
         if (f is! File || !f.path.endsWith('.json')) continue;
         final name = f.uri.pathSegments.last;
@@ -113,7 +114,12 @@ class VideoCache {
         final hash = name.substring(3, name.length - 5);
         final entry = await _readEntry(dir, hash);
         if (entry == null || entry.videoKey != videoKey) continue;
-        if (best == null || entry.quality > best.quality) best = entry;
+        if (best == null ||
+            (higherIsBetter
+                ? entry.quality > best.quality
+                : entry.quality < best.quality)) {
+          best = entry;
+        }
       }
       if (best == null) return null;
       await _touch(dir, best);
@@ -453,7 +459,9 @@ class VideoCache {
     if (qualities.isEmpty) return;
     try {
       final dir = await _cacheDir();
-      final file = File('${dir.path}/${_sidecarName(hashOf(videoKey, quality))}');
+      final hash = hashOf(videoKey, quality);
+      if (await videoPartial.rememberQualities(hash, qualities)) return;
+      final file = File('${dir.path}/${_sidecarName(hash)}');
       if (!await file.exists()) return;
       final raw = jsonDecode(await file.readAsString());
       if (raw is! Map) return;

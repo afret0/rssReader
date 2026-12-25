@@ -8539,6 +8539,85 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('cached douyin with empty sidecar tiers probes the hd menu', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final bodies = {
+        'a': mp4WithDims(1080, 1920),
+        'b': mp4WithDims(1024, 576),
+      };
+      var resolveBeforePlay = false;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.toString().contains('douyin') &&
+              fakePlatform.playedIds.isEmpty) {
+            resolveBeforePlay = true;
+          }
+          if (req.url.path.contains('/aweme/v1/play')) {
+            return http.Response('', 302, headers: {
+              'location':
+                  'https://cdn.example/${req.url.queryParameters['file_id']}.mp4',
+            });
+          }
+          final fid = req.url.pathSegments.last.replaceAll('.mp4', '');
+          final b = bodies[fid];
+          if (b == null) return http.Response('unexpected', 500);
+          return http.Response.bytes(b, 206);
+        }),
+        '<video controls>'
+            '<source src="https://www.douyin.com/aweme/v1/play/?file_id=a"></source>'
+            '<source src="https://www.douyin.com/aweme/v1/play/?file_id=b"></source>'
+            '</video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.videoPrefetch = false;
+      store.videoPreload = false;
+      store.imagePrefetch = false;
+      store.imagePreload = false;
+      store.imageFullPrefetch = false;
+      (videoCacheOverride as _FakeVideoCache).anyHit = const VideoCacheHit(
+        url: 'file:///tmp/cached_douyin.mp4',
+        quality: 1,
+        qualities: [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.hd_outlined), findsNothing);
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        ['file:///tmp/cached_douyin.mp4'],
+      );
+      expect(resolveBeforePlay, isFalse);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.byIcon(Icons.hd_outlined).evaluate().isNotEmpty) break;
+      }
+      expect(find.byIcon(Icons.hd_outlined), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.hd_outlined));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('1080P'), findsOneWidget);
+      expect(find.text('576P · 当前'), findsOneWidget);
+      await tester.tap(find.text('576P · 当前'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('slow link doubles the start buffer target', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();

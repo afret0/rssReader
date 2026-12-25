@@ -193,6 +193,63 @@ void main() {
     expect(await cache0.lookup('douyin:whole', quality: 0), isNotNull);
   });
 
+  test('remembered qualities survive range merges, reload and completion',
+      () async {
+    final cache0 = cache();
+    final spec = VideoCacheSpec(
+      videoKey: 'douyin:tiers',
+      quality: 6,
+      parts: const [
+        VideoCachePart(
+          role: videoCacheRoleMedia,
+          urls: ['https://v.douyinvod.com/t.mp4'],
+        ),
+      ],
+      durationMs: _durationMs,
+      sizeBytes: _total,
+      relay: true,
+    );
+    final url = await cache0.streamUrl(spec);
+    expect(url, isNotNull);
+    final hash = VideoCache.hashOf('douyin:tiers', 6);
+    final sidecar = File(
+      '${tmp.path}/video_cache/${VideoPartialCache.indexName(hash)}',
+    );
+    final first = await get(url!, 'bytes=0-999');
+    expect(first.status, 206);
+    expect(sidecar.readAsStringSync(), contains('"partial":true'));
+    await cache0.rememberQualities('douyin:tiers', 6, const [
+      VideoCacheQuality(id: 1, label: '1080P'),
+      VideoCacheQuality(id: 6, label: '576P'),
+    ]);
+    expect(sidecar.readAsStringSync(), contains('1080P'));
+    final mid = await get(url, 'bytes=100000-100099');
+    expect(mid.status, 206);
+    expect(
+      sidecar.readAsStringSync(),
+      contains('1080P'),
+      reason: 'range-merge persist must not wipe remembered tiers',
+    );
+    await videoPartial.close();
+    final url2 = await cache0.streamUrl(spec);
+    expect(url2, isNotNull);
+    final after = await get(url2!, 'bytes=170000-170099');
+    expect(after.status, 206);
+    expect(
+      sidecar.readAsStringSync(),
+      contains('1080P'),
+      reason: 'reload must restore tiers from the sidecar',
+    );
+    final rest = await get(url2, 'bytes=0-${_total - 1}');
+    expect(rest.status, 206);
+    final raw = sidecar.readAsStringSync();
+    expect(raw, contains('"partial":false'));
+    expect(raw, contains('1080P'));
+    final hit = await cache0.lookup('douyin:tiers', quality: 6);
+    expect(hit, isNotNull);
+    expect(hit!.qualities.map((q) => q.label), contains('1080P'));
+  });
+
   test('small spec without relay flag gets no relay url', () async {
     final cache0 = cache();
     final spec = VideoCacheSpec(

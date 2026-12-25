@@ -27,7 +27,7 @@ class _PartialEntry {
   final int quality;
   final List<String> urls;
   final Map<String, String> headers;
-  final List<VideoCacheQuality> qualities;
+  List<VideoCacheQuality> qualities;
   final int? durationMs;
   int total;
   final List<List<int>> ranges;
@@ -59,6 +59,7 @@ class VideoPartialCache {
   Future<int>? _starting;
   final String _token = _newToken();
   final Map<String, _PartialEntry> _entries = {};
+  final Map<String, Future<void>> _persistLocks = {};
 
   set client(http.Client? client) => _client = client;
 
@@ -113,6 +114,17 @@ class VideoPartialCache {
     return idx == null ? 0 : cachedBytesOf(idx);
   }
 
+  Future<bool> rememberQualities(
+    String hash,
+    List<VideoCacheQuality> qualities,
+  ) async {
+    final e = _entries[hash];
+    if (e == null || qualities.isEmpty) return false;
+    e.qualities = qualities;
+    await _persist(e);
+    return true;
+  }
+
   Future<_PartialEntry> _load(VideoCacheSpec spec, String hash) async {
     final live = _entries[hash];
     if (live != null) return live;
@@ -123,7 +135,16 @@ class VideoPartialCache {
       quality: spec.quality,
       urls: spec.parts.first.urls,
       headers: spec.headers,
-      qualities: spec.qualities,
+      qualities: spec.qualities.isNotEmpty
+          ? spec.qualities
+          : [
+              for (final q in (idx?['qualities'] as List? ?? const []))
+                if (q is Map && q['id'] is int)
+                  VideoCacheQuality(
+                    id: q['id'] as int,
+                    label: '${q['label'] ?? q['id']}',
+                  ),
+            ],
       durationMs: spec.durationMs ?? (idx?['durationMs'] as int?),
       total: (idx?['total'] as int?) ?? spec.sizeBytes ?? 0,
       ranges: idx == null ? [] : rangesOf(idx),
@@ -132,7 +153,22 @@ class VideoPartialCache {
     return entry;
   }
 
-  Future<void> _persist(_PartialEntry e) async {
+  Future<void> _persist(_PartialEntry e) {
+    final prev = _persistLocks[e.hash] ?? Future<void>.value();
+    final gate = Completer<void>();
+    _persistLocks[e.hash] = gate.future;
+    return prev.then((_) => _persistLocked(e, gate));
+  }
+
+  Future<void> _persistLocked(_PartialEntry e, Completer<void> gate) async {
+    try {
+      await _persistBody(e);
+    } finally {
+      gate.complete();
+    }
+  }
+
+  Future<void> _persistBody(_PartialEntry e) async {
     e.ranges.sort((a, b) => a[0].compareTo(b[0]));
     final merged = <List<int>>[];
     for (final r in e.ranges) {
@@ -522,6 +558,7 @@ class VideoPartialCache {
     _server = null;
     _starting = null;
     _entries.clear();
+    _persistLocks.clear();
     _own?.close();
     _own = null;
     await server?.close(force: true);

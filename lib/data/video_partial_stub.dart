@@ -30,6 +30,11 @@ class VideoPartialCache {
 
   Future<int> cachedBytes(String hash) async => 0;
 
+  Future<bool> rememberQualities(
+    String hash,
+    List<VideoCacheQuality> qualities,
+  ) async => false;
+
   Future<int> downloadHead(VideoCacheSpec spec, String hash) async =>
       throw UnsupportedError('partial video cache requires dart:io');
 
