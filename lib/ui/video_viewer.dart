@@ -66,6 +66,7 @@ class VideoSession extends ChangeNotifier {
   Future<void>? _preloadRun;
   bool switching = false;
   bool startBuffering = false;
+  bool Function()? playbackAllowed;
   bool userPaused = false;
   bool autoPaused = false;
   bool ended = false;
@@ -661,6 +662,12 @@ class VideoSession extends ChangeNotifier {
       await run;
       final c = controller;
       if (c != null && c.value.isInitialized) {
+        if (!(playbackAllowed?.call() ?? true)) {
+          _playingIntent = false;
+          autoPaused = true;
+          notifyListeners();
+          return;
+        }
         _adoptVolume();
         _playingIntent = true;
         userPaused = false;
@@ -1076,8 +1083,17 @@ class VideoSession extends ChangeNotifier {
       syncShortLoop();
       _byController[next] = this;
       this.stream = stream;
+      final audible = autoplay && (playbackAllowed?.call() ?? true);
+      if (autoplay && !audible) {
+        _playingIntent = false;
+        autoPaused = true;
+        debugPrint(
+          'skip, 起播完成时已离屏不抢播放, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, stage: $stage',
+        );
+      }
       starting = false;
-      startBuffering = autoplay;
+      startBuffering = audible;
       if (old != null) {
         _byController.remove(old);
         if (identical(_activeInlineController, old)) {
@@ -1087,14 +1103,14 @@ class VideoSession extends ChangeNotifier {
         unawaited(disposeVideoNow(old));
       }
       deleteBiliManifest(oldManifest);
-      if (claim) claimPlayback();
+      if (claim && (!autoplay || audible)) claimPlayback();
       unawaited(store.clearVideoGone('${ref.provider.name}:${ref.id}'));
       notifyListeners();
       debugPrint(
         'done, 视频$stage, provider: ${ref.provider.name}, id: ${ref.id}, '
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
-      if (autoplay) {
+      if (audible) {
         try {
           await _awaitStartBuffer(next, gen, stream);
         } finally {
@@ -1105,7 +1121,14 @@ class VideoSession extends ChangeNotifier {
           deleteBiliManifest(stream.manifestPath);
           return;
         }
-        if (!next.value.isPlaying && displayPlaying) await playVideoNow(next);
+        if (!next.value.isPlaying && displayPlaying) {
+          if (playbackAllowed?.call() ?? true) {
+            await playVideoNow(next);
+          } else {
+            autoPaused = true;
+            notifyListeners();
+          }
+        }
       }
       _kickQualityProbe(stream, gen);
     } catch (e) {
@@ -1565,6 +1588,7 @@ class _VideoBlockState extends State<VideoBlock>
   void initState() {
     super.initState();
     _goneShown = store.isVideoGone(_videoKey);
+    _session.playbackAllowed = _audibleAllowed;
     _session.addListener(_onSession);
     store.addListener(_onStoreNotice);
     VideoSession.registerForegroundWake(_resumeAfterBackground);
@@ -1842,6 +1866,15 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     _session.tapToggle();
+  }
+
+  bool _audibleAllowed() {
+    if (!mounted) return false;
+    if (_lent) return true;
+    if (!TickerMode.valuesOf(context).enabled) return false;
+    final rect = _globalRect();
+    if (rect == null) return false;
+    return rect.overlaps(_visibleRect());
   }
 
   Rect? _globalRect() {

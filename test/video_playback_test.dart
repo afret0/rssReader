@@ -369,6 +369,16 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     _streams[playerId]?.add(VideoEvent(eventType: VideoEventType.completed));
   }
 
+  void emitInitialized(int playerId) {
+    _streams[playerId]?.add(
+      VideoEvent(
+        eventType: VideoEventType.initialized,
+        duration: duration,
+        size: size,
+      ),
+    );
+  }
+
   @override
   Future<void> seekTo(int playerId, Duration position) async {
     seeks.add((playerId, position));
@@ -9701,6 +9711,148 @@ void main() {
       expect(fakePlatform.playedIds, isEmpty);
       expect(session.controller, isNull);
       session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
+  group('offscreen boot race', () {
+    const refA = RssVideoRef(
+      provider: VideoProvider.douyin,
+      id: 'a',
+      pageUrl: 'https://www.douyin.com/video/a',
+      streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=a',
+    );
+    const refB = RssVideoRef(
+      provider: VideoProvider.douyin,
+      id: 'b',
+      pageUrl: 'https://www.douyin.com/video/b',
+      streamUrl: 'https://www.douyin.com/aweme/v1/play/?file_id=b',
+    );
+
+    testWidgets('offscreen boot completion neither claims nor plays', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => http.Response('', 206)),
+      );
+      await store.init();
+      store.videoPreload = false;
+      final a = VideoSession(store, refA);
+      await a.boot();
+      await tester.pump();
+      expect(fakePlatform.playedIds, [1]);
+      fakePlatform.pausedIds.clear();
+      final b = VideoSession(store, refB);
+      var allowed = true;
+      b.playbackAllowed = () => allowed;
+      fakePlatform.hangCreates = 1;
+      final booting = b.boot();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(2));
+      allowed = false;
+      fakePlatform.emitInitialized(2);
+      await tester.pump();
+      await booting;
+      expect(fakePlatform.playedIds, [1]);
+      expect(fakePlatform.pausedIds, isNot(contains(1)));
+      expect(a.autoPaused, isFalse);
+      expect(b.displayPlaying, isFalse);
+      expect(b.autoPaused, isTrue);
+      a.release();
+      b.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('autoplay boot held offscreen stays silent until scrolled back', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.hangCreates = 1;
+      VideoPlayerPlatform.instance = fakePlatform;
+      final body = List.filled(
+        40,
+        '<p>long paragraph giving the reader scroll extent</p>',
+      ).join();
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => http.Response('', 206)),
+      );
+      await store.init();
+      await store.db.insertFeed(
+        FeedsCompanion.insert(
+          id: 'f1',
+          url: 'https://f.example/feed',
+          title: const Value('F'),
+          serverId: const Value(7),
+          createAt: 1,
+        ),
+      );
+      await store.db.insertArticlesBatch([
+        ArticlesCompanion.insert(
+          id: 'mf-11',
+          feedId: 'f1',
+          title: 'VideoTitle',
+          link: const Value('https://www.douyin.com/video/111'),
+          contentHtml: Value(
+            '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>$body',
+          ),
+          publishedAt: 1,
+          fetchedAt: 1,
+        ),
+      ]);
+      await store.reloadArticles();
+      await store.openArticle('mf-11');
+      store.videoPreload = false;
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.playedIds, isEmpty);
+      final content = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .last;
+      await tester.drag(content, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      fakePlatform.emitInitialized(1);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.drag(content, const Offset(0, 700));
+      for (var i = 0; i < 15; i++) {
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      expect(fakePlatform.playedIds, contains(1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await db.close();
