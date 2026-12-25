@@ -6322,7 +6322,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final before = tester.getSize(find.byType(VideoPlayer));
-      expect(before.width, closeTo(RssLayout.readerMaxMeasure, 1));
+      expect(before.width, closeTo(720 * 16 / 9, 1));
       final block = tester.getRect(find.byType(VideoBlock));
       expect(block.center.dx, closeTo(700, 1));
       await tester.dragFrom(
@@ -6345,7 +6345,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       final grown = tester.getSize(find.byType(VideoPlayer));
-      expect(grown.width, closeTo(RssLayout.readerMaxMeasure, 1));
+      expect(grown.width, closeTo(720 * 16 / 9, 1));
       store.dispose();
       await tester.pump(const Duration(milliseconds: 20));
       await store.db.close();

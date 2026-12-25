@@ -477,6 +477,53 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('carousel band stays fixed so paging arrows never move', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final wide = await _png(tester, 800, 400);
+    final tall = await _png(tester, 400, 1600);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/stable-wide.png': _FakeClient(wide),
+      'https://x.example/stable-tall.png': _FakeClient(tall),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/stable-wide.png"/>'
+      '<img src="https://x.example/stable-tall.png"/>',
+    );
+    await _warm(tester, 'https://x.example/stable-wide.png');
+    await _pumpReader(tester, store);
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    final pageView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    final before = tester.getRect(pageView);
+    expect(before.height, closeTo(800 * 0.8, 1));
+    await tester.drag(pageView, const Offset(-300, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('2/2'), findsOneWidget);
+    final after = tester.getRect(pageView);
+    expect(after.height, closeTo(before.height, 1));
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
   testWidgets('small image keeps natural size without upscaling', (
     tester,
   ) async {
@@ -2052,7 +2099,7 @@ void main() {
     await tester.pump();
     expect(find.text('1/2'), findsOneWidget);
     final band = tester.getRect(find.byType(PageView));
-    expect(band.width, closeTo(RssLayout.readerMaxMeasure, 1));
+    expect(band.width, closeTo(1400 - 2 * RssSpacing.xl, 1));
     expect(band.center.dx, closeTo(700, 1));
     await _teardown(tester, store);
   });

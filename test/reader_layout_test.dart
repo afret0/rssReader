@@ -59,7 +59,7 @@ Future<void> _close(WidgetTester tester, AppStore store) async {
 }
 
 void main() {
-  testWidgets('title, meta and body share one left edge on a wide pane', (
+  testWidgets('wide pane fills the column width with one shared left edge', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1400, 900);
@@ -67,14 +67,16 @@ void main() {
     addTearDown(tester.view.reset);
     final store = await _store('<p>正文一句话。</p><p>第二段更长的正文内容。</p>');
     await _pump(tester, store);
+    final bodyFinder = find.text('正文一句话。', findRichText: true);
     final title = tester.getTopLeft(
       find.text('中欧关系：峰会期间释放积极信号', findRichText: true),
     );
     final meta = tester.getTopLeft(find.text(fullTime(1)));
-    final body = tester.getTopLeft(find.text('正文一句话。', findRichText: true));
+    final body = tester.getTopLeft(bodyFinder);
     expect(title.dx, body.dx);
     expect(meta.dx, body.dx);
-    expect(body.dx, (1400 - RssLayout.readerMaxMeasure) / 2);
+    expect(body.dx, RssSpacing.xl);
+    expect(tester.getTopRight(bodyFinder).dx, 1400 - RssSpacing.xl);
     await _close(tester, store);
   });
 

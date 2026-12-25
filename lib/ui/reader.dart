@@ -1873,14 +1873,14 @@ class _ReaderPaneState extends State<ReaderPane> {
 
   Widget _measure(Widget child) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
+      constraints: const BoxConstraints(maxWidth: double.infinity),
       child: child,
     ),
   );
 
   Widget _measureText(Widget child) => Center(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: RssLayout.readerMaxMeasure),
+      constraints: const BoxConstraints(maxWidth: double.infinity),
       child: SizedBox(width: double.infinity, child: child),
     ),
   );
@@ -2713,6 +2713,10 @@ class _ImageCarouselState extends State<_ImageCarousel> {
                           child: PageView.builder(
                             controller: _page,
                             physics: const _CarouselPhysics(),
+                            allowImplicitScrolling: true,
+                            scrollCacheExtent: const ScrollCacheExtent.pixels(
+                              1000000,
+                            ),
                             itemCount: widget.images.length,
                             onPageChanged: (i) {
                               setState(() => _index = i);
@@ -3279,6 +3283,10 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                           child: PageView.builder(
                             controller: _page,
                             physics: const _CarouselPhysics(),
+                            allowImplicitScrolling: true,
+                            scrollCacheExtent: const ScrollCacheExtent.pixels(
+                              1000000,
+                            ),
                             itemCount: widget.videos.length,
                             onPageChanged: (i) => setState(() => _index = i),
                             itemBuilder: (context, i) {

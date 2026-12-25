@@ -2567,6 +2567,7 @@ class _VideoBlockState extends State<VideoBlock>
                               ? _VideoBadge(
                                   label: '已删除',
                                   background: t.danger,
+                                  emphasized: true,
                                 )
                               : _VideoBadge(label: ref.label),
                         ),
@@ -2957,22 +2958,40 @@ class _PlayGlyph extends StatelessWidget {
 class _VideoBadge extends StatelessWidget {
   final String label;
   final Color? background;
-  const _VideoBadge({required this.label, this.background});
+  final bool emphasized;
+  const _VideoBadge({
+    required this.label,
+    this.background,
+    this.emphasized = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: RssSpacing.sm,
-        vertical: 2,
+      padding: EdgeInsets.symmetric(
+        horizontal: emphasized ? RssSpacing.md : RssSpacing.sm,
+        vertical: emphasized ? 5 : 2,
       ),
       decoration: BoxDecoration(
         color: background ?? Colors.black.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(999),
       ),
-      child: Text(
-        label,
-        style: const TextStyle(color: Colors.white, fontSize: 11),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (emphasized) ...[
+            const Icon(Icons.error_outline, size: 16, color: Colors.white),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: emphasized ? 14 : 11,
+              fontWeight: emphasized ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ],
       ),
     );
   }
