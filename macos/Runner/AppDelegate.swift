@@ -85,6 +85,10 @@ class AppDelegate: FlutterAppDelegate {
       let height = (args["height"] as? NSNumber)?.doubleValue {
       applyVideoSize(window, width: width, height: height)
     }
+    if !window.isVisible {
+      window.orderOut(nil)
+      main?.makeKeyAndOrderFront(nil)
+    }
   }
 
   private func applyVideoSize(_ window: NSWindow, width: Double, height: Double) {
