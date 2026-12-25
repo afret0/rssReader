@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'package:flutter/material.dart';
 
 import 'app_version.dart';
+import 'update_apply.dart';
 import 'update_checker.dart';
 import 'update_download.dart';
 import 'update_installer.dart';
@@ -115,6 +116,15 @@ class _UpdateDialogState extends State<UpdateDialog> {
       if (!mounted) return;
       await _install(path);
       if (mounted) setState(() => _installing = false);
+    } on UpdateReplaceException catch (err) {
+      developer.log('fail, 替换应用被系统拒绝, err: $err');
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _installing = false;
+        _error =
+            '替换应用被系统拒绝（${err.message}）。若弹出「App 管理」授权请允许，然后点立即更新重试；也可打开下载页手动安装';
+      });
     } catch (err) {
       developer.log('fail, 下载或安装更新失败, err: $err');
       if (!mounted) return;

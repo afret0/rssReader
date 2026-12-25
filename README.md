@@ -2,6 +2,10 @@
 
 A new Flutter project.
 
+## macOS 首次打开
+
+应用未做 Apple 公证，浏览器下载 dmg 安装后首次启动可能被 Gatekeeper 拦（「Apple 无法验证」）：右键点 app →「打开」，或系统设置 → 隐私与安全性 →「仍要打开」。启动后应用会自动清除隔离标记，之后不再弹。
+
 ## Getting Started
 
 This project is a starting point for a Flutter application.

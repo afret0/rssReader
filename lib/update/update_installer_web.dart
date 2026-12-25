@@ -25,6 +25,8 @@ Future<String> installUpdate(String path) async {
 
 Future<void> cleanupOldUpdatePackages() async {}
 
+Future<void> clearSelfQuarantine() async {}
+
 Future<void> openExternalUrl(String url) async {
   _jsOpen(url, '_blank');
 }

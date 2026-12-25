@@ -6,8 +6,12 @@ import desktop_multi_window
 class AppDelegate: FlutterAppDelegate {
   private weak var videoWindow: NSWindow?
   private var videoChannel: FlutterMethodChannel?
+  private var backgroundActivity: NSObjectProtocol?
 
   override func applicationDidFinishLaunching(_ notification: Notification) {
+    backgroundActivity = ProcessInfo.processInfo.beginActivity(
+      options: .userInitiatedAllowingIdleSystemSleep,
+      reason: "后台同步与更新下载需保持运行, 禁用 App Nap")
     FlutterMultiWindowPlugin.setOnWindowCreatedCallback { controller in
       RegisterGeneratedPlugins(registry: controller)
     }

@@ -49,6 +49,7 @@ Future<void> main() async {
   await cleanupOldUpdatePackages();
   await cleanupStaleBiliManifests();
   runApp(RssApp(store: store, prefs: DbUpdatePrefs(db), bg: bg));
+  unawaited(clearSelfQuarantine());
 }
 
 Future<String> _subWindowArguments() async {

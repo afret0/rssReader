@@ -20,6 +20,8 @@ Future<String> installUpdate(String path) async {
 
 Future<void> cleanupOldUpdatePackages() async {}
 
+Future<void> clearSelfQuarantine() async {}
+
 Future<void> openExternalUrl(String url) async {
   throw UnsupportedError('当前平台不支持打开链接');
 }
