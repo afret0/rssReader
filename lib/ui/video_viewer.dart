@@ -31,6 +31,7 @@ const videoAutoplayRetryLimit = 2;
 const videoAutoplayRetryGap = Duration(seconds: 5);
 const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
+const videoEofSlack = Duration(milliseconds: 250);
 const videoStartBufferSeconds = 1.5;
 const videoStartBufferSlowSeconds = 3.0;
 const videoStartBufferWaitCap = Duration(seconds: 5);
@@ -220,6 +221,16 @@ class VideoSession extends ChangeNotifier {
 
   bool get showReplay => ended || _atEnd;
 
+  bool get atEof {
+    final c = controller;
+    if (c == null || !c.value.isInitialized || c.value.duration <= Duration.zero) {
+      return ended;
+    }
+    return ended ||
+        c.value.isCompleted ||
+        c.value.position >= c.value.duration - videoEofSlack;
+  }
+
   bool get _shortLoopWanted {
     final c = controller;
     if (!store.videoShortLoop || c == null || !c.value.isInitialized) {
@@ -246,8 +257,18 @@ class VideoSession extends ChangeNotifier {
       if (c.value.position < c.value.duration) _loopRestarted = false;
       return;
     }
-    if (!c.value.isCompleted) {
-      if (c.value.position < c.value.duration) _loopRestarted = false;
+    final atEnd =
+        c.value.isCompleted ||
+        (c.value.duration > Duration.zero &&
+            c.value.position >= c.value.duration - videoEofSlack);
+    if (!atEnd || c.value.isPlaying) {
+      if (c.value.position < c.value.duration) {
+        _loopRestarted = false;
+        if (ended && c.value.isPlaying) {
+          ended = false;
+          notifyListeners();
+        }
+      }
       return;
     }
     if (_shortLoopWanted &&
@@ -264,6 +285,7 @@ class VideoSession extends ChangeNotifier {
     }
     if (ended) return;
     ended = true;
+    _playingIntent = false;
     unawaited(
       store.resetVideoProgress(
         _videoKey,
@@ -392,6 +414,7 @@ class VideoSession extends ChangeNotifier {
     if (c == null ||
         !c.value.isInitialized ||
         !displayPlaying ||
+        atEof ||
         remotePlaying != null ||
         _handoffBusy ||
         starting ||
@@ -518,6 +541,7 @@ class VideoSession extends ChangeNotifier {
     if (c == null || !c.value.isInitialized || _released) return;
     if (!c.value.isBuffering ||
         !displayPlaying ||
+        atEof ||
         starting ||
         startBuffering ||
         switching ||
@@ -535,10 +559,14 @@ class VideoSession extends ChangeNotifier {
           identical(controller, c) &&
           c.value.isBuffering &&
           displayPlaying &&
+          !atEof &&
           clock.now().isBefore(deadline)) {
         final buffered = await videoBufferedSeconds(c);
         if (buffered >= videoResumeBufferSeconds) {
-          if (!_released && gen == _rebufferGen && identical(controller, c)) {
+          if (!_released &&
+              gen == _rebufferGen &&
+              identical(controller, c) &&
+              !atEof) {
             await playVideoNow(c);
             debugPrint(
               'done, 播中缓冲补足续播, provider: ${ref.provider.name}, '
@@ -620,6 +648,10 @@ class VideoSession extends ChangeNotifier {
       userPaused = false;
       autoPaused = false;
       claimPlayback();
+      if (showReplay) {
+        ended = false;
+        await seekVideoNow(live, Duration.zero);
+      }
       notifyListeners();
       await playVideoNow(live);
       return;
@@ -634,6 +666,10 @@ class VideoSession extends ChangeNotifier {
         userPaused = false;
         autoPaused = false;
         claimPlayback();
+        if (showReplay) {
+          ended = false;
+          await seekVideoNow(c, Duration.zero);
+        }
         notifyListeners();
         await playVideoNow(c);
         return;
@@ -1309,7 +1345,13 @@ class VideoSession extends ChangeNotifier {
           : result.position;
       await seekVideoNow(c, target);
     }
-    if (result.ended) {
+    final resultAtEnd =
+        result.ended ||
+        (c != null &&
+            c.value.isInitialized &&
+            c.value.duration > Duration.zero &&
+            result.position >= c.value.duration - videoEofSlack);
+    if (resultAtEnd) {
       ended = true;
       _playingIntent = false;
       if (c != null && c.value.isInitialized) {
@@ -1345,6 +1387,14 @@ class VideoSession extends ChangeNotifier {
     final c = controller;
     if (c != null && c.value.isInitialized) {
       final target = position > c.value.duration ? c.value.duration : position;
+      if (c.value.duration > Duration.zero &&
+          target >= c.value.duration - videoEofSlack) {
+        ended = true;
+        _playingIntent = false;
+        userPaused = false;
+        notifyListeners();
+        return;
+      }
       final drift = target - c.value.position;
       if (drift != Duration.zero) {
         await seekVideoNow(c, target);
@@ -1937,7 +1987,9 @@ class _VideoBlockState extends State<VideoBlock>
           _session.switching) {
         return;
       }
-      if (_session.displayPlaying || _session.userPaused) return;
+      if (_session.displayPlaying || _session.userPaused || _session.atEof) {
+        return;
+      }
       _autoRetries++;
       setState(() => _session.starting = true);
       unawaited(_boot(recover: _controller != null, silent: true));

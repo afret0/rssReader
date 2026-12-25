@@ -2100,6 +2100,91 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('eof-holding video is not auto-replayed by the watchdog', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlineLongVideo(tester);
+      fakePlatform.positions[1] =
+          fakePlatform.duration - const Duration(milliseconds: 100);
+      fakePlatform.stall(1);
+      await tester.pump();
+      final playsBefore = fakePlatform.playedIds.length;
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(fakePlatform.playedIds.length, playsBefore);
+      expect(find.byIcon(Icons.replay), findsWidgets);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('replay glyph clears once playback runs below the end', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      fakePlatform.duration = const Duration(minutes: 12);
+      fakePlatform.complete(1);
+      await tester.pump();
+      expect(session.showReplay, isTrue);
+      fakePlatform.positions[1] = const Duration(seconds: 17);
+      await session.controller!.play();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(session.controller!.value.isPlaying, isTrue);
+      expect(session.showReplay, isFalse);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('handoff play at the end keeps the video finished', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      fakePlatform.duration = const Duration(minutes: 12);
+      await session.controller!.seekTo(fakePlatform.duration);
+      await tester.pump();
+      final playedBefore = fakePlatform.playedIds.length;
+      unawaited(session.playFromHandoff(fakePlatform.duration));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(fakePlatform.playedIds.length, playedBefore);
+      expect(session.showReplay, isTrue);
+      expect(session.displayPlaying, isFalse);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('pause and article switch flush the latest progress', (
       tester,
     ) async {
