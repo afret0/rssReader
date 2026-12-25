@@ -2023,11 +2023,14 @@ class _VideoBlockState extends State<VideoBlock>
       );
       if (!mounted) return;
       setState(() => _lent = false);
-      await _session.resumeFromWindow(result, openedAt: at);
-      if (result.playing) {
-        await _session.waitPlayable();
+      try {
+        await _session.resumeFromWindow(result, openedAt: at);
+        if (result.playing) {
+          await _session.waitPlayable();
+        }
+      } finally {
+        videoWindowHost.releaseWindowAudio();
       }
-      videoWindowHost.releaseWindowAudio();
       if (!mounted) return;
       _pokeControls();
       return;

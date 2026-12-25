@@ -176,8 +176,14 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
-  Future<void> replace(String argsJson) async {
+  Future<void> replace(
+    String argsJson, {
+    required Size size,
+    required String title,
+  }) async {
     replaced.add(argsJson);
+    sizes.add(size);
+    titles.add(title);
   }
 
   @override
@@ -3043,6 +3049,7 @@ void main() {
       await tester.pump();
       expect(transport.opened, hasLength(1));
       expect(transport.replaced, hasLength(1));
+      expect(transport.sizes.last, const Size(600, 450));
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,
         'playing': true,
@@ -3050,6 +3057,41 @@ void main() {
       });
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 20));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('exited fullscreen window is destroyed and reopen is sized', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await _openVideoWindowSurface(tester, store);
+      final transport = _FakeVideoWindowTransport.current!;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(VideoViewerPage), findsNothing);
+      await _sendVideoWindowMessage('released', const {});
+      await tester.pump();
+      expect(transport.closes, greaterThanOrEqualTo(1));
+      expect(videoWindowHost.isOpen, isFalse);
+      await store.setVideoWindowSize(const Size(500, 400));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final reopened = _FakeVideoWindowTransport.current!;
+      expect(identical(reopened, transport), isFalse);
+      expect(reopened.opened, hasLength(1));
+      expect(reopened.replaced, isEmpty);
+      expect(reopened.sizes.single, const Size(500, 400));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });
 
@@ -3278,6 +3320,10 @@ void main() {
       await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
       expect(_FakeVideoWindowSelf.current!.closes, 1);
+      expect(
+        _FakeVideoWindowTransport.current!.closes,
+        greaterThanOrEqualTo(1),
+      );
       await _teardownVideo(tester, store, fakePlatform);
     });
 

@@ -141,6 +141,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   bool _readySent = false;
   bool _selfClosed = false;
   bool _firstFrameSent = false;
+  bool _releasedSent = false;
   String _error = '';
 
   @override
@@ -163,6 +164,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     final gen = ++_gen;
     _readySent = false;
     _firstFrameSent = false;
+    _releasedSent = false;
     _heartbeat?.cancel();
     final oldStore = _store;
     final oldSession = _session;
@@ -269,10 +271,19 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     unawaited(() async {
       if (!_selfClosed) {
         _selfClosed = true;
-        await _self?.close();
+        try {
+          await _self?.close();
+        } catch (e) {
+          debugPrint('skip, 视频窗口自隐失败, err: $e');
+        }
       }
       await _session?.fadeOutForRelease();
       _session?.release();
+      if (_releasedSent) return;
+      _releasedSent = true;
+      unawaited(
+        videoWindowCall('released', const {}).catchError((Object _) => null),
+      );
     }());
   }
 

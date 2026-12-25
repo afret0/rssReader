@@ -205,7 +205,7 @@ VideoWindowSelf videoWindowSelf() {
 abstract class VideoWindowTransport {
   bool get isOpen;
   Future<void> open(String argsJson, {required Size size, required String title});
-  Future<void> replace(String argsJson);
+  Future<void> replace(String argsJson, {required Size size, required String title});
   Future<void> show();
   Future<void> sendPlay(Duration position);
   Future<void> sendAudio();
@@ -252,10 +252,23 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
-  Future<void> replace(String argsJson) async {
+  Future<void> replace(
+    String argsJson, {
+    required Size size,
+    required String title,
+  }) async {
     final c = _controller;
     if (c == null) return;
     await c.invokeMethod('rss-video-open', argsJson);
+    try {
+      await videoWindowNativeChannel.invokeMethod('configure', {
+        'width': size.width.round(),
+        'height': size.height.round(),
+        'title': title,
+      });
+    } catch (e) {
+      debugPrint('skip, 视频窗口原生配置不可用, err: $e');
+    }
     await c.hide();
   }
 
@@ -536,7 +549,7 @@ class VideoWindowHost {
     _openedSize = size;
     try {
       if (transport.isOpen) {
-        await transport.replace(args.encode());
+        await transport.replace(args.encode(), size: size, title: ref.label);
       } else {
         await transport.open(args.encode(), size: size, title: ref.label);
       }
@@ -572,6 +585,15 @@ class VideoWindowHost {
   }
 
   Future<Object?> _handle(String method, Object? raw) async {
+    if (method == 'released') {
+      if (isOpen) return null;
+      final t = _transport;
+      _transport = null;
+      unawaited(_vanishSub?.cancel());
+      _vanishSub = null;
+      unawaited(t?.close());
+      return null;
+    }
     final args = raw is Map ? raw : const {};
     final store = _store;
     final done = _done;

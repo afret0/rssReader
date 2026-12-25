@@ -64,7 +64,11 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   private func configureVideoWindow(_ args: [String: Any]) {
-    guard let window = findVideoWindow() else { return }
+    let main = mainWindow()
+    let newest = NSApp.windows.last(where: {
+      $0.contentViewController is FlutterViewController && $0 !== main
+    })
+    guard let window = newest ?? findVideoWindow() else { return }
     videoWindow = window
     window.isRestorable = false
     if let title = args["title"] as? String { window.title = title }
