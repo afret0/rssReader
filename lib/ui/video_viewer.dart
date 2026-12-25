@@ -1546,6 +1546,7 @@ class VideoSession extends ChangeNotifier {
       if (identical(_activeInlineController, c)) {
         _activeInlineController = null;
       }
+      unawaited(applyVideoGain(c, 0).catchError((Object _) {}));
       unawaited(pauseVideoNow(c));
     }
     unawaited(disposeVideoNow(c));

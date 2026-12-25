@@ -2172,6 +2172,38 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('released session stays silent even if a late play echo revives mpv', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await session.controller!.play();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(fakePlatform.audible(1), isTrue);
+      session.release();
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(fakePlatform.gainOf(1), 0);
+      await fakePlatform.play(1);
+      await tester.pump();
+      expect(fakePlatform.audible(1), isFalse);
+      expect(VideoSession.anyPlaying, isFalse);
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('handoff play at the end keeps the video finished', (
       tester,
     ) async {
