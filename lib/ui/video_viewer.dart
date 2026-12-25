@@ -1668,6 +1668,7 @@ class _VideoBlockState extends State<VideoBlock>
       if (!mounted) return;
       _resetAutoRetry();
       _lastBootFailAt = null;
+      unawaited(videoWindowHost.prewarm());
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();

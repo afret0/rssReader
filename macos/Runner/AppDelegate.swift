@@ -38,6 +38,14 @@ class AppDelegate: FlutterAppDelegate {
       }
       videoChannel = channel
     }
+    if let main = mainWindow() {
+      NotificationCenter.default.addObserver(
+        forName: NSWindow.willCloseNotification, object: main, queue: .main
+      ) { [weak self] _ in
+        self?.videoWindow?.close()
+        self?.videoWindow = nil
+      }
+    }
     super.applicationDidFinishLaunching(notification)
   }
 

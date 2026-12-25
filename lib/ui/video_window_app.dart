@@ -149,6 +149,11 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     videoCacheOverride = _WindowVideoCache();
+    if (widget.arguments == videoWindowPrewarmArgs) {
+      _self = videoWindowSelf();
+      _self!.onMessage(_onHostMessage);
+      return;
+    }
     final args = VideoWindowArgs.decode(widget.arguments);
     if (args == null) {
       _error = '视频窗口参数无效';
@@ -165,6 +170,8 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _readySent = false;
     _firstFrameSent = false;
     _releasedSent = false;
+    _selfClosed = false;
+    _error = '';
     _heartbeat?.cancel();
     final oldStore = _store;
     final oldSession = _session;
@@ -277,8 +284,22 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           debugPrint('skip, 视频窗口自隐失败, err: $e');
         }
       }
-      await _session?.fadeOutForRelease();
-      _session?.release();
+      final session = _session;
+      final store = _store;
+      await session?.fadeOutForRelease();
+      session?.removeListener(_onSession);
+      session?.release();
+      if (store != null && widget.store == null) {
+        unawaited(store.db.close());
+      }
+      if (mounted) {
+        setState(() {
+          _args = null;
+          _store = null;
+          _session = null;
+          _selfClosed = false;
+        });
+      }
       if (_releasedSent) return;
       _releasedSent = true;
       unawaited(

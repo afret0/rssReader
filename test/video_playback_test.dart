@@ -541,9 +541,11 @@ void main() {
       return handler(method, args);
     };
     videoWindowSelfOverride = _FakeVideoWindowSelf.new;
+    videoWindowPrewarmEnabled = false;
   });
 
   tearDown(() {
+    videoWindowPrewarmEnabled = true;
     videoCacheOverride = null;
     videoSeekTuneOverride = null;
     videoWindowHost.reset();
@@ -3061,7 +3063,7 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
-    testWidgets('exited fullscreen window is destroyed and reopen is sized', (
+    testWidgets('exited fullscreen window stays hidden and reopen reuses it sized', (
       tester,
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
@@ -3074,17 +3076,82 @@ void main() {
       expect(find.byType(VideoViewerPage), findsNothing);
       await _sendVideoWindowMessage('released', const {});
       await tester.pump();
-      expect(transport.closes, greaterThanOrEqualTo(1));
+      expect(transport.closes, 0);
+      expect(transport.isOpen, isTrue);
       expect(videoWindowHost.isOpen, isFalse);
       await store.setVideoWindowSize(const Size(500, 400));
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
       await tester.pump();
       final reopened = _FakeVideoWindowTransport.current!;
-      expect(identical(reopened, transport), isFalse);
-      expect(reopened.opened, hasLength(1));
-      expect(reopened.replaced, isEmpty);
-      expect(reopened.sizes.single, const Size(500, 400));
+      expect(identical(reopened, transport), isTrue);
+      expect(reopened.replaced, hasLength(1));
+      expect(reopened.sizes.last, const Size(500, 400));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('inline boot prewarms a hidden window and fullscreen reuses it', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.opened, hasLength(1));
+      expect(transport.opened.single, videoWindowPrewarmArgs);
+      expect(transport.shows, 0);
+      expect(videoWindowHost.isOpen, isFalse);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(identical(_FakeVideoWindowTransport.current, transport), isTrue);
+      expect(transport.opened, hasLength(1));
+      expect(transport.replaced, hasLength(1));
+      expect(transport.replaced.single, contains('weibo'));
+      expect(transport.sizes.last, const Size(600, 450));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('prewarm is skipped on mobile', (tester) async {
+      videoWindowPrewarmEnabled = true;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await videoWindowHost.prewarm();
+      expect(_FakeVideoWindowTransport.current, isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('vanished prewarm window is recreated on fullscreen', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      expect(transport.opened.single, videoWindowPrewarmArgs);
+      transport.vanish();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(transport.opened, hasLength(2));
+      expect(transport.opened.last, contains('weibo'));
+      expect(transport.replaced, isEmpty);
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,
         'playing': true,
@@ -3321,10 +3388,8 @@ void main() {
       await tester.pump();
       expect(find.byType(VideoViewerPage), findsNothing);
       expect(_FakeVideoWindowSelf.current!.closes, 1);
-      expect(
-        _FakeVideoWindowTransport.current!.closes,
-        greaterThanOrEqualTo(1),
-      );
+      expect(_FakeVideoWindowTransport.current!.closes, 0);
+      expect(_FakeVideoWindowTransport.current!.isOpen, isTrue);
       await _teardownVideo(tester, store, fakePlatform);
     });
 

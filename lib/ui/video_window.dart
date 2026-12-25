@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +26,10 @@ const videoHandoffSyncMaxRounds = 2;
 const videoHandoffLeadInit = Duration(milliseconds: 300);
 const videoHandoffLeadMax = Duration(milliseconds: 1000);
 const videoWindowMinSize = Size(320, 240);
+const videoWindowPrewarmArgs = '{"prewarm":true}';
+const videoWindowPrewarmSize = Size(960, 540);
+
+bool videoWindowPrewarmEnabled = true;
 
 class VideoWindowResult {
   final Duration position;
@@ -490,6 +495,35 @@ class VideoWindowHost {
     unawaited(t.sendClose());
   }
 
+  Future<void> prewarm() async {
+    if (!videoWindowPrewarmEnabled || kIsWeb) return;
+    final p = defaultTargetPlatform;
+    if (p != TargetPlatform.macOS &&
+        p != TargetPlatform.windows &&
+        p != TargetPlatform.linux) {
+      return;
+    }
+    if (isOpen) return;
+    final existing = _transport;
+    if (existing != null && existing.isOpen) return;
+    _installHandler();
+    final t = (videoWindowTransportFactory ?? _NativeVideoWindowTransport.new)();
+    _transport = t;
+    unawaited(_vanishSub?.cancel());
+    _vanishSub = t.onVanished.listen((_) => _finishFromLast());
+    try {
+      await t.open(
+        videoWindowPrewarmArgs,
+        size: videoWindowPrewarmSize,
+        title: 'rssReader',
+      );
+      debugPrint('done, 视频窗口预热完成');
+    } catch (e) {
+      debugPrint('skip, 视频窗口预热失败, err: $e');
+      _transport = null;
+    }
+  }
+
   Future<VideoWindowResult> open({
     required AppStore store,
     required VideoSession session,
@@ -596,11 +630,7 @@ class VideoWindowHost {
   Future<Object?> _handle(String method, Object? raw) async {
     if (method == 'released') {
       if (isOpen) return null;
-      final t = _transport;
-      _transport = null;
-      unawaited(_vanishSub?.cancel());
-      _vanishSub = null;
-      unawaited(t?.close());
+      debugPrint('done, 视频窗口退场保留隐藏复用');
       return null;
     }
     final args = raw is Map ? raw : const {};
