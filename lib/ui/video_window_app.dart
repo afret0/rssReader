@@ -269,12 +269,12 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _resizeSave?.cancel();
     _resizeSave = null;
     unawaited(() async {
-      await _session?.fadeOutForRelease();
-      _session?.release();
       if (!_selfClosed) {
         _selfClosed = true;
         await _self?.close();
       }
+      await _session?.fadeOutForRelease();
+      _session?.release();
     }());
   }
 
@@ -343,8 +343,6 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           'ended': ended,
         });
       } catch (_) {}
-      _selfClosed = true;
-      await _self?.close();
     }());
   }
 

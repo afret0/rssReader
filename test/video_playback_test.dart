@@ -228,6 +228,9 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   @override
   Future<void> sendClose() async {
     closeSignals++;
+    await _FakeVideoWindowSelf.current?.handler?.call(
+      const MethodCall('rss-video-close'),
+    );
   }
 
   @override
@@ -2374,6 +2377,7 @@ void main() {
       expect(transport.playPositions.last, const Duration(seconds: 2));
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.shows, 0);
+      await _sendVideoWindowMessage('first-frame', {});
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2050});
       await tester.pump();
       expect(transport.playPositions, hasLength(2));
@@ -2449,6 +2453,139 @@ void main() {
       await tester.pump(const Duration(seconds: 3));
       await tester.pump();
       expect(fakePlatform.playedIds.where((id) => id == 1).length, playsBefore);
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('fullscreen show waits for rendered progress at the handoff position', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(transport.shows, 0);
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('waitRenderedAt holds while buffering and releases on a rendered frame', (
+      tester,
+    ) async {
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      final session = VideoSession(
+        store,
+        const RssVideoRef(
+          provider: VideoProvider.weibo,
+          id: 'Ru4TwcDrj',
+          pageUrl: 'https://weibo.com/1835110811/Ru4TwcDrj',
+        ),
+      );
+      await session.boot();
+      await session.controller!.seekTo(const Duration(seconds: 1));
+      fakePlatform.buffering(1, true);
+      await tester.pump();
+      var done = false;
+      unawaited(
+        session.waitRenderedAt(const Duration(seconds: 1)).then((_) {
+          done = true;
+        }),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(done, isFalse);
+      fakePlatform.buffering(1, false);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(done, isTrue);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+    });
+
+    testWidgets('exit keeps the muted child window until the inline video renders', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
+      await _openVideoWindowSurface(tester, store);
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      final closesBefore = transport.closeSignals;
+      fakePlatform.buffering(1, true);
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 2000,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(transport.closeSignals, closesBefore);
+      fakePlatform.buffering(1, false);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(transport.closeSignals, greaterThan(closesBefore));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('control button hover scales and tints elegantly', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      final icon = find.byIcon(Icons.fullscreen);
+      double scaleOf() => tester
+          .widget<Transform>(
+            find.ancestor(of: icon, matching: find.byType(Transform)).first,
+          )
+          .transform
+          .getMaxScaleOnAxis();
+      expect(scaleOf(), 1.0);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(icon));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(scaleOf(), greaterThan(1.05));
+      await mouse.moveTo(const Offset(5, 5));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(scaleOf(), 1.0);
+      await mouse.removePointer();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('enter opens fullscreen from the inline video', (tester) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(videoWindowHost.isOpen, isTrue);
       videoWindowHost.reset();
       await _teardownVideo(tester, store, fakePlatform);
     });

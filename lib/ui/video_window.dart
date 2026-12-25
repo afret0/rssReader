@@ -406,8 +406,10 @@ class VideoWindowHost {
   }
 
   void _maybeShowWindow() {
-    if (_readyShown &&
-        (_swapReady || (_firstFrameSeen && !_handoffPlaying))) {
+    final ok = _handoffPlaying
+        ? (_swapReady && _firstFrameSeen)
+        : (_swapReady || _firstFrameSeen);
+    if (_readyShown && ok) {
       _swapReady = true;
       _showFallback?.cancel();
       _showFallback = null;
@@ -589,6 +591,7 @@ class VideoWindowHost {
           debugPrint(
             'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms',
           );
+          _firstFrameSeen = false;
           unawaited(t.sendPlay(pos));
         } else {
           unawaited(inline?.pauseForWindow());
@@ -603,6 +606,7 @@ class VideoWindowHost {
             'firstFrame: $_firstFrameSeen',
           );
           _swapReady = true;
+          _firstFrameSeen = true;
           unawaited(() async {
             final s = _session;
             final playingNow = s == null
@@ -639,6 +643,7 @@ class VideoWindowHost {
             'skip, 全屏交接再对齐, drift: ${drift.inMilliseconds}ms, '
             'round: $_syncRounds, main: ${mainPos.inMilliseconds}ms',
           );
+          _firstFrameSeen = false;
           unawaited(t.sendPlay(mainPos));
           return null;
         }

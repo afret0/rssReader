@@ -812,6 +812,30 @@ class VideoSession extends ChangeNotifier {
     quality: hit.quality,
   );
 
+  Future<void> waitRenderedAt(
+    Duration target, {
+    Duration cap = const Duration(milliseconds: 1500),
+  }) async {
+    final gen = _gen;
+    final deadline = clock.now().add(cap);
+    final floor = target - const Duration(milliseconds: 250);
+    while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
+      final c = controller;
+      if (c != null &&
+          c.value.isInitialized &&
+          !c.value.isBuffering &&
+          c.value.position >= floor) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    debugPrint(
+      'skip, 交接等渲染帧超时先继续, id: ${ref.id}, '
+      'pos: ${controller?.value.position.inMilliseconds}ms, '
+      'target: ${target.inMilliseconds}ms',
+    );
+  }
+
   Future<void> _awaitStartBuffer(
     VideoPlayerController c,
     int gen,
@@ -1250,6 +1274,7 @@ class VideoSession extends ChangeNotifier {
         'pos: ${c.value.position.inMilliseconds}ms',
       );
       await playVideoNow(c);
+      await waitRenderedAt(target);
     }
     notifyListeners();
   }
@@ -1943,6 +1968,15 @@ class _VideoBlockState extends State<VideoBlock>
     }
   }
 
+  void _enterFullscreen() {
+    if (_controller == null) return;
+    if (_touchUi) {
+      _openLandscape();
+    } else {
+      unawaited(_openFullscreen());
+    }
+  }
+
   Future<void> _openFullscreen() async {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
@@ -1963,6 +1997,9 @@ class _VideoBlockState extends State<VideoBlock>
       if (!mounted) return;
       setState(() => _lent = false);
       await _session.resumeFromWindow(result, openedAt: at);
+      if (result.playing) {
+        await _session.waitRenderedAt(result.position);
+      }
       videoWindowHost.releaseWindowAudio();
       if (!mounted) return;
       _pokeControls();
@@ -2108,6 +2145,8 @@ class _VideoBlockState extends State<VideoBlock>
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.space): _onSurfaceTap,
+        const SingleActivator(LogicalKeyboardKey.enter): _enterFullscreen,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _enterFullscreen,
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _session.seekBy(const Duration(seconds: -5)),
         const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
@@ -2500,17 +2539,64 @@ class _VideoBlockState extends State<VideoBlock>
     required VoidCallback onTap,
     double size = 40,
   }) {
+    return _CtrlButton(icon: icon, label: label, onTap: onTap, size: size);
+  }
+}
+
+class _CtrlButton extends StatefulWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final double size;
+  const _CtrlButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.size,
+  });
+
+  @override
+  State<_CtrlButton> createState() => _CtrlButtonState();
+}
+
+class _CtrlButtonState extends State<_CtrlButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = inkOf(context).accentText;
     return Semantics(
-      label: label,
+      label: widget.label,
       button: true,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
         child: GestureDetector(
-          onTap: onTap,
+          onTap: widget.onTap,
           child: SizedBox(
-            width: size,
-            height: size,
-            child: Icon(icon, color: Colors.white, size: 22),
+            width: widget.size,
+            height: widget.size,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: _hover ? 1.0 : 0.0),
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOut,
+              builder: (context, t, _) => Transform.scale(
+                scale: 1 + 0.1 * t,
+                child: Container(
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.12 * t),
+                  ),
+                  child: Icon(
+                    widget.icon,
+                    color: Color.lerp(Colors.white, accent, t),
+                    size: 22,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
