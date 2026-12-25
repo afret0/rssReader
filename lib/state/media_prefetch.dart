@@ -16,6 +16,7 @@ const prefetchVideoGap = Duration(seconds: 3);
 const prefetchVideoJitter = Duration(seconds: 2);
 const prefetchFailStreakLimit = 3;
 const prefetchFailCooldown = Duration(seconds: 120);
+const prefetchLookaheadCount = 2;
 
 class MediaPrefetch {
   Duration videoGap = prefetchVideoGap;
@@ -83,6 +84,12 @@ class MediaPrefetch {
           break;
         }
         await _articleRound(store, id);
+        if (store.videoPrefetch) {
+          for (final next in _nextArticleIds(store, id, prefetchLookaheadCount)) {
+            if (_articlePending != null) break;
+            await _articleRound(store, next, videosOnly: true);
+          }
+        }
       }
     } catch (e) {
       debugPrint('fail, 当前文章媒体预取失败, err: $e');
@@ -91,13 +98,30 @@ class MediaPrefetch {
     }
   }
 
-  Future<void> _articleRound(AppStore store, String id) async {
+  List<String> _nextArticleIds(AppStore store, String id, int count) {
+    final items = store.items;
+    final start = items.indexWhere((e) => e.article.id == id);
+    if (start < 0) return const [];
+    return [
+      for (var j = start + 1; j < items.length && j <= start + count; j++)
+        items[j].article.id,
+    ];
+  }
+
+  Future<void> _articleRound(
+    AppStore store,
+    String id, {
+    bool videosOnly = false,
+  }) async {
+    final trigger = videosOnly ? 'next' : 'prefetch';
     final metered = await videoCache.isMetered();
     final wantImages =
+        !videosOnly &&
         store.imagePreload &&
         (store.imagePreloadCellular || !metered) &&
         imageDiskCache.ready;
-    final wantFull = store.imageFullPrefetch && imageDiskCache.ready;
+    final wantFull =
+        !videosOnly && store.imageFullPrefetch && imageDiskCache.ready;
     final wantVideos =
         store.videoPrefetch && (store.videoPrefetchCellular || !metered);
     if (!wantImages && !wantFull && !wantVideos) {
@@ -159,7 +183,7 @@ class MediaPrefetch {
             for (final ref in group) {
               if (!store.videoPrefetch) return;
               if (_articlePending != null) return;
-              await _fetchVideo(store, ref);
+              await _fetchVideo(store, ref, trigger);
             }
           }(),
       ]);
@@ -286,7 +310,11 @@ class MediaPrefetch {
     if (wait > Duration.zero) await Future.delayed(wait);
   }
 
-  Future<bool> _fetchVideo(AppStore store, RssVideoRef ref) async {
+  Future<bool> _fetchVideo(
+    AppStore store,
+    RssVideoRef ref,
+    String trigger,
+  ) async {
     final source = ref.provider.name;
     final key = '${ref.provider.name}:${ref.id}';
     if (_videoAttempted.contains(key) || store.isVideoGone(key)) return false;
@@ -308,15 +336,10 @@ class MediaPrefetch {
       );
       deleteBiliManifest(stream.manifestPath);
       final spec = stream.cache;
-      if (spec != null && spec.big) {
-        debugPrint(
-          'skip, 大视频不预下载, key: $key, '
-          'durationMs: ${spec.durationMs}, sizeBytes: ${spec.sizeBytes}',
-        );
-      } else if (spec != null) {
+      if (spec != null) {
         videoCache.enqueue(
           spec.withTrigger(
-            'prefetch',
+            trigger,
             allowMetered: store.videoPrefetchCellular,
           ),
         );

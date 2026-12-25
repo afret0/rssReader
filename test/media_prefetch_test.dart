@@ -33,6 +33,7 @@ void main() {
   var goneIds = <String>{};
   var failIds = <String>{};
   var biliTimelength = 0;
+  var biliBytes = 4;
   late TrafficLog log;
 
   Future<void> seedArticle(
@@ -61,6 +62,7 @@ void main() {
     goneIds = {};
     failIds = {};
     biliTimelength = 0;
+    biliBytes = 4;
     dir = Directory.systemTemp.createTempSync('rss_prefetch_test');
     log = TrafficLog()..dirOverride = dir.path;
     trafficLogOverride = log;
@@ -106,7 +108,7 @@ void main() {
               'quality': 64,
               'timelength': biliTimelength,
               'durl': [
-                {'url': 'https://cdn.example/bili.mp4', 'size': 4},
+                {'url': 'https://cdn.example/bili.mp4', 'size': biliBytes},
               ],
             },
           })),
@@ -114,7 +116,21 @@ void main() {
         );
       }
       if (url.startsWith('https://cdn.example/')) {
-        return http.Response.bytes([5, 5, 5, 5], 200);
+        final body = List.filled(biliBytes, 5);
+        final range = req.headers['range'];
+        if (range != null && range.startsWith('bytes=')) {
+          final parts = range.substring(6).split('-');
+          final start = int.parse(parts[0]);
+          final end = parts.length > 1 && parts[1].isNotEmpty
+              ? int.parse(parts[1])
+              : body.length - 1;
+          return http.Response.bytes(
+            body.sublist(start, end + 1),
+            206,
+            headers: {'content-range': 'bytes $start-$end/${body.length}'},
+          );
+        }
+        return http.Response.bytes(body, 200);
       }
       return http.Response('', 400);
     });
@@ -179,8 +195,9 @@ void main() {
     expect(images.filePathFor('https://img.example/p2.jpg'), isNull);
   });
 
-  test('big videos are skipped by prefetch', () async {
+  test('big videos prefetch only the head', () async {
     biliTimelength = 600000;
+    biliBytes = 40;
     await seedArticle(
       'mf-1',
       'https://www.bilibili.com/video/BV1big',
@@ -188,8 +205,9 @@ void main() {
     );
     await prefetch.runArticle(store, 'mf-1');
     await videos.idle();
-    expect(requests.where((r) => r.contains('cdn.example/bili.mp4')), isEmpty);
     expect(await videos.lookup('bilibili:BV1big'), isNull);
+    final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
+    expect(rows['video|bilibili|prefetch'], [4, 1, 0, 0, 0, 0]);
   });
 
   test('traffic log separates refresh prefetch from article preload', () async {
@@ -208,7 +226,39 @@ void main() {
     expect(rows.containsKey('image|img.example|preload'), isFalse);
   });
 
-  test('only the current article prefetches videos', () async {
+  test('lookahead prefetches the next two articles videos, not their images',
+      () async {
+    await seedArticle(
+      'mf-1',
+      _douyinLink('111'),
+      _videoHtml('v1', 'https://img.example/p1.jpg'),
+      publishedAt: 3,
+    );
+    await seedArticle(
+      'mf-2',
+      _douyinLink('222'),
+      _videoHtml('v2', 'https://img.example/p2.jpg'),
+      publishedAt: 2,
+    );
+    await seedArticle(
+      'mf-3',
+      _douyinLink('333'),
+      _videoHtml('v3', 'https://img.example/p3.jpg'),
+      publishedAt: 1,
+    );
+    await store.reloadArticles();
+    await prefetch.runArticle(store, 'mf-3');
+    await videos.idle();
+    await images.idle();
+    expect(await videos.lookup('douyin:333'), isNotNull);
+    expect(await videos.lookup('douyin:222'), isNotNull);
+    expect(await videos.lookup('douyin:111'), isNotNull);
+    expect(images.filePathFor('https://img.example/p3.jpg'), isNotNull);
+    expect(images.filePathFor('https://img.example/p2.jpg'), isNull);
+    expect(images.filePathFor('https://img.example/p1.jpg'), isNull);
+  });
+
+  test('lookahead downloads are tagged next in the traffic log', () async {
     await seedArticle(
       'mf-1',
       _douyinLink('111'),
@@ -221,13 +271,12 @@ void main() {
       _videoHtml('v2', 'https://img.example/p2.jpg'),
       publishedAt: 1,
     );
-    await prefetch.runArticle(store, 'mf-1');
+    await store.reloadArticles();
+    await prefetch.runArticle(store, 'mf-2');
     await videos.idle();
-    await images.idle();
-    expect(await videos.lookup('douyin:111'), isNotNull);
-    expect(await videos.lookup('douyin:222'), isNull);
-    expect(requests.where((r) => r.contains('video_id=v2')), isEmpty);
-    expect(images.filePathFor('https://img.example/p1.jpg'), isNotNull);
+    final rows = log.snapshot()[TrafficLog.dayKey(DateTime.now())]!;
+    expect(rows['video|douyin|prefetch'], isNotNull);
+    expect(rows['video|douyin|next'], isNotNull);
   });
 
   test('opening an article kicks its own video prefetch', () async {
