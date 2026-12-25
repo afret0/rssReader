@@ -2371,10 +2371,6 @@ class _ImageCarouselState extends State<_ImageCarousel> {
   bool _hover = false;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
-  bool _wheelBurstEdgeNext = false;
-  bool _wheelBurstEdgePrev = false;
-  double _wheelEdgeAccum = 0;
-  int _wheelEdgeSign = 0;
   double _panAccum = 0;
   int _panSign = 0;
   int _panStartIndex = 0;
@@ -2512,7 +2508,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     final next = delta > 0;
     final target = _index + (next ? 1 : -1);
     final outward = target < 0 || target >= widget.images.length;
-    if (outward && !widget.scrollPaging) return;
+    if (outward) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
     final newBurst =
@@ -2522,38 +2518,15 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     _lastWheelTs = now;
     if (newBurst) {
       _wheelFlipped = false;
-      _wheelBurstEdgeNext = _index == widget.images.length - 1;
-      _wheelBurstEdgePrev = _index == 0;
-      _wheelEdgeAccum = 0;
-      _wheelEdgeSign = 0;
     }
-    if (!outward) {
-      if (_wheelFlipped) {
-        GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
-        return;
-      }
-      _wheelFlipped = true;
-      GestureBinding.instance.pointerSignalResolver.register(
-        event,
-        (_) => _go(next ? 1 : -1),
-      );
-      return;
-    }
-    final sign = next ? 1 : -1;
-    if (sign != _wheelEdgeSign) {
-      _wheelEdgeSign = sign;
-      _wheelEdgeAccum = 0;
-    }
-    _wheelEdgeAccum += delta.abs();
-    final freshEdge = next ? _wheelBurstEdgeNext : _wheelBurstEdgePrev;
-    if (!freshEdge || _wheelFlipped || _wheelEdgeAccum < _edgeFlipPx) {
+    if (_wheelFlipped) {
       GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
       return;
     }
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _boundaryHost?.boundaryWheelFlip(sign),
+      (_) => _go(next ? 1 : -1),
     );
   }
 
@@ -2579,7 +2552,7 @@ class _ImageCarouselState extends State<_ImageCarousel> {
     if (outward) {
       if (_panFlipped || _panAccum < _edgeFlipPx) return;
       _panFlipped = true;
-      _boundaryHost?.boundaryWheelFlip(sign);
+      _boundaryHost?.boundaryPanFlip(sign);
       return;
     }
     while (_panAccum >= _panPagePx) {
@@ -2991,10 +2964,6 @@ class _VideoCarouselState extends State<_VideoCarousel> {
   bool _hover = false;
   DateTime? _lastWheelTs;
   bool _wheelFlipped = false;
-  bool _wheelBurstEdgeNext = false;
-  bool _wheelBurstEdgePrev = false;
-  double _wheelEdgeAccum = 0;
-  int _wheelEdgeSign = 0;
   double _panAccum = 0;
   int _panSign = 0;
   int _panStartIndex = 0;
@@ -3105,7 +3074,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     final next = delta > 0;
     final target = _index + (next ? 1 : -1);
     final outward = target < 0 || target >= widget.videos.length;
-    if (outward && !widget.scrollPaging) return;
+    if (outward) return;
     markReaderPointerConsumed(event);
     final now = clock.now();
     final newBurst =
@@ -3115,38 +3084,15 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     _lastWheelTs = now;
     if (newBurst) {
       _wheelFlipped = false;
-      _wheelBurstEdgeNext = _index == widget.videos.length - 1;
-      _wheelBurstEdgePrev = _index == 0;
-      _wheelEdgeAccum = 0;
-      _wheelEdgeSign = 0;
     }
-    if (!outward) {
-      if (_wheelFlipped) {
-        GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
-        return;
-      }
-      _wheelFlipped = true;
-      GestureBinding.instance.pointerSignalResolver.register(
-        event,
-        (_) => _go(next ? 1 : -1),
-      );
-      return;
-    }
-    final sign = next ? 1 : -1;
-    if (sign != _wheelEdgeSign) {
-      _wheelEdgeSign = sign;
-      _wheelEdgeAccum = 0;
-    }
-    _wheelEdgeAccum += delta.abs();
-    final freshEdge = next ? _wheelBurstEdgeNext : _wheelBurstEdgePrev;
-    if (!freshEdge || _wheelFlipped || _wheelEdgeAccum < _edgeFlipPx) {
+    if (_wheelFlipped) {
       GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
       return;
     }
     _wheelFlipped = true;
     GestureBinding.instance.pointerSignalResolver.register(
       event,
-      (_) => _boundaryHost?.boundaryWheelFlip(sign),
+      (_) => _go(next ? 1 : -1),
     );
   }
 
@@ -3172,7 +3118,7 @@ class _VideoCarouselState extends State<_VideoCarousel> {
     if (outward) {
       if (_panFlipped || _panAccum < _edgeFlipPx) return;
       _panFlipped = true;
-      _boundaryHost?.boundaryWheelFlip(sign);
+      _boundaryHost?.boundaryPanFlip(sign);
       return;
     }
     while (_panAccum >= _panPagePx) {

@@ -378,7 +378,7 @@ class _DesktopReaderPagerState extends State<DesktopReaderPager> {
     setState(() {});
   }
 
-  void wheelFlip(int delta) {
+  void panFlip(int delta) {
     if (widget.isFlipProtected()) return;
     unawaited(flipBy(delta));
   }
@@ -483,5 +483,5 @@ class _DesktopBoundaryHost implements ReaderBoundaryHost {
   void boundaryCancel() => _state.boundaryCancel();
 
   @override
-  void boundaryWheelFlip(int delta) => _state.wheelFlip(delta);
+  void boundaryPanFlip(int delta) => _state.panFlip(delta);
 }

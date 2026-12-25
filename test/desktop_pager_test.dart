@@ -563,7 +563,7 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('desktop wheel at carousel edge flips article on a fresh burst', (
+  testWidgets('desktop wheel at carousel edge scrolls body, not article', (
     tester,
   ) async {
     final store = await _store();
@@ -601,6 +601,16 @@ void main() {
     await store.openArticle('mf-1');
     await _wide(tester, store);
 
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
     final band = tester.getCenter(
       find
           .descendant(
@@ -620,14 +630,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('2/2'), findsOneWidget);
     expect(store.selectedArticleId, 'mf-1');
+    expect(inner().position.pixels, 0);
+
+    await wheel(const Offset(0, 120));
+    await tester.pump();
+    expect(find.text('2/2'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(store.selectedArticleId, 'mf-1');
 
     await wheel(const Offset(0, 120));
     await wheel(const Offset(0, 120));
     await wheel(const Offset(0, 120));
-    expect(store.selectedArticleId, 'mf-1');
     await wheel(const Offset(0, 120));
     await tester.pumpAndSettle();
-    expect(store.selectedArticleId, 'mf-2');
+    expect(store.selectedArticleId, 'mf-1');
 
     store.dispose();
     await tester.pump(const Duration(milliseconds: 20));

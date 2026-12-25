@@ -1955,11 +1955,64 @@ void main() {
 
     await wheel(const Offset(0, 120), band);
     expect(find.text('3/3'), findsOneWidget);
-    expect(inner().position.pixels, 0);
+    expect(inner().position.pixels, greaterThan(0));
 
     await wheel(const Offset(0, 120), tester.getCenter(find.text('T')));
     expect(find.text('3/3'), findsOneWidget);
     expect(inner().position.pixels, greaterThan(0));
+    await _teardown(tester, store);
+  });
+
+  testWidgets('wheel past last image scrolls to the video below, no article flip', (
+    tester,
+  ) async {
+    const video =
+        '<video poster="https://example.com/p.jpg">'
+        '<source src="https://f.video.weibocdn.com/v1.mp4"/></video>';
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/a.jpg"/><img src="https://x.example/b.jpg"/>'
+      '<img src="https://x.example/c.jpg"/>$video'
+      '${List.generate(20, (i) => '<p>body $i</p>').join()}',
+      link: 'https://weibo.com/1835110811/Ru4TwcDrj',
+    );
+    await _pumpReader(tester, store);
+    ScrollController inner() => tester
+        .widget<SingleChildScrollView>(
+          find
+              .descendant(
+                of: find.byType(ReaderPane),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first,
+        )
+        .controller!;
+    Future<void> wheel(Offset delta, Offset pos) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: pos, scrollDelta: delta),
+      );
+      await tester.pump();
+    }
+
+    final band = tester.getCenter(find.byType(PageView).first);
+    await wheel(const Offset(120, 0), band);
+    await tester.pump(const Duration(milliseconds: 400));
+    await wheel(const Offset(120, 0), band);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, 0);
+
+    final videoTopBefore = tester.getTopLeft(find.byType(VideoBlock)).dy;
+    await wheel(const Offset(0, 120), band);
+    await tester.pump();
+    expect(find.text('3/3'), findsOneWidget);
+    expect(inner().position.pixels, greaterThan(0));
+    expect(
+      tester.getTopLeft(find.byType(VideoBlock)).dy,
+      lessThan(videoTopBefore),
+    );
+    expect(store.selectedArticleId, 'mf-11');
     await _teardown(tester, store);
   });
 
