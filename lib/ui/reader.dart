@@ -1461,6 +1461,7 @@ class _ReaderPaneState extends State<ReaderPane> {
               child: _maybeScrollbar(
                 SingleChildScrollView(
                   controller: _scroll,
+                  dragStartBehavior: DragStartBehavior.down,
                   physics: widget.pagerMode
                       ? const _DampedFlingPhysics()
                       : !widget.scrollable
