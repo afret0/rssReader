@@ -332,6 +332,10 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
     );
   }
 
+  void freezeSilent(int playerId) {
+    _playClock.remove(playerId);
+  }
+
   void buffering(int playerId, bool on) {
     _streams[playerId]?.add(
       VideoEvent(
@@ -2321,8 +2325,9 @@ void main() {
       await _FakeVideoWindowSelf.current!.handler!(
         const MethodCall('rss-video-play', '2000'),
       );
+      transport.holdPlay = false;
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 2000));
       await tester.pump();
       expect(transport.shows, greaterThanOrEqualTo(1));
       nav.pop();
@@ -2616,6 +2621,7 @@ void main() {
       );
       await session.boot();
       await session.controller!.seekTo(const Duration(seconds: 1));
+      fakePlatform.autoProgress.add(1);
       fakePlatform.buffering(1, true);
       await tester.pump();
       var done = false;
@@ -2630,8 +2636,7 @@ void main() {
       fakePlatform.buffering(1, false);
       await tester.pump(const Duration(milliseconds: 120));
       expect(done, isFalse);
-      fakePlatform.positions[1] = const Duration(milliseconds: 1200);
-      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(done, isTrue);
       session.release();
       store.dispose();
@@ -2751,14 +2756,10 @@ void main() {
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       await _openVideoWindowSurface(tester, store);
-      await _sendVideoWindowMessage('ready', {});
-      await _sendVideoWindowMessage('first-frame', {});
-      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 1600));
       final transport = _FakeVideoWindowTransport.current!;
       expect(transport.shows, greaterThanOrEqualTo(1));
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 600));
       final rect = tester.getRect(
         find.descendant(
           of: find.byType(VideoViewerPage),
@@ -3408,8 +3409,9 @@ void main() {
         windowGains.putIfAbsent(c.playerId, () => []).add(gain);
         windowController = c;
       };
+      addTearDown(() => videoGainApplierOverride = null);
       await _openVideoWindowSurface(tester, store, windowStore: true);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 1400));
       final page = find.byType(VideoViewerPage);
       final fsVolume = find.descendant(
         of: page,
@@ -3504,9 +3506,10 @@ void main() {
         windowGains.putIfAbsent(c.playerId, () => []).add(gain);
         windowController = c;
       };
+      addTearDown(() => videoGainApplierOverride = null);
       videoVolumeNotifier.value = 1.0;
       await _openVideoWindowSurface(tester, store, windowStore: true);
-      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 1400));
       await tester.pump();
       expect(videoVolumeNotifier.value, 0.3);
       expect(windowController, isNotNull);
@@ -5995,7 +5998,7 @@ void main() {
       fakePlatform.seeks.clear();
       unawaited(session.playFromHandoff(const Duration(seconds: 6)));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 700));
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 6)));
       expect(
         session.controller!.value.position,
@@ -6003,12 +6006,12 @@ void main() {
       );
       unawaited(session.playFromHandoff(const Duration(seconds: 30)));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 700));
       expect(fakePlatform.seeks.last, (1, const Duration(seconds: 30)));
       expect(fakePlatform.volumes.last.$2, 0.0);
       unawaited(session.unmuteHandoff());
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 700));
       expect(fakePlatform.volumes.last.$2, 1.0);
       session.release();
       await tester.pump(const Duration(milliseconds: 150));
@@ -8094,6 +8097,204 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('frozen position with stale playing flag re-asserts play then recovers', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      var buffered = 10.0;
+      videoBufferedOverride = (_) async => buffered;
+      addTearDown(() => videoBufferedOverride = null);
+      fakePlatform.playedIds.clear();
+      fakePlatform.freezeSilent(1);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        buffered += 2;
+      }
+      expect(
+        fakePlatform.playedIds,
+        contains(1),
+        reason: 'position frozen while value.isPlaying stale true must re-assert play',
+      );
+      expect(fakePlatform.createdSources.length, 1);
+      for (var i = 0; i < 18; i++) {
+        await tester.pump(const Duration(seconds: 1));
+        buffered += 2;
+      }
+      expect(
+        fakePlatform.createdSources.length,
+        greaterThanOrEqualTo(2),
+        reason: 'growing buffer must not exempt a frozen non-buffering video from recover',
+      );
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('global space pauses and resumes without video focus', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        RssApp(
+          store: store,
+          prefs: DbUpdatePrefs(store.db),
+          checkUpdates: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.tap(find.byKey(const Key('reader-copy-link')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      fakePlatform.pausedIds.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.playedIds.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.tap(find.byType(TextField).first);
+      await tester.pump();
+      fakePlatform.pausedIds.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('opening fullscreen shows button spinner and dims the video', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final transport = _FakeVideoWindowTransport.current!;
+      transport.holdPlay = true;
+      expect(videoWindowHost.windowOpening.value, isTrue);
+      expect(find.byKey(const Key('video-opening-dim')), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen), findsNothing);
+      await _sendVideoWindowMessage('ready', {});
+      await _sendVideoWindowMessage('first-frame', {});
+      await tester.pump();
+      expect(transport.shows, 0);
+      expect(videoWindowHost.windowOpening.value, isTrue);
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(videoWindowHost.windowOpening.value, isFalse);
+      expect(find.byKey(const Key('video-opening-dim')), findsNothing);
+      expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+      transport.holdPlay = false;
+      videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('window boot ignores remembered progress and follows the handoff position', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await store.rememberVideoProgress(
+        'weibo:Ru4TwcDrj',
+        positionMs: 300000,
+        durationMs: 720000,
+      );
+      await _openVideoWindowSurface(tester, store);
+      final childSeeks = fakePlatform.seeks
+          .where((s) => s.$1 == 2)
+          .map((s) => s.$2)
+          .toList();
+      expect(childSeeks, isNot(contains(const Duration(seconds: 300))));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 0,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('rendered-frame settle holds the window on a static position past the floor', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 5);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      final argsJson = _FakeVideoWindowTransport.current!.opened.last;
+      final nav = Navigator.of(tester.element(find.byType(ReaderPane)));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute(
+            builder: (_) => VideoWindowApp(arguments: argsJson, store: store),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      await tester.pump();
+      _FakeVideoWindowSelf.current!.onCloseRoute = () async {
+        nav.pop();
+      };
+      fakePlatform.autoProgress.removeAll([1, 2]);
+      fakePlatform.freezeSilent(2);
+      fakePlatform.positions[2] = const Duration(milliseconds: 5130);
+      final transport = _FakeVideoWindowTransport.current!;
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(
+        transport.shows,
+        0,
+        reason: 'a static position past the floor is not a rendered frame',
+      );
+      expect(videoWindowHost.windowOpening.value, isTrue);
+      fakePlatform.autoProgress.add(2);
+      fakePlatform.play(2);
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 5600,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 300));
+      videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('fully cached douyin starts without any network resolve', (
       tester,
     ) async {
@@ -8254,6 +8455,7 @@ void main() {
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
       fakePlatform.positions[1] = const Duration(seconds: 12);
+      fakePlatform.buffering(1, true);
       await tester.pump(const Duration(milliseconds: 150));
       fakePlatform.createdSources.clear();
       var buffered = 1.0;
@@ -8268,6 +8470,7 @@ void main() {
       }
       await tester.pump();
       expect(fakePlatform.createdSources, isEmpty);
+      fakePlatform.buffering(1, false);
       for (var i = 0; i < 16; i++) {
         await tester.pump(const Duration(seconds: 1));
       }

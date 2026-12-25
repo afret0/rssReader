@@ -171,6 +171,28 @@ class VideoSession extends ChangeNotifier {
     return false;
   }
 
+  static bool toggleGlobal() {
+    if (videoWindowHost.isOpen) {
+      videoWindowHost.remoteToggle();
+      return true;
+    }
+    for (final s in _sessions) {
+      if (!s._released && s.displayPlaying) {
+        s.togglePlay();
+        return true;
+      }
+    }
+    final active = _activeInlineController;
+    if (active != null) {
+      final s = _byController[active];
+      if (s != null && !s._released && !s.ended && s.controller != null) {
+        s.togglePlay();
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool get nativeLooping => _loopApplied == true;
 
   bool? remotePlaying;
@@ -334,6 +356,8 @@ class VideoSession extends ChangeNotifier {
   bool _stallProbing = false;
   double _stallBuffered = -1;
   int _echoChecks = 0;
+  int _stallPlayChecks = 0;
+  bool _stallPlayReissued = false;
   Timer? _stallTimer;
   bool _released = false;
 
@@ -378,6 +402,8 @@ class VideoSession extends ChangeNotifier {
       _stallRecovering = false;
       _stallBuffered = -1;
       _echoChecks = 0;
+      _stallPlayChecks = 0;
+      _stallPlayReissued = false;
       return;
     }
     if (!c.value.isPlaying) {
@@ -401,10 +427,23 @@ class VideoSession extends ChangeNotifier {
       _stallSince = now;
       _stallRecovering = false;
       _stallBuffered = -1;
+      _stallPlayChecks = 0;
+      _stallPlayReissued = false;
       return;
     }
     _stallSince ??= now;
     if (_stallBuffered < 0) unawaited(_markStallBuffered(c, at));
+    if (!c.value.isBuffering && c.value.isPlaying && !_stallPlayReissued) {
+      _stallPlayChecks++;
+      if (_stallPlayChecks >= 3) {
+        _stallPlayReissued = true;
+        debugPrint(
+          'done, 位置停住疑似暂停回声补发播放, provider: ${ref.provider.name}, '
+          'id: ${ref.id}, position: ${at.inMilliseconds}ms',
+        );
+        unawaited(playVideoNow(c));
+      }
+    }
     final stalled = now.difference(_stallSince!);
     if (_stallRecovering || stalled < stallTimeout) return;
     unawaited(_recoverIfFrozen(c, at, stalled));
@@ -432,7 +471,7 @@ class VideoSession extends ChangeNotifier {
         _stallSince = clock.now();
         return;
       }
-      if (buffered > _stallBuffered + 0.05) {
+      if (c.value.isBuffering && buffered > _stallBuffered + 0.05) {
         debugPrint(
           'skip, 位置停住但缓冲仍在增长不重取流, provider: ${ref.provider.name}, '
           'id: ${ref.id}, buffered: ${_stallBuffered.toStringAsFixed(2)} -> '
@@ -623,6 +662,7 @@ class VideoSession extends ChangeNotifier {
     bool autoplay = true,
   }) {
     if (_released) return Future.value();
+    _resumeChecked = true;
     _presetStream = stream;
     _adoptVolume();
     _playingIntent = autoplay;
@@ -821,13 +861,33 @@ class VideoSession extends ChangeNotifier {
     final dur = controller?.value.duration ?? Duration.zero;
     final progress = target + const Duration(milliseconds: 120);
     final floor = dur > Duration.zero && progress > dur ? dur : progress;
+    var smooth = 0;
+    Duration? prev;
     while (!_released && gen == _gen && clock.now().isBefore(deadline)) {
       final c = controller;
+      final v = c?.value;
       if (c != null &&
-          c.value.isInitialized &&
-          !c.value.isBuffering &&
-          c.value.position >= floor) {
-        return;
+          v != null &&
+          v.isInitialized &&
+          !v.isBuffering &&
+          v.position >= floor) {
+        if (dur > Duration.zero && v.position >= dur) return;
+        final p = v.position;
+        final last = prev;
+        if (last == null) {
+          prev = p;
+        } else if (p > last) {
+          if (p - last <= const Duration(milliseconds: 250)) {
+            smooth++;
+            if (smooth >= 3) return;
+          } else {
+            smooth = 0;
+          }
+          prev = p;
+        }
+      } else {
+        smooth = 0;
+        prev = null;
       }
       await Future<void>.delayed(const Duration(milliseconds: 40));
     }
@@ -2449,6 +2509,34 @@ class _VideoBlockState extends State<VideoBlock>
                         child: _VideoBadge(label: ref.label),
                       ),
                     ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: videoWindowHost.windowOpening,
+                      builder: (_, opening, _) {
+                        if (!opening ||
+                            !_lent ||
+                            !videoWindowHost.isOwner(_session)) {
+                          return const SizedBox.shrink();
+                        }
+                        return const Positioned.fill(
+                          key: Key('video-opening-dim'),
+                          child: IgnorePointer(
+                            child: ColoredBox(
+                              color: Colors.black26,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white54,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                     if (_controlsVisible)
                       Positioned(
                         left: 0,
@@ -2542,11 +2630,37 @@ class _VideoBlockState extends State<VideoBlock>
                                     onTap: _openLandscape,
                                   )
                                 else
-                                  _ctrlButton(
-                                    icon: Icons.fullscreen,
-                                    label: '全屏播放',
-                                    size: 56,
-                                    onTap: () => unawaited(_openFullscreen()),
+                                  ValueListenableBuilder<bool>(
+                                    valueListenable:
+                                        videoWindowHost.windowOpening,
+                                    builder: (_, opening, _) {
+                                      if (opening &&
+                                          _lent &&
+                                          videoWindowHost.isOwner(_session)) {
+                                        return const SizedBox(
+                                          width: 56,
+                                          height: 56,
+                                          child: Center(
+                                            child: SizedBox(
+                                              width: 22,
+                                              height: 22,
+                                              child:
+                                                  CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white54,
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      return _ctrlButton(
+                                        icon: Icons.fullscreen,
+                                        label: '全屏播放',
+                                        size: 56,
+                                        onTap: () =>
+                                            unawaited(_openFullscreen()),
+                                      );
+                                    },
                                   ),
                               ],
                             ),

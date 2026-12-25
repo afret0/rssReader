@@ -24,6 +24,7 @@ import 'shell_background.dart';
 import 'sidebar.dart';
 import 'theme.dart';
 import 'vertical_reader.dart';
+import 'video_viewer.dart';
 
 class HomeShell extends StatefulWidget {
   final AppStore store;
@@ -144,6 +145,27 @@ class _HomeShellState extends State<HomeShell> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      if (event is KeyRepeatEvent) return KeyEventResult.ignored;
+      if (!isDesktopWindow) return KeyEventResult.ignored;
+      if (_queryFocus.hasFocus || _sidebarQueryFocus.hasFocus) {
+        return KeyEventResult.ignored;
+      }
+      if (FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<EditableText>() !=
+          null) {
+        return KeyEventResult.ignored;
+      }
+      final hw = HardwareKeyboard.instance;
+      if (hw.isMetaPressed ||
+          hw.isControlPressed ||
+          hw.isAltPressed ||
+          hw.isShiftPressed) {
+        return KeyEventResult.ignored;
+      }
+      if (VideoSession.toggleGlobal()) return KeyEventResult.handled;
+      return KeyEventResult.ignored;
+    }
     if (key != LogicalKeyboardKey.arrowUp &&
         key != LogicalKeyboardKey.arrowDown) {
       return KeyEventResult.ignored;

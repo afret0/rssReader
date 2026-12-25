@@ -388,6 +388,7 @@ class VideoWindowHost {
   bool get isOpen => _done != null && !_done!.isCompleted;
   AppStore? get store => _store;
   VideoSession? get session => _session;
+  final ValueNotifier<bool> windowOpening = ValueNotifier<bool>(false);
 
   @visibleForTesting
   void reset() {
@@ -411,6 +412,7 @@ class VideoWindowHost {
     _readyShown = false;
     _firstFrameSeen = false;
     _windowShown = false;
+    windowOpening.value = false;
     _showFallback?.cancel();
     _showFallback = null;
     _handoffPlaying = false;
@@ -433,6 +435,7 @@ class VideoWindowHost {
         'pos: ${_lastPosition.inMilliseconds}ms',
       );
       _windowShown = true;
+      windowOpening.value = false;
       unawaited(_transport?.show());
     }
   }
@@ -547,6 +550,7 @@ class VideoWindowHost {
     _vanishSub = transport.onVanished.listen((_) => _finishFromLast());
     final size = videoWindowOpenSize(store.videoWindowSize, viewport);
     _openedSize = size;
+    windowOpening.value = true;
     try {
       if (transport.isOpen) {
         await transport.replace(args.encode(), size: size, title: ref.label);
@@ -840,6 +844,7 @@ class VideoWindowHost {
     _showFallback = null;
     _detachStoreListener();
     _session?.syncRemotePlaying(null);
+    windowOpening.value = false;
     done.complete(result);
   }
 }
