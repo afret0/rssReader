@@ -187,6 +187,19 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
+  Future<void> configure({required Size size, required String title}) async {
+    sizes.add(size);
+    titles.add(title);
+  }
+
+  final metas = <String>[];
+
+  @override
+  Future<void> sendMeta(String argsJson) async {
+    metas.add(argsJson);
+  }
+
+  @override
   Future<void> show() async {
     shows++;
   }
@@ -204,6 +217,7 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   int audioSignals = 0;
   int pauseSignals = 0;
   int toggleSignals = 0;
+  final pausePositions = <Duration?>[];
 
   @override
   Future<void> sendAudio() async {
@@ -215,11 +229,14 @@ class _FakeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
-  Future<void> sendPause() async {
+  Future<void> sendPause([Duration? position]) async {
     pauseSignals++;
+    pausePositions.add(position);
     final handler = _FakeVideoWindowSelf.current?.handler;
     if (handler != null) {
-      await handler(const MethodCall('rss-video-pause'));
+      await handler(
+        MethodCall('rss-video-pause', position?.inMilliseconds.toString()),
+      );
     }
   }
 
@@ -2359,7 +2376,7 @@ void main() {
       await tester.pump();
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       await tester.pump(const Duration(milliseconds: 150));
-      expect(transport.playPositions.last, const Duration(milliseconds: 2300));
+      expect(transport.playPositions.last, const Duration(milliseconds: 2000));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
       await tester.pump();
@@ -2472,7 +2489,7 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
-    testWidgets('playing handoff keeps main playing until positions converge', (
+    testWidgets('playing handoff sends the exact position once, no lead or re-seek', (
       tester,
     ) async {
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
@@ -2488,16 +2505,11 @@ void main() {
       await tester.pump();
       expect(fakePlatform.pausedIds, isNot(contains(1)));
       expect(transport.shows, 0);
+      expect(transport.playPositions, hasLength(1));
+      expect(transport.playPositions.single, const Duration(seconds: 2));
       await _sendVideoWindowMessage('handoff-playing', {'positionMs': 0});
       await tester.pump();
-      expect(transport.playPositions, hasLength(2));
-      expect(transport.playPositions.last, const Duration(seconds: 3));
-      expect(fakePlatform.pausedIds, isNot(contains(1)));
-      expect(transport.shows, 0);
-      await _sendVideoWindowMessage('first-frame', {});
-      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2050});
-      await tester.pump();
-      expect(transport.playPositions, hasLength(2));
+      expect(transport.playPositions, hasLength(1));
       await tester.pump(const Duration(milliseconds: 150));
       expect(transport.shows, greaterThanOrEqualTo(1));
       expect(fakePlatform.pausedIds, contains(1));
@@ -2832,7 +2844,7 @@ void main() {
       await _sendVideoWindowMessage('ready', {});
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
-      expect(transport.playPositions.last, const Duration(milliseconds: 2300));
+      expect(transport.playPositions.last, const Duration(milliseconds: 2000));
       expect(transport.shows, 0);
       await _sendVideoWindowMessage('first-frame', {});
       await tester.pump();
@@ -3098,28 +3110,106 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
-    testWidgets('inline boot prewarms a hidden window and fullscreen reuses it', (
+    testWidgets('inline boot primes mpv and hot fullscreen skips the re-boot', (
       tester,
     ) async {
       videoWindowPrewarmEnabled = true;
       final (store, fakePlatform) = await inlinePlayingVideo(tester);
-      await tester.pump();
+      fakePlatform.positions[1] = const Duration(seconds: 2);
+      await tester.pump(const Duration(milliseconds: 120));
       final transport = _FakeVideoWindowTransport.current!;
-      expect(transport.opened, hasLength(1));
       expect(transport.opened.single, videoWindowPrewarmArgs);
       expect(transport.shows, 0);
       expect(videoWindowHost.isOpen, isFalse);
+      expect(transport.replaced, hasLength(1));
+      final prime = VideoWindowArgs.decode(transport.replaced.single)!;
+      expect(prime.prime, isTrue);
+      expect(prime.playing, isFalse);
+      expect(prime.ref.id, 'Ru4TwcDrj');
+      await _sendVideoWindowMessage('primed', {});
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.fullscreen));
       await tester.pump();
       await tester.pump();
       expect(identical(_FakeVideoWindowTransport.current, transport), isTrue);
       expect(transport.opened, hasLength(1));
       expect(transport.replaced, hasLength(1));
-      expect(transport.replaced.single, contains('weibo'));
+      expect(transport.metas, hasLength(1));
       expect(transport.sizes.last, const Size(600, 450));
+      expect(transport.playPositions.single, const Duration(seconds: 2));
+      await _sendVideoWindowMessage('first-frame', {});
+      await _sendVideoWindowMessage('handoff-playing', {'positionMs': 2000});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 2500,
+        'playing': true,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 150));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('paused hot fullscreen shows immediately at the exact position', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.positions[1] = const Duration(seconds: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      final transport = _FakeVideoWindowTransport.current!;
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await _sendVideoWindowMessage('primed', {});
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(transport.replaced.every((j) => VideoWindowArgs.decode(j)!.prime),
+          isTrue);
+      expect(transport.pausePositions.last, const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(transport.shows, greaterThanOrEqualTo(1));
+      await _sendVideoWindowMessage('closed', {
+        'positionMs': 4000,
+        'playing': false,
+        'ended': false,
+      });
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('warm idle TTL releases the primed mpv but keeps the engine', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      await tester.pump(const Duration(milliseconds: 20));
+      final transport = _FakeVideoWindowTransport.current!;
+      await tester.tap(find.byIcon(Icons.pause));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await _sendVideoWindowMessage('primed', {});
+      await tester.pump();
+      expect(transport.closeSignals, 0);
+      await tester.pump(videoWindowWarmIdleTTL);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(transport.closeSignals, greaterThanOrEqualTo(1));
+      expect(transport.open_, isTrue);
+      await tester.tap(find.byIcon(Icons.fullscreen));
+      await tester.pump();
+      await tester.pump();
+      expect(VideoWindowArgs.decode(transport.replaced.last)!.prime, isFalse);
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,
-        'playing': true,
+        'playing': false,
         'ended': false,
       });
       await tester.pump();
@@ -3151,7 +3241,8 @@ void main() {
       await tester.pump();
       expect(transport.opened, hasLength(2));
       expect(transport.opened.last, contains('weibo'));
-      expect(transport.replaced, isEmpty);
+      expect(transport.replaced, hasLength(1));
+      expect(VideoWindowArgs.decode(transport.replaced.single)!.prime, isTrue);
       await _sendVideoWindowMessage('closed', {
         'positionMs': 0,
         'playing': true,

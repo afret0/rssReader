@@ -142,6 +142,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   bool _selfClosed = false;
   bool _firstFrameSent = false;
   bool _releasedSent = false;
+  bool _primedSent = false;
   String _error = '';
 
   @override
@@ -170,6 +171,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     _readySent = false;
     _firstFrameSent = false;
     _releasedSent = false;
+    _primedSent = false;
     _selfClosed = false;
     _error = '';
     _heartbeat?.cancel();
@@ -215,6 +217,10 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           autoplay: false,
         );
         if (gen != _gen || !mounted) return;
+        if (args.prime) {
+          _maybeSendPrimed();
+          return;
+        }
         _maybeSendReady();
         final c = session.controller;
         if (c != null && !args.playing) {
@@ -242,9 +248,36 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       _releaseFromHost();
     } else if (call.method == 'rss-video-audio') {
       unawaited(_session?.unmuteHandoff());
+    } else if (call.method == 'rss-video-meta') {
+      final meta = VideoWindowArgs.decode(call.arguments as String? ?? '');
+      final store = _store;
+      if (meta != null && store != null && mounted) {
+        store.videoVolume = meta.volume;
+        store.videoShortLoop = meta.shortLoop;
+        store.linkOpenMode = meta.linkOpenMode;
+        store.biliSessdata = meta.biliCookie;
+        store.weiboCookie = meta.weiboCookie;
+        if (meta.author.isNotEmpty) {
+          store.authorVolumes[meta.author] = meta.volume;
+        } else if (meta.feedServerId > 0) {
+          store.feedVolumes['${meta.feedServerId}'] = meta.volume;
+        }
+        videoVolumeNotifier.value = meta.volume;
+      }
     } else if (call.method == 'rss-video-pause') {
       final s = _session;
-      if (s != null && s.displayPlaying) s.togglePlay();
+      final ms = int.tryParse(call.arguments as String? ?? '');
+      if (s != null) {
+        if (s.displayPlaying) s.togglePlay();
+        final c = s.controller;
+        if (ms != null && c != null && c.value.isInitialized) {
+          final target = Duration(milliseconds: ms);
+          final clamped = target > c.value.duration ? c.value.duration : target;
+          if (clamped != c.value.position) {
+            unawaited(seekVideoNow(c, clamped));
+          }
+        }
+      }
       _beat();
     } else if (call.method == 'rss-video-toggle') {
       _session?.togglePlay();
@@ -272,6 +305,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
   }
 
   void _releaseFromHost() {
+    final gen = _gen;
     _heartbeat?.cancel();
     _heartbeat = null;
     _resizeSave?.cancel();
@@ -293,6 +327,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
       if (store != null && widget.store == null) {
         unawaited(store.db.close());
       }
+      if (gen != _gen) return;
       if (mounted) {
         setState(() {
           _args = null;
@@ -319,9 +354,23 @@ class _VideoWindowAppState extends State<VideoWindowApp>
     );
   }
 
+  void _maybeSendPrimed() {
+    if (_primedSent || !mounted) return;
+    final c = _session?.controller;
+    if (c == null || !c.value.isInitialized || c.value.size.width <= 0) return;
+    _primedSent = true;
+    unawaited(
+      videoWindowCall('primed', const {}).catchError((Object _) => null),
+    );
+  }
+
   void _onSession() {
     if (!mounted) return;
-    _maybeSendReady();
+    if (_args?.prime == true) {
+      _maybeSendPrimed();
+    } else {
+      _maybeSendReady();
+    }
     setState(() {});
   }
 

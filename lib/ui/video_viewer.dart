@@ -1482,6 +1482,7 @@ class _VideoBlockState extends State<VideoBlock>
   Timer? _autoRetryTimer;
   Timer? _autoCooldownTimer;
   bool _goneShown = false;
+  String? _warmSig;
   static final Map<String, int> _preloadsBySource = {};
   static final Set<_VideoBlockState> _preloadWaiting = {};
   Ticker? _visibilityTicker;
@@ -1643,7 +1644,19 @@ class _VideoBlockState extends State<VideoBlock>
       _lastBootFailAt = clock.now();
       _scheduleAutoRetry();
     }
+    _maybeWarmWindow();
     setState(() {});
+  }
+
+  void _maybeWarmWindow() {
+    if (!isDesktopWindow || !widget.active) return;
+    final c = _session.controller;
+    if (c == null || !c.value.isInitialized || _session.hasError) return;
+    if (!identical(_activeInlineController, c)) return;
+    final sig = '${identityHashCode(c)}|${_session.displayPlaying}';
+    if (sig == _warmSig) return;
+    _warmSig = sig;
+    unawaited(videoWindowHost.warm(_session));
   }
 
   void _onCardTap() {
@@ -1668,7 +1681,7 @@ class _VideoBlockState extends State<VideoBlock>
       if (!mounted) return;
       _resetAutoRetry();
       _lastBootFailAt = null;
-      unawaited(videoWindowHost.prewarm());
+      _maybeWarmWindow();
       _focus.requestFocus();
       _controlsVisible = true;
       _restartHideTimer();
@@ -1697,6 +1710,7 @@ class _VideoBlockState extends State<VideoBlock>
     _rememberProgress();
     _session.syncShortLoop();
     _session.checkStall();
+    _maybeWarmWindow();
     final playing = _session.mayBeAudible;
     if (playing) {
       if (_session.displayPlaying) _session.autoPaused = false;
@@ -2093,6 +2107,8 @@ class _VideoBlockState extends State<VideoBlock>
         videoWindowHost.releaseWindowAudio();
       }
       if (!mounted) return;
+      _warmSig = null;
+      _maybeWarmWindow();
       _pokeControls();
       return;
     }

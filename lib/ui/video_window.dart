@@ -21,10 +21,7 @@ const videoWindowHeartbeatGap = Duration(seconds: 2);
 const videoWindowStaleAfter = Duration(seconds: 6);
 const videoWindowResizeSaveDelay = Duration(milliseconds: 800);
 const videoWindowFirstFrameTimeout = Duration(seconds: 3);
-const videoHandoffSyncTolerance = Duration(milliseconds: 150);
-const videoHandoffSyncMaxRounds = 2;
-const videoHandoffLeadInit = Duration(milliseconds: 300);
-const videoHandoffLeadMax = Duration(milliseconds: 1000);
+const videoWindowWarmIdleTTL = Duration(minutes: 3);
 const videoWindowMinSize = Size(320, 240);
 const videoWindowPrewarmArgs = '{"prewarm":true}';
 const videoWindowPrewarmSize = Size(960, 540);
@@ -57,6 +54,7 @@ class VideoWindowArgs {
   final String weiboCookie;
   final bool shortLoop;
   final LinkOpenMode linkOpenMode;
+  final bool prime;
 
   const VideoWindowArgs({
     required this.ref,
@@ -73,6 +71,7 @@ class VideoWindowArgs {
     this.weiboCookie = '',
     this.shortLoop = true,
     this.linkOpenMode = LinkOpenMode.app,
+    this.prime = false,
   });
 
   String encode() => jsonEncode({
@@ -97,6 +96,7 @@ class VideoWindowArgs {
     'weiboCookie': weiboCookie,
     'shortLoop': shortLoop,
     'linkOpenMode': linkOpenMode.name,
+    'prime': prime,
   });
 
   static VideoWindowArgs? decode(String raw) {
@@ -145,6 +145,7 @@ class VideoWindowArgs {
         linkOpenMode:
             LinkOpenMode.values.asNameMap()[map['linkOpenMode'] as String? ?? ''] ??
                 LinkOpenMode.app,
+        prime: map['prime'] as bool? ?? false,
       );
     } catch (_) {
       return null;
@@ -213,10 +214,12 @@ abstract class VideoWindowTransport {
   bool get isOpen;
   Future<void> open(String argsJson, {required Size size, required String title});
   Future<void> replace(String argsJson, {required Size size, required String title});
+  Future<void> configure({required Size size, required String title});
   Future<void> show();
   Future<void> sendPlay(Duration position);
+  Future<void> sendMeta(String argsJson);
   Future<void> sendAudio();
-  Future<void> sendPause();
+  Future<void> sendPause([Duration? position]);
   Future<void> sendToggle();
   Future<void> sendClose();
   Future<void> close();
@@ -247,6 +250,11 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     );
     _controller = created;
     _vanishSub ??= onWindowsChanged.listen((_) => _checkAlive());
+    await configure(size: size, title: title);
+  }
+
+  @override
+  Future<void> configure({required Size size, required String title}) async {
     try {
       await videoWindowNativeChannel.invokeMethod('configure', {
         'width': size.width.round(),
@@ -267,15 +275,7 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
     final c = _controller;
     if (c == null) return;
     await c.invokeMethod('rss-video-open', argsJson);
-    try {
-      await videoWindowNativeChannel.invokeMethod('configure', {
-        'width': size.width.round(),
-        'height': size.height.round(),
-        'title': title,
-      });
-    } catch (e) {
-      debugPrint('skip, 视频窗口原生配置不可用, err: $e');
-    }
+    await configure(size: size, title: title);
     await c.hide();
   }
 
@@ -294,6 +294,15 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
+  Future<void> sendMeta(String argsJson) async {
+    final c = _controller;
+    if (c == null) return;
+    try {
+      await c.invokeMethod('rss-video-meta', argsJson);
+    } catch (_) {}
+  }
+
+  @override
   Future<void> sendAudio() async {
     final c = _controller;
     if (c == null) return;
@@ -303,11 +312,14 @@ class _NativeVideoWindowTransport implements VideoWindowTransport {
   }
 
   @override
-  Future<void> sendPause() async {
+  Future<void> sendPause([Duration? position]) async {
     final c = _controller;
     if (c == null) return;
     try {
-      await c.invokeMethod('rss-video-pause');
+      await c.invokeMethod(
+        'rss-video-pause',
+        position?.inMilliseconds.toString(),
+      );
     } catch (_) {}
   }
 
@@ -382,8 +394,10 @@ class VideoWindowHost {
   bool _lastEnded = false;
   bool _handoffPlaying = false;
   bool _swapReady = false;
-  int _syncRounds = 0;
-  Duration _handoffLead = videoHandoffLeadInit;
+  VideoWindowArgs? _primedArgs;
+  bool _primeHot = false;
+  int _warmGen = 0;
+  Timer? _warmIdleTimer;
   bool _readyShown = false;
   bool _firstFrameSeen = false;
   bool _windowShown = false;
@@ -425,8 +439,12 @@ class VideoWindowHost {
     _showFallback = null;
     _handoffPlaying = false;
     _swapReady = false;
-    _syncRounds = 0;
-    _handoffLead = videoHandoffLeadInit;
+    _primedArgs = null;
+    _primeHot = false;
+    _warmGen++;
+    _prewarmRun = null;
+    _warmIdleTimer?.cancel();
+    _warmIdleTimer = null;
     _releaseTimer?.cancel();
     _releaseTimer = null;
   }
@@ -447,6 +465,32 @@ class VideoWindowHost {
       windowOpening.value = false;
       unawaited(_transport?.show());
     }
+  }
+
+  void _armShowFallback() {
+    _showFallback?.cancel();
+    _showFallback = Timer(videoWindowFirstFrameTimeout, () {
+      if (!_readyShown || _swapReady) return;
+      debugPrint(
+        'skip, 视频窗口交接信号超时回落直接亮窗, '
+        'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms, '
+        'firstFrame: $_firstFrameSeen',
+      );
+      _swapReady = true;
+      _firstFrameSeen = true;
+      unawaited(() async {
+        final s = _session;
+        final playingNow = s == null
+            ? _handoffPlaying
+            : !s.userPaused && !s.ended;
+        await _pauseInlineForHandoff();
+        final t = _transport;
+        if (t != null) {
+          unawaited(playingNow ? t.sendAudio() : t.sendPause());
+        }
+        _maybeShowWindow();
+      }());
+    });
   }
 
   Future<void> _pauseInlineForHandoff() async {
@@ -495,6 +539,8 @@ class VideoWindowHost {
     unawaited(t.sendClose());
   }
 
+  Future<void>? _prewarmRun;
+
   Future<void> prewarm() async {
     if (!videoWindowPrewarmEnabled || kIsWeb) return;
     final p = defaultTargetPlatform;
@@ -506,6 +552,18 @@ class VideoWindowHost {
     if (isOpen) return;
     final existing = _transport;
     if (existing != null && existing.isOpen) return;
+    final run = _prewarmRun;
+    if (run != null) return run;
+    final fresh = _prewarmImpl();
+    _prewarmRun = fresh;
+    try {
+      await fresh;
+    } finally {
+      _prewarmRun = null;
+    }
+  }
+
+  Future<void> _prewarmImpl() async {
     _installHandler();
     final t = (videoWindowTransportFactory ?? _NativeVideoWindowTransport.new)();
     _transport = t;
@@ -522,6 +580,77 @@ class VideoWindowHost {
       debugPrint('skip, 视频窗口预热失败, err: $e');
       _transport = null;
     }
+  }
+
+  Future<void> warm(VideoSession session) async {
+    if (!videoWindowPrewarmEnabled || kIsWeb) return;
+    final p = defaultTargetPlatform;
+    if (p != TargetPlatform.macOS &&
+        p != TargetPlatform.windows &&
+        p != TargetPlatform.linux) {
+      return;
+    }
+    if (isOpen) return;
+    final c = session.controller;
+    final stream = session.stream;
+    if (c == null ||
+        !c.value.isInitialized ||
+        session.hasError ||
+        stream == null ||
+        stream.url.isEmpty) {
+      return;
+    }
+    final gen = ++_warmGen;
+    final store = session.store;
+    final args = VideoWindowArgs(
+      ref: session.ref,
+      url: stream.url,
+      headers: stream.headers,
+      qualities: stream.qualities,
+      quality: stream.quality,
+      position: c.value.position,
+      playing: false,
+      volume: store.videoVolume,
+      author: session.volumeAuthor,
+      feedServerId: session.volumeFeedId,
+      biliCookie: store.biliSessdata,
+      weiboCookie: store.weiboCookie,
+      shortLoop: store.videoShortLoop,
+      linkOpenMode: store.linkOpenMode,
+      prime: true,
+    );
+    _primedArgs = args;
+    _primeHot = false;
+    _warmIdleTimer?.cancel();
+    _warmIdleTimer = null;
+    try {
+      var t = _transport;
+      if (t == null || !t.isOpen) {
+        await prewarm();
+        t = _transport;
+      }
+      if (gen != _warmGen || isOpen || t == null || !t.isOpen) {
+        debugPrint('skip, 视频预boot让位, id: ${session.ref.id}, open: $isOpen');
+        return;
+      }
+      await t.replace(
+        args.encode(),
+        size: videoWindowPrewarmSize,
+        title: 'rssReader',
+      );
+    } catch (e) {
+      debugPrint('skip, 视频窗口预boot失败, id: ${session.ref.id}, err: $e');
+    }
+  }
+
+  void _releaseWarmIdle() {
+    _warmIdleTimer?.cancel();
+    _warmIdleTimer = null;
+    if (isOpen || !_primeHot) return;
+    debugPrint('done, 预boot空闲超时释放解码器');
+    _primedArgs = null;
+    _primeHot = false;
+    _stopWindowAudio();
   }
 
   Future<VideoWindowResult> open({
@@ -550,11 +679,10 @@ class VideoWindowHost {
     final handoffPlaying = playing ?? session.displayPlaying;
     _handoffPlaying = handoffPlaying;
     _swapReady = false;
-    _syncRounds = 0;
-    _handoffLead = videoHandoffLeadInit;
     _readyShown = false;
     _firstFrameSeen = false;
     _windowShown = false;
+    _warmGen++;
     _showFallback?.cancel();
     _showFallback = null;
     final args = VideoWindowArgs(
@@ -590,8 +718,35 @@ class VideoWindowHost {
     final size = videoWindowOpenSize(store.videoWindowSize, viewport);
     _openedSize = size;
     windowOpening.value = true;
+    final primed = _primedArgs;
+    final hot = _primeHot &&
+        primed != null &&
+        transport.isOpen &&
+        primed.ref.provider == ref.provider &&
+        primed.ref.id == ref.id &&
+        primed.url == args.url &&
+        primed.quality == args.quality;
     try {
-      if (transport.isOpen) {
+      if (hot) {
+        await transport.configure(size: size, title: ref.label);
+        await transport.sendMeta(args.encode());
+        _readyShown = true;
+        if (handoffPlaying) {
+          debugPrint(
+            'done, 全屏热交接发播, pos: ${args.position.inMilliseconds}ms',
+          );
+          unawaited(transport.sendPlay(args.position));
+          _armShowFallback();
+        } else {
+          unawaited(_pauseInlineForHandoff());
+          unawaited(transport.sendPause(args.position));
+          _swapReady = true;
+          _firstFrameSeen = true;
+          _maybeShowWindow();
+        }
+      } else if (transport.isOpen) {
+        _primedArgs = null;
+        _primeHot = false;
         await transport.replace(args.encode(), size: size, title: ref.label);
       } else {
         await transport.open(args.encode(), size: size, title: ref.label);
@@ -630,7 +785,19 @@ class VideoWindowHost {
   Future<Object?> _handle(String method, Object? raw) async {
     if (method == 'released') {
       if (isOpen) return null;
+      _primedArgs = null;
+      _primeHot = false;
+      _warmIdleTimer?.cancel();
+      _warmIdleTimer = null;
       debugPrint('done, 视频窗口退场保留隐藏复用');
+      return null;
+    }
+    if (method == 'primed') {
+      if (isOpen) return null;
+      _primeHot = true;
+      _warmIdleTimer?.cancel();
+      _warmIdleTimer = Timer(videoWindowWarmIdleTTL, _releaseWarmIdle);
+      debugPrint('done, 视频窗口预boot就绪');
       return null;
     }
     final args = raw is Map ? raw : const {};
@@ -655,40 +822,16 @@ class VideoWindowHost {
         final t = _transport;
         if (_handoffPlaying && t != null) {
           final pos = inline?.controller?.value.position ?? _lastPosition;
-          final target = pos + _handoffLead;
           debugPrint(
-            'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms, '
-            'lead: ${_handoffLead.inMilliseconds}ms',
+            'done, 全屏交接发播, pos: ${pos.inMilliseconds}ms',
           );
           _firstFrameSeen = false;
-          unawaited(t.sendPlay(target));
+          unawaited(t.sendPlay(pos));
         } else {
           unawaited(inline?.pauseForWindow());
         }
         _maybeShowWindow();
-        _showFallback?.cancel();
-        _showFallback = Timer(videoWindowFirstFrameTimeout, () {
-          if (!_readyShown || _swapReady) return;
-          debugPrint(
-            'skip, 视频窗口交接信号超时回落直接亮窗, '
-            'timeout: ${videoWindowFirstFrameTimeout.inMilliseconds}ms, '
-            'firstFrame: $_firstFrameSeen',
-          );
-          _swapReady = true;
-          _firstFrameSeen = true;
-          unawaited(() async {
-            final s = _session;
-            final playingNow = s == null
-                ? _handoffPlaying
-                : !s.userPaused && !s.ended;
-            await _pauseInlineForHandoff();
-            final t = _transport;
-            if (t != null) {
-              unawaited(playingNow ? t.sendAudio() : t.sendPause());
-            }
-            _maybeShowWindow();
-          }());
-        });
+        _armShowFallback();
         return null;
       case 'first-frame':
         _firstFrameSeen = true;
@@ -704,23 +847,6 @@ class VideoWindowHost {
           milliseconds: args['positionMs'] as int? ?? 0,
         );
         final drift = mainPos - childPos;
-        if (t != null &&
-            drift.abs() > videoHandoffSyncTolerance &&
-            _syncRounds < videoHandoffSyncMaxRounds) {
-          _syncRounds++;
-          final lead = _handoffLead + drift;
-          _handoffLead = lead < Duration.zero
-              ? Duration.zero
-              : (lead > videoHandoffLeadMax ? videoHandoffLeadMax : lead);
-          debugPrint(
-            'skip, 全屏交接再对齐, drift: ${drift.inMilliseconds}ms, '
-            'round: $_syncRounds, main: ${mainPos.inMilliseconds}ms, '
-            'lead: ${_handoffLead.inMilliseconds}ms',
-          );
-          _firstFrameSeen = false;
-          unawaited(t.sendPlay(mainPos + _handoffLead));
-          return null;
-        }
         debugPrint(
           'done, 全屏主窗暂停交接, pos: ${mainPos.inMilliseconds}ms, '
           'drift: ${drift.inMilliseconds}ms',
@@ -866,6 +992,10 @@ class VideoWindowHost {
   }
 
   void _finishFromLast() {
+    _primedArgs = null;
+    _primeHot = false;
+    _warmIdleTimer?.cancel();
+    _warmIdleTimer = null;
     if (!isOpen) return;
     _finish(
       VideoWindowResult(
