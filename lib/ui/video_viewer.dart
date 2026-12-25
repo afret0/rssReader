@@ -248,6 +248,7 @@ class VideoSession extends ChangeNotifier {
     if (c == null || !c.value.isInitialized || c.value.duration <= Duration.zero) {
       return ended;
     }
+    if (nativeLooping) return false;
     return ended ||
         (!c.value.isPlaying &&
             (c.value.isCompleted ||

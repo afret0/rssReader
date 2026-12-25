@@ -8850,6 +8850,47 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('looping video the player paused at eof still gets a watchdog play', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 12);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.loopCalls, contains((1, true)));
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      fakePlatform.stall(1);
+      fakePlatform.positions[1] = const Duration(seconds: 12);
+      await tester.pump();
+      fakePlatform.playedIds.clear();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(fakePlatform.playedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('video just over the short limit keeps the replay button', (
       tester,
     ) async {
