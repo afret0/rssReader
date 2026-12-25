@@ -8909,6 +8909,90 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('fullscreen gets the hd menu when tiers probe in after open', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final bodies = {
+        'a': mp4WithDims(1080, 1920),
+        'b': mp4WithDims(1024, 576),
+      };
+      final gate = Completer<void>();
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.path.contains('/aweme/v1/play')) {
+            return http.Response('', 302, headers: {
+              'location':
+                  'https://cdn.example/${req.url.queryParameters['file_id']}.mp4',
+            });
+          }
+          if (req.headers['Range'] == 'bytes=0-262143') await gate.future;
+          final fid = req.url.pathSegments.last.replaceAll('.mp4', '');
+          final b = bodies[fid];
+          if (b == null) return http.Response('unexpected', 500);
+          return http.Response.bytes(b, 206);
+        }),
+        '<video controls>'
+            '<source src="https://www.douyin.com/aweme/v1/play/?file_id=a"></source>'
+            '<source src="https://www.douyin.com/aweme/v1/play/?file_id=b"></source>'
+            '</video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.videoPrefetch = false;
+      store.videoPreload = false;
+      store.imagePrefetch = false;
+      store.imagePreload = false;
+      store.imageFullPrefetch = false;
+      (videoCacheOverride as _FakeVideoCache).anyHit = const VideoCacheHit(
+        url: 'file:///tmp/cached_douyin.mp4',
+        quality: 1,
+        qualities: [],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.hd_outlined), findsNothing);
+      await _openVideoWindowSurface(tester, store);
+      final child = find.byType(VideoWindowApp);
+      expect(
+        find.descendant(of: child, matching: find.byIcon(Icons.hd_outlined)),
+        findsNothing,
+      );
+      final transport = _FakeVideoWindowTransport.current!;
+      gate.complete();
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        if (transport.metas.isNotEmpty) break;
+      }
+      expect(transport.metas, isNotEmpty);
+      await _FakeVideoWindowSelf.current!.handler!(
+        MethodCall('rss-video-meta', transport.metas.last),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.descendant(of: child, matching: find.byIcon(Icons.hd_outlined)),
+        findsOneWidget,
+      );
+      await _FakeVideoWindowSelf.current!.onCloseRoute?.call();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 5));
+      videoWindowHost.reset();
+      await tester.pump(const Duration(milliseconds: 300));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('slow link doubles the start buffer target', (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       final fakePlatform = _FakeVideoPlatform();

@@ -51,6 +51,14 @@ class VideoQuality {
   const VideoQuality({required this.id, required this.label});
 }
 
+bool videoQualitiesSame(List<VideoQuality> a, List<VideoQuality> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i].id != b[i].id || a[i].label != b[i].label) return false;
+  }
+  return true;
+}
+
 String plainVideoQualityLabel(String label) {
   return label
       .replaceAll('+', '')

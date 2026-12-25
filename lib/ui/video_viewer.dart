@@ -207,6 +207,14 @@ class VideoSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyRemoteQualities(List<VideoQuality> tiers) {
+    final s = stream;
+    if (_released || s == null || tiers.isEmpty) return;
+    if (videoQualitiesSame(s.qualities, tiers)) return;
+    s.qualities = tiers;
+    notifyListeners();
+  }
+
   bool get _atEnd =>
       !nativeLooping && (controller?.value.isCompleted ?? false);
 

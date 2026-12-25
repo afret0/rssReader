@@ -34,6 +34,16 @@ Future<void> _waitBytes(String hash, int atLeast) async {
   }
 }
 
+Future<String> _waitSidecar(File f, String marker) async {
+  var raw = '';
+  for (var i = 0; i < 400; i++) {
+    raw = f.existsSync() ? f.readAsStringSync() : '';
+    if (raw.contains(marker)) return raw;
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  return raw;
+}
+
 void main() {
   late Directory tmp;
   late TrafficLog log;
@@ -217,7 +227,7 @@ void main() {
     );
     final first = await get(url!, 'bytes=0-999');
     expect(first.status, 206);
-    expect(sidecar.readAsStringSync(), contains('"partial":true'));
+    expect(await _waitSidecar(sidecar, '"partial":true'), contains('"partial":true'));
     await cache0.rememberQualities('douyin:tiers', 6, const [
       VideoCacheQuality(id: 1, label: '1080P'),
       VideoCacheQuality(id: 6, label: '576P'),
@@ -226,7 +236,7 @@ void main() {
     final mid = await get(url, 'bytes=100000-100099');
     expect(mid.status, 206);
     expect(
-      sidecar.readAsStringSync(),
+      await _waitSidecar(sidecar, '100000'),
       contains('1080P'),
       reason: 'range-merge persist must not wipe remembered tiers',
     );
@@ -236,13 +246,13 @@ void main() {
     final after = await get(url2!, 'bytes=170000-170099');
     expect(after.status, 206);
     expect(
-      sidecar.readAsStringSync(),
+      await _waitSidecar(sidecar, '170000'),
       contains('1080P'),
       reason: 'reload must restore tiers from the sidecar',
     );
     final rest = await get(url2, 'bytes=0-${_total - 1}');
     expect(rest.status, 206);
-    final raw = sidecar.readAsStringSync();
+    final raw = await _waitSidecar(sidecar, '"partial":false');
     expect(raw, contains('"partial":false'));
     expect(raw, contains('1080P'));
     final hit = await cache0.lookup('douyin:tiers', quality: 6);

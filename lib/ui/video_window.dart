@@ -406,6 +406,8 @@ class VideoWindowHost {
   Size? _openedSize;
   String? _ownerArticleId;
   VoidCallback? _storeListener;
+  VoidCallback? _sessionListener;
+  List<VideoQuality> _metaQualities = const [];
 
   bool get isOpen => _done != null && !_done!.isCompleted;
   AppStore? get store => _store;
@@ -419,6 +421,7 @@ class VideoWindowHost {
     _vanishSub?.cancel();
     _vanishSub = null;
     _detachStoreListener();
+    _detachSessionListener();
     _transport = null;
     _done = null;
     _handlerInstalled = false;
@@ -531,6 +534,58 @@ class VideoWindowHost {
     final listener = _storeListener;
     if (listener != null) _store?.removeListener(listener);
     _storeListener = null;
+  }
+
+  void _attachSessionListener(VideoSession session) {
+    _detachSessionListener();
+    _metaQualities = session.stream?.qualities ?? const [];
+    void listener() {
+      if (!isOpen) return;
+      final q = session.stream?.qualities ?? const [];
+      if (q.isEmpty || videoQualitiesSame(q, _metaQualities)) return;
+      _metaQualities = q;
+      unawaited(_sendQualitiesMeta());
+    }
+
+    _sessionListener = listener;
+    session.addListener(listener);
+  }
+
+  void _detachSessionListener() {
+    final listener = _sessionListener;
+    if (listener != null) _session?.removeListener(listener);
+    _sessionListener = null;
+  }
+
+  Future<void> _sendQualitiesMeta() async {
+    final session = _session;
+    final store = _store;
+    final ref = _ref;
+    final t = _transport;
+    if (session == null || store == null || ref == null || t == null) return;
+    final stream = session.stream;
+    final c = session.controller;
+    final args = VideoWindowArgs(
+      ref: ref,
+      url: stream?.url ?? c?.dataSource ?? '',
+      headers: stream?.headers ?? const {},
+      qualities: stream?.qualities ?? const [],
+      quality: stream?.quality ?? 0,
+      position: c?.value.position ?? Duration.zero,
+      playing: session.displayPlaying,
+      volume: store.videoVolume,
+      author: session.volumeAuthor,
+      feedServerId: session.volumeFeedId,
+      biliCookie: store.biliSessdata,
+      weiboCookie: store.weiboCookie,
+      shortLoop: store.videoShortLoop,
+      linkOpenMode: store.linkOpenMode,
+    );
+    try {
+      await t.sendMeta(args.encode());
+    } catch (e) {
+      debugPrint('skip, 全屏画质同步失败, id: ${ref.id}, err: $e');
+    }
   }
 
   void _stopWindowAudio() {
@@ -673,6 +728,7 @@ class VideoWindowHost {
     _ref = ref;
     _openerContext = context;
     _attachStoreListener(store);
+    _attachSessionListener(session);
     _installHandler();
     final stream = session.stream;
     final c = session.controller;
@@ -1015,6 +1071,7 @@ class VideoWindowHost {
     _showFallback?.cancel();
     _showFallback = null;
     _detachStoreListener();
+    _detachSessionListener();
     _session?.syncRemotePlaying(null);
     windowOpening.value = false;
     done.complete(result);

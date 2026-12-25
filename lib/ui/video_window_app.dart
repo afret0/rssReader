@@ -263,6 +263,7 @@ class _VideoWindowAppState extends State<VideoWindowApp>
           store.feedVolumes['${meta.feedServerId}'] = meta.volume;
         }
         videoVolumeNotifier.value = meta.volume;
+        _session?.applyRemoteQualities(meta.qualities);
       }
     } else if (call.method == 'rss-video-pause') {
       final s = _session;
