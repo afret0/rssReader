@@ -839,12 +839,14 @@ class VideoSession extends ChangeNotifier {
   >
   _resolveAndInit(int? quality, int gen, Stopwatch sw) async {
     final cacheKey = '${ref.provider.name}:${ref.id}';
+    var forceProgressive = false;
     for (var attempt = 1; ; attempt++) {
       final preset = _presetStream;
       _presetStream = null;
       VideoStream? preCached;
       if (preset == null &&
           quality == null &&
+          !forceProgressive &&
           ref.provider == VideoProvider.douyin) {
         final pre = await videoCache.lookup(cacheKey);
         if (_released || gen != _gen) return null;
@@ -856,7 +858,13 @@ class VideoSession extends ChangeNotifier {
           );
         }
       }
-      var stream = preset ?? preCached ?? await _resolveStream(quality, cacheKey);
+      var stream = preset ??
+          preCached ??
+          await _resolveStream(
+            quality,
+            cacheKey,
+            forceProgressive: forceProgressive,
+          );
       if (_released || gen != _gen) {
         deleteBiliManifest(stream.manifestPath);
         return null;
@@ -926,6 +934,15 @@ class VideoSession extends ChangeNotifier {
         deleteBiliManifest(stream.manifestPath);
         if (_released || gen != _gen) return null;
         if (attempt >= initAttempts) {
+          if (stream.manifestPath != null && !forceProgressive) {
+            forceProgressive = true;
+            attempt = 0;
+            debugPrint(
+              'skip, DASH初始化两次超时回落progressive, '
+              'provider: ${ref.provider.name}, id: ${ref.id}',
+            );
+            continue;
+          }
           throw VideoResolveException('video init timeout');
         }
       } catch (e) {
@@ -936,13 +953,18 @@ class VideoSession extends ChangeNotifier {
     }
   }
 
-  Future<VideoStream> _resolveStream(int? quality, String cacheKey) async {
+  Future<VideoStream> _resolveStream(
+    int? quality,
+    String cacheKey, {
+    bool forceProgressive = false,
+  }) async {
     try {
       return await _resolver.resolve(
         ref,
         quality: quality,
         biliCookie: store.biliSessdata.isEmpty ? null : store.biliSessdata,
         weiboCookie: store.weiboCookie.isEmpty ? null : store.weiboCookie,
+        forceProgressive: forceProgressive,
       );
     } catch (e) {
       final hit = await videoCache.lookup(cacheKey, quality: quality);

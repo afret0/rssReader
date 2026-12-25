@@ -10484,6 +10484,60 @@ void main() {
     });
   });
 
+  group('dash init timeout fallback', () {
+    test('forceProgressive skips dash and resolves html5', () async {
+      final seen = <Uri>[];
+      final stream = await VideoResolver(
+        _biliDashClient(seen: seen),
+      ).resolve(_biliRef, biliCookie: 'ck', forceProgressive: true);
+      final plays = seen.where((u) => u.path.contains('playurl')).toList();
+      expect(plays, hasLength(1));
+      expect(plays.single.queryParameters['platform'], 'html5');
+      expect(plays.single.queryParameters['fnval'], '1');
+      expect(stream.url, 'https://cdn.example/fallback.mp4');
+      expect(stream.manifestPath, isNull);
+    });
+
+    testWidgets('dash init timeout twice falls back to progressive', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.hangCreates = 2;
+      VideoPlayerPlatform.instance = fakePlatform;
+      final db = AppDb(NativeDatabase.memory());
+      final store = AppStore(db, httpClient: _biliDashClient());
+      await store.init();
+      store.biliSessdata = 'ck';
+      final session = VideoSession(store, _biliRef);
+      final booting = session.boot();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, hasLength(1));
+      expect(fakePlatform.createdSources.single, startsWith('file://'));
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pump();
+      await tester.pump();
+      await booting;
+      expect(fakePlatform.createdSources, hasLength(3));
+      expect(fakePlatform.createdSources[0], startsWith('file://'));
+      expect(fakePlatform.createdSources[1], startsWith('file://'));
+      expect(fakePlatform.createdSources[2], 'https://cdn.example/fallback.mp4');
+      expect(fakePlatform.playedIds, [3]);
+      expect(session.controller, isNotNull);
+      expect(session.stream!.manifestPath, isNull);
+      session.release();
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
+
   group('offscreen boot race', () {
     const refA = RssVideoRef(
       provider: VideoProvider.douyin,

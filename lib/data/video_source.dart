@@ -364,9 +364,15 @@ class VideoResolver {
     int? quality,
     String? biliCookie,
     String? weiboCookie,
+    bool forceProgressive = false,
   }) => switch (ref.provider) {
     VideoProvider.weibo => _resolveWeibo(ref.id, quality, weiboCookie),
-    VideoProvider.bilibili => _resolveBilibili(ref.id, quality, biliCookie),
+    VideoProvider.bilibili => _resolveBilibili(
+      ref.id,
+      quality,
+      biliCookie,
+      forceProgressive,
+    ),
     VideoProvider.douyin => _resolveDouyin(ref, quality),
     VideoProvider.youtube => throw VideoResolveException(
       'youtube playback unsupported',
@@ -838,6 +844,7 @@ class VideoResolver {
     String id,
     int? quality,
     String? biliCookie,
+    bool forceProgressive,
   ) async {
     final isBvid = id.startsWith('BV');
     final query = isBvid ? 'bvid=$id' : 'aid=$id';
@@ -861,10 +868,17 @@ class VideoResolver {
     final videoKey = '${VideoProvider.bilibili.name}:$id';
     final epId = _pgcEpId(viewData);
     if (epId != null) {
-      return _resolveBilibiliPgc(epId, cid, quality, headers, videoKey);
+      return _resolveBilibiliPgc(
+        epId,
+        cid,
+        quality,
+        headers,
+        videoKey,
+        forceProgressive,
+      );
     }
     final playQuery = bvid.isNotEmpty ? 'bvid=$bvid' : 'aid=$aid';
-    if ((biliCookie ?? '').isNotEmpty) {
+    if (!forceProgressive && (biliCookie ?? '').isNotEmpty) {
       final dash = await _resolveBilibiliDash(
         Uri.parse(
           'https://api.bilibili.com/x/player/playurl'
@@ -905,11 +919,12 @@ class VideoResolver {
     int? quality,
     Map<String, String> headers,
     String videoKey,
+    bool forceProgressive,
   ) async {
     final base =
         'https://api.bilibili.com/pgc/player/web/playurl?ep_id=$epId'
         '&qn=${quality ?? 120}';
-    if ((headers['Cookie'] ?? '').isNotEmpty) {
+    if (!forceProgressive && (headers['Cookie'] ?? '').isNotEmpty) {
       final dash = await _resolveBilibiliDash(
         Uri.parse('$base&fnval=16&fourk=1'),
         cid,
