@@ -1630,6 +1630,7 @@ class VideoBlock extends StatefulWidget {
   final void Function(Size size)? onNatural;
   final void Function(double aspect)? onAspect;
   final bool carouselLinked;
+  final bool preloadHint;
   final VoidCallback? onEnded;
   final ValueListenable<int>? playSignal;
   const VideoBlock({
@@ -1644,6 +1645,7 @@ class VideoBlock extends StatefulWidget {
     this.onNatural,
     this.onAspect,
     this.carouselLinked = false,
+    this.preloadHint = false,
     this.onEnded,
     this.playSignal,
   });
@@ -1780,6 +1782,9 @@ class _VideoBlockState extends State<VideoBlock>
     if (oldWidget.active && !widget.active) {
       _silenceIfAudible();
     } else if (!oldWidget.active && widget.active) {
+      _queueMediaCheck();
+    }
+    if (!oldWidget.preloadHint && widget.preloadHint) {
       _queueMediaCheck();
     }
   }
@@ -2098,7 +2103,8 @@ class _VideoBlockState extends State<VideoBlock>
 
   void _maybePreload() {
     if (!mounted || _lent || !store.videoPreload || !_playableHere) return;
-    if (!widget.active) return;
+    final neighbor = widget.preloadHint && !widget.active;
+    if (!widget.active && !neighbor) return;
     if (!TickerMode.valuesOf(context).enabled) return;
     if (!store.videoPreloadCellular &&
         videoCache.lastMetered &&
@@ -2112,7 +2118,7 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_preloadFailed || store.isVideoGone(_videoKey)) return;
-    if (VideoSession.anyPlaying) {
+    if (!neighbor && VideoSession.anyPlaying) {
       _preloadWaiting.add(this);
       return;
     }
@@ -2121,10 +2127,12 @@ class _VideoBlockState extends State<VideoBlock>
       _preloadWaiting.add(this);
       return;
     }
-    final rect = _globalRect();
-    if (rect == null || !rect.overlaps(_visibleRect())) {
-      _preloadFailed = false;
-      return;
+    if (!neighbor) {
+      final rect = _globalRect();
+      if (rect == null || !rect.overlaps(_visibleRect())) {
+        _preloadFailed = false;
+        return;
+      }
     }
     _preloadsBySource[source] = (_preloadsBySource[source] ?? 0) + 1;
     unawaited(

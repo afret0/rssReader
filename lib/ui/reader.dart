@@ -3379,6 +3379,8 @@ class _VideoCarouselState extends State<_VideoCarousel> {
                                   author: widget.author,
                                   feedServerId: widget.feedServerId,
                                   carouselLinked: true,
+                                  preloadHint:
+                                      i == _index - 1 || i == _index + 1,
                                   onEnded: () => _onVideoEnded(i),
                                   playSignal: _playSignals[i],
                                   onNatural: (s) {
