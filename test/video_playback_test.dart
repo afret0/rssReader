@@ -5396,7 +5396,7 @@ void main() {
       }
       expect(fakePlatform.createdSources, hasLength(2));
       expect(fakePlatform.playedIds, isNot(contains(2)));
-      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
       await tester.pump();
       await tester.pump();
       await tester.pump();
