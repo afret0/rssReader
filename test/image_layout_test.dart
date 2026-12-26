@@ -2518,7 +2518,7 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
-  testWidgets('vertical image ending gets a quarter-viewport swipe blank', (
+  testWidgets('vertical image ending gets a long-overflow swipe blank', (
     tester,
   ) async {
     final png = await _png(tester, 400, 300);
@@ -2557,7 +2557,7 @@ void main() {
     expect(
       tester.getSize(spacer).height,
       closeTo(
-        tester.getRect(scrollView).height * ReaderPane.endSwipeFraction,
+        tester.getRect(scrollView).height * ReaderPane.endSwipeLongFraction,
         1,
       ),
     );

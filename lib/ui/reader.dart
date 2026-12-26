@@ -855,6 +855,8 @@ class _DampedFlingPhysics extends NeverScrollableScrollPhysics {
 
 class ReaderPane extends StatefulWidget {
   static const double endSwipeFraction = 1 / 10;
+  static const double endSwipeShortFraction = 1 / 3;
+  static const double endSwipeLongFraction = 1 / 20;
 
   final AppStore store;
   final bool showBack;
@@ -919,6 +921,7 @@ class _ReaderPaneState extends State<ReaderPane> {
   bool _fetchingFull = false;
   _PaneSnapshot? _rendered;
   final GlobalKey _titleKey = GlobalKey();
+  final GlobalKey _centerBodyKey = GlobalKey();
   bool _readFired = false;
   double _centerSpacer = 0;
   final ValueNotifier<int> _galleryIndex = ValueNotifier<int>(-1);
@@ -991,7 +994,7 @@ class _ReaderPaneState extends State<ReaderPane> {
     if (!mounted || _readFired || widget.onReadThreshold == null) return;
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
-    if (position.maxScrollExtent <= 0) {
+    if (position.maxScrollExtent - _centerSpacer <= 0) {
       if (!widget.readActive) return;
       _readFired = true;
       widget.onReadThreshold!();
@@ -1120,8 +1123,22 @@ class _ReaderPaneState extends State<ReaderPane> {
       return;
     }
     final position = _scroll.position;
+    final bodyBox =
+        _centerBodyKey.currentContext?.findRenderObject() as RenderBox?;
+    final base = position.maxScrollExtent > 0
+        ? position.maxScrollExtent - _centerSpacer
+        : (bodyBox != null && bodyBox.hasSize)
+              ? bodyBox.size.height +
+                    RssSpacing.xxl -
+                    _centerSpacer -
+                    position.viewportDimension
+              : 0.0;
     var next = 0.0;
-    if (position.maxScrollExtent - _centerSpacer > 0) {
+    if (widget.pagerMode) {
+      next = base > 0
+          ? position.viewportDimension * ReaderPane.endSwipeLongFraction
+          : position.viewportDimension * ReaderPane.endSwipeShortFraction - base;
+    } else if (base > 0) {
       next = position.viewportDimension * ReaderPane.endSwipeFraction;
     }
     if ((next - _centerSpacer).abs() > 0.5) {
@@ -1476,6 +1493,7 @@ class _ReaderPaneState extends State<ReaderPane> {
                   child: SelectionArea(
                     child: _wrapContentGestures(
                       Column(
+                        key: _centerBodyKey,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _measure(

@@ -80,6 +80,16 @@ Future<void> _settleEndBlank(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 20));
 }
 
+Future<void> _innerToBottom(WidgetTester tester, String id) async {
+  final scroll = find.descendant(
+    of: find.byKey(ValueKey(id)),
+    matching: find.byType(SingleChildScrollView),
+  );
+  final controller = tester.widget<SingleChildScrollView>(scroll).controller!;
+  controller.jumpTo(controller.position.maxScrollExtent);
+  await tester.pump();
+}
+
 Future<void> _landFlip(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 320));
@@ -201,6 +211,7 @@ void main() {
     expect(page.position.pixels, 0);
     expect(store.selectedArticleId, 'mf-1');
 
+    await _innerToBottom(tester, 'mf-1');
     await tester.drag(
       find.byType(PageView),
       const Offset(0, -200),
@@ -222,7 +233,14 @@ void main() {
 
     await tester.drag(
       find.byType(PageView),
-      const Offset(0, -55),
+      const Offset(0, -400),
+      touchSlopY: 0,
+      warnIfMissed: false,
+    );
+    await tester.pump();
+    await tester.drag(
+      find.byType(PageView),
+      const Offset(0, -120),
       touchSlopY: 0,
       warnIfMissed: false,
     );
@@ -248,10 +266,12 @@ void main() {
     await tester.pump();
 
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
+    await _innerToBottom(tester, 'mf-1');
     await tester.fling(find.byType(PageView), const Offset(0, -300), 3000);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 130));
     expect(store.selectedArticleId, 'mf-2');
+    await _innerToBottom(tester, 'mf-2');
 
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(PageView)),
@@ -494,6 +514,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     expect(store.selectedArticleId, 'mf-2');
+    await _innerToBottom(tester, 'mf-2');
 
     await wheel(120);
     expect(store.selectedArticleId, 'mf-2');
@@ -751,7 +772,51 @@ void main() {
     await store.db.close();
   });
 
-  testWidgets('text ending swipes end marker up a quarter of viewport', (
+  testWidgets('fitting vertical article gets a third-viewport nudge blank', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+
+    final pane = find.byKey(const ValueKey('mf-1'));
+    final scrollView = find.descendant(
+      of: pane,
+      matching: find.byType(SingleChildScrollView),
+    );
+    ScrollController inner() =>
+        tester.widget<SingleChildScrollView>(scrollView).controller!;
+    final spacer = find.descendant(
+      of: pane,
+      matching: find.byKey(const ValueKey('reader-center-spacer')),
+    );
+    expect(spacer, findsOneWidget);
+    expect(
+      inner().position.maxScrollExtent,
+      closeTo(
+        inner().position.viewportDimension * ReaderPane.endSwipeShortFraction,
+        1,
+      ),
+    );
+    expect((await store.db.articleById('mf-1'))!.isRead, isTrue);
+    await tester.drag(find.byType(PageView), const Offset(0, -40), touchSlopY: 0);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+    expect(inner().position.pixels, greaterThan(0));
+
+    inner().jumpTo(inner().position.maxScrollExtent);
+    await tester.pump();
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('text ending uses long-overflow blank, fitting gets nudge room', (
     tester,
   ) async {
     final store = await _store();
@@ -774,7 +839,7 @@ void main() {
     final viewport = tester.getRect(scrollView);
     expect(
       tester.getSize(spacerFinder).height,
-      closeTo(viewport.height * ReaderPane.endSwipeFraction, 1),
+      closeTo(viewport.height * ReaderPane.endSwipeLongFraction, 1),
     );
 
     inner().jumpTo(inner().position.maxScrollExtent);
@@ -793,7 +858,7 @@ void main() {
       closeTo(
         viewport.bottom -
             RssSpacing.xxl -
-            viewport.height * ReaderPane.endSwipeFraction,
+            viewport.height * ReaderPane.endSwipeLongFraction,
         1,
       ),
     );
@@ -807,12 +872,26 @@ void main() {
     await _seed(shortStore);
     await _openPager(tester, shortStore);
     await tester.pumpAndSettle();
+    final shortPane = find.byKey(const ValueKey('mf-1'));
+    final shortScroll = find.descendant(
+      of: shortPane,
+      matching: find.byType(SingleChildScrollView),
+    );
+    final shortSpacer = find.descendant(
+      of: shortPane,
+      matching: find.byKey(const ValueKey('reader-center-spacer')),
+    );
+    expect(shortSpacer, findsOneWidget);
+    final shortInner = tester
+        .widget<SingleChildScrollView>(shortScroll)
+        .controller!;
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('mf-1')),
-        matching: find.byKey(const ValueKey('reader-center-spacer')),
+      shortInner.position.maxScrollExtent,
+      closeTo(
+        shortInner.position.viewportDimension *
+            ReaderPane.endSwipeShortFraction,
+        1,
       ),
-      findsNothing,
     );
 
     shortStore.dispose();
@@ -820,7 +899,7 @@ void main() {
     await shortStore.db.close();
   });
 
-  testWidgets('video ending swipes up a quarter of viewport, fresh swipe flips', (
+  testWidgets('video ending uses long-overflow blank, fresh swipe flips', (
     tester,
   ) async {
     final store = await _store();
@@ -854,7 +933,7 @@ void main() {
     final viewport = tester.getRect(scrollView);
     expect(
       tester.getSize(spacerFinder).height,
-      closeTo(viewport.height * ReaderPane.endSwipeFraction, 1),
+      closeTo(viewport.height * ReaderPane.endSwipeLongFraction, 1),
     );
 
     final max = inner().position.maxScrollExtent;
@@ -875,7 +954,7 @@ void main() {
       closeTo(
         viewport.bottom -
             RssSpacing.xxl -
-            viewport.height * ReaderPane.endSwipeFraction,
+            viewport.height * ReaderPane.endSwipeLongFraction,
         1,
       ),
     );
@@ -1894,6 +1973,7 @@ void main() {
     await _openPager(tester, store);
     await tester.pumpAndSettle();
 
+    await _innerToBottom(tester, 'mf-1');
     await tester.drag(find.byType(PageView), const Offset(0, -450));
     await tester.pumpAndSettle();
     expect(store.selectedArticleId, 'mf-2');
