@@ -3094,6 +3094,90 @@ void main() {
     await _teardown(tester, store);
   });
 
+  testWidgets('touch swipe on blank carousel band pages images, edge flips', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final wide = await _png(tester, 400, 200);
+    debugNetworkImageHttpClientProvider = () => _MultiSizeClient({
+      'https://x.example/band-a.png': _FakeClient(wide),
+      'https://x.example/band-b.png': _FakeClient(wide),
+    });
+    final store = await _store();
+    await _seed(
+      store,
+      '<img src="https://x.example/band-a.png"/>'
+      '<img src="https://x.example/band-b.png"/>'
+      '${List.generate(30, (i) => '<p>body $i</p>').join()}',
+    );
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-12',
+        feedId: 'f1',
+        title: 'T2',
+        contentHtml: const Value('<p>next article</p>'),
+        publishedAt: 2,
+        fetchedAt: 1,
+      ),
+    ]);
+    await store.reloadArticles();
+    await store.openArticle('mf-11');
+    await _warm(tester, 'https://x.example/band-a.png');
+    await _warm(tester, 'https://x.example/band-b.png');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildRssTheme(Brightness.dark),
+        home: VerticalReaderPage(store: store, initialArticleId: 'mf-11'),
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final pageView = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(PageView),
+    );
+    final band = tester.getRect(pageView);
+    final imageRect = tester.getRect(
+      find
+          .descendant(of: pageView, matching: find.byType(RssFallbackImage))
+          .hitTestable()
+          .first,
+    );
+    final blank = Offset(band.center.dx, band.top + 30);
+    expect(blank.dy, lessThan(imageRect.top));
+    expect(find.text('1/2'), findsOneWidget);
+
+    await tester.dragFrom(blank, const Offset(-300, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('2/2'), findsOneWidget);
+    expect(store.selectedArticleId, 'mf-11');
+
+    await tester.dragFrom(blank, const Offset(-300, 0));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var k = 0; k < 8; k++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(store.selectedArticleId, 'mf-12');
+    debugNetworkImageHttpClientProvider = null;
+    await _teardown(tester, store);
+  });
+
   testWidgets('carousel switch keeps the article scroll position', (
     tester,
   ) async {

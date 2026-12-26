@@ -2341,6 +2341,9 @@ class _MediaHorizontalFlipRecognizer extends ReaderHorizontalFlipRecognizer {
 
   @override
   bool isPointerAllowed(PointerEvent event) {
+    if (event.kind == PointerDeviceKind.touch) {
+      return super.isPointerAllowed(event);
+    }
     return overMedia(event.position) && super.isPointerAllowed(event);
   }
 
