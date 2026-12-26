@@ -192,7 +192,7 @@ void main() {
     final page = tester.widget<PageView>(find.byType(PageView)).controller!;
     await tester.drag(
       find.byType(PageView),
-      const Offset(0, -60),
+      const Offset(0, -40),
       touchSlopY: 0,
       warnIfMissed: false,
     );
@@ -204,6 +204,25 @@ void main() {
     await tester.drag(
       find.byType(PageView),
       const Offset(0, -200),
+      touchSlopY: 0,
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-2');
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('small drag past a twelfth of viewport flips', (tester) async {
+    final store = await _store();
+    await _seed(store);
+    await _openPager(tester, store);
+
+    await tester.drag(
+      find.byType(PageView),
+      const Offset(0, -55),
       touchSlopY: 0,
       warnIfMissed: false,
     );
@@ -551,12 +570,24 @@ void main() {
     inner().jumpTo(inner().position.maxScrollExtent);
     await tester.pump();
 
-    await tester.fling(find.byType(PageView), const Offset(0, -60), 500);
-    await tester.pumpAndSettle();
+    Future<void> flick({required int stepMs}) async {
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(PageView)),
+      );
+      for (var i = 1; i <= 10; i++) {
+        await gesture.moveBy(
+          const Offset(0, -4),
+          timeStamp: Duration(milliseconds: i * stepMs),
+        );
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+    }
+
+    await flick(stepMs: 10);
     expect(store.selectedArticleId, 'mf-1');
 
-    await tester.fling(find.byType(PageView), const Offset(0, -60), 1100);
-    await tester.pumpAndSettle();
+    await flick(stepMs: 4);
     expect(store.selectedArticleId, 'mf-2');
 
     store.dispose();
@@ -1762,8 +1793,8 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(PageView)),
     );
-    await gesture.moveBy(const Offset(-40, 0));
-    await gesture.moveBy(const Offset(-40, 0));
+    await gesture.moveBy(const Offset(-30, 0));
+    await gesture.moveBy(const Offset(-30, 0));
     await tester.pump();
     expect(
       tester.widget<PageView>(find.byType(PageView)).scrollDirection,
@@ -1771,7 +1802,7 @@ void main() {
     );
     expect(
       tester.widget<PageView>(find.byType(PageView)).controller!.position.pixels,
-      moreOrLessEquals(80, epsilon: 0.5),
+      moreOrLessEquals(60, epsilon: 0.5),
     );
     await gesture.up();
     await tester.pump();
@@ -1871,8 +1902,8 @@ void main() {
     final gesture = await tester.startGesture(
       tester.getCenter(find.byType(PageView)),
     );
-    await gesture.moveBy(const Offset(-40, 0));
-    await gesture.moveBy(const Offset(-50, 0));
+    await gesture.moveBy(const Offset(-30, 0));
+    await gesture.moveBy(const Offset(-30, 0));
     await tester.pump();
     await gesture.up();
     await tester.pumpAndSettle();
