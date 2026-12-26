@@ -717,6 +717,87 @@ void main() {
     await store.db.close();
   });
 
+  testWidgets('concurrent list paging never latches the reader end', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    store.hasMore = true;
+    store.loadingPage = true;
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-3');
+    expect(find.text('没有更多文章了'), findsNothing);
+
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-4',
+        feedId: 'f1',
+        title: 'T4',
+        contentHtml: const Value('<p>body 4</p>'),
+        publishedAt: 1004,
+        fetchedAt: 1,
+      ),
+    ]);
+    store.loadingPage = false;
+    await store.loadMore();
+    await tester.pumpAndSettle();
+    expect(store.hasMore, isFalse);
+    expect(find.text('没有更多文章了'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-4');
+    expect(find.text('没有更多文章了'), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('new pages after the reader reached its end unlock the end', (
+    tester,
+  ) async {
+    final store = await _store();
+    await _seed(store);
+    await _openPager(tester, store);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-3');
+    expect(find.text('没有更多文章了'), findsOneWidget);
+
+    await store.db.insertArticlesBatch([
+      ArticlesCompanion.insert(
+        id: 'mf-4',
+        feedId: 'f1',
+        title: 'T4',
+        contentHtml: const Value('<p>body 4</p>'),
+        publishedAt: 1004,
+        fetchedAt: 1,
+      ),
+    ]);
+    store.hasMore = true;
+    await store.loadMore();
+    await tester.pumpAndSettle();
+    expect(find.text('没有更多文章了'), findsNothing);
+
+    await tester.tap(find.byIcon(Icons.keyboard_arrow_down));
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-4');
+    expect(find.text('没有更多文章了'), findsOneWidget);
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
   testWidgets('medium article marks read at bottom shorter than title', (
     tester,
   ) async {

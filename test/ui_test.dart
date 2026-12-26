@@ -1540,4 +1540,91 @@ void main() {
     await tester.pump(const Duration(milliseconds: 20));
     await store.db.close();
   });
+
+  Future<void> seedReturnList(AppStore store, {bool tailUnread = true}) async {
+    await store.db.insertFeed(
+      FeedsCompanion.insert(
+        id: 'f1',
+        url: 'https://f.example/feed',
+        title: const Value('F'),
+        createAt: 1,
+      ),
+    );
+    await store.db.insertArticlesBatch([
+      for (var i = 1; i <= 40; i++)
+        ArticlesCompanion.insert(
+          id: 'mf-$i',
+          feedId: 'f1',
+          title: 'A$i',
+          contentHtml: const Value('<p>body</p>'),
+          publishedAt: 1000 + i,
+          fetchedAt: 1,
+          isRead: Value(i >= 2 && (i <= 30 || !tailUnread)),
+        ),
+    ]);
+    await store.reloadArticles();
+  }
+
+  testWidgets('returning from vertical reader reveals and selects next unread', (
+    tester,
+  ) async {
+    final store = await _store();
+    await seedReturnList(store);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    expect(find.textContaining('A31', findRichText: true), findsNothing);
+    await tester.tap(find.textContaining('A1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.tap(find.byIcon(Icons.arrow_back).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-31');
+    final target = find.textContaining('A31', findRichText: true).first;
+    expect(target, findsOneWidget);
+    final rect = tester.getRect(target);
+    expect(rect.top, greaterThanOrEqualTo(0));
+    expect(rect.bottom, lessThanOrEqualTo(600));
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
+
+  testWidgets('returning with no later unread keeps list position', (
+    tester,
+  ) async {
+    final store = await _store();
+    await seedReturnList(store, tailUnread: false);
+    await tester.pumpWidget(
+      RssApp(store: store, prefs: DbUpdatePrefs(store.db), checkUpdates: false),
+    );
+    await tester.pump();
+    final listFinder = find.descendant(
+      of: find.byType(ArticleListPane),
+      matching: find.byType(ListView),
+    );
+    final controller = tester.widget<ListView>(listFinder).controller!;
+    expect(controller.position.pixels, 0);
+    await tester.tap(find.textContaining('A1', findRichText: true).first);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump();
+    expect(store.selectedArticleId, 'mf-1');
+
+    await tester.tap(find.byIcon(Icons.arrow_back).hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(store.selectedArticleId, 'mf-1');
+    expect(controller.position.pixels, 0);
+    expect(
+      find.textContaining('A2', findRichText: true).hitTestable(),
+      findsOneWidget,
+    );
+
+    store.dispose();
+    await tester.pump(const Duration(milliseconds: 20));
+    await store.db.close();
+  });
 }

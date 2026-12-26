@@ -967,6 +967,18 @@ class AppStore extends ChangeNotifier {
     return ArticleWithFeed(row, feed);
   }
 
+  void selectArticle(String id) {
+    if (selectedArticleId == id) return;
+    final item = items.where((e) => e.article.id == id).firstOrNull;
+    if (item == null) {
+      debugPrint('skip, 选中文章不在当前列表, id: $id, items: ${items.length}');
+      return;
+    }
+    selectedArticleId = id;
+    selected = item;
+    _safeNotify();
+  }
+
   Future<void> openArticle(String id, {bool markRead = true}) async {
     await recordView(id);
     final row = await db.articleById(id);

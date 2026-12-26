@@ -37,9 +37,6 @@ Future<double> platformVideoBufferedSeconds(
   VideoPlayerController controller,
 ) async => double.infinity;
 
-Future<double> platformVideoCacheSpeed(VideoPlayerController controller) async =>
-    0;
-
 Future<bool> platformVideoActualPlaying(VideoPlayerController controller) async =>
     controller.value.isPlaying;
 

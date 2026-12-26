@@ -32,10 +32,7 @@ const videoAutoplayRetryGap = Duration(seconds: 5);
 const videoAutoplayRetryCooldown = Duration(seconds: 30);
 const videoShortLoopMax = Duration(seconds: 15);
 const videoEofSlack = Duration(milliseconds: 250);
-const videoStartBufferSeconds = 1.5;
-const videoStartBufferSlowSeconds = 3.0;
-const videoStartBufferWaitCap = Duration(seconds: 5);
-const videoStartBufferPoll = Duration(milliseconds: 50);
+const videoResumeBufferPoll = Duration(milliseconds: 50);
 const videoResumeBufferSeconds = 3.0;
 const videoResumeBufferWaitCap = Duration(seconds: 20);
 const videoAspectAnim = Duration(milliseconds: 350);
@@ -65,7 +62,6 @@ class VideoSession extends ChangeNotifier {
   bool preloading = false;
   Future<void>? _preloadRun;
   bool switching = false;
-  bool startBuffering = false;
   bool Function()? playbackAllowed;
   bool Function()? foregroundAllowed;
   bool userPaused = false;
@@ -427,7 +423,6 @@ class VideoSession extends ChangeNotifier {
         remotePlaying == null &&
         !_handoffBusy &&
         !starting &&
-        !startBuffering &&
         !switching &&
         !preloading) {
       _stallTimer ??= Timer.periodic(
@@ -452,7 +447,6 @@ class VideoSession extends ChangeNotifier {
         remotePlaying == null &&
         !_handoffBusy &&
         !starting &&
-        !startBuffering &&
         !switching &&
         !preloading &&
         c != null &&
@@ -468,7 +462,6 @@ class VideoSession extends ChangeNotifier {
         remotePlaying != null ||
         _handoffBusy ||
         starting ||
-        startBuffering ||
         switching ||
         preloading) {
       _stallSince = null;
@@ -538,7 +531,6 @@ class VideoSession extends ChangeNotifier {
           remotePlaying != null ||
           _handoffBusy ||
           starting ||
-          startBuffering ||
           switching ||
           preloading ||
           !playing) {
@@ -627,7 +619,6 @@ class VideoSession extends ChangeNotifier {
         !displayPlaying ||
         atEof ||
         starting ||
-        startBuffering ||
         switching ||
         preloading ||
         _rebufferWaiting) {
@@ -660,7 +651,7 @@ class VideoSession extends ChangeNotifier {
           }
           break;
         }
-        await Future<void>.delayed(videoStartBufferPoll);
+        await Future<void>.delayed(videoResumeBufferPoll);
       }
       if (gen == _rebufferGen) _rebufferWaiting = false;
     }());
@@ -679,7 +670,6 @@ class VideoSession extends ChangeNotifier {
     }
     controller = null;
     starting = false;
-    startBuffering = false;
     switching = false;
     preloading = false;
     _stallSince = null;
@@ -1071,38 +1061,6 @@ class VideoSession extends ChangeNotifier {
     debugPrint('skip, 退全屏等内联可播超时先继续, id: ${ref.id}');
   }
 
-  Future<void> _awaitStartBuffer(
-    VideoPlayerController c,
-    int gen,
-    VideoStream stream,
-  ) async {
-    final sw = Stopwatch()..start();
-    final durationMs = c.value.duration.inMilliseconds;
-    final size = stream.cache?.sizeBytes ?? 0;
-    final bitrate = durationMs > 0 && size > 0 ? size * 1000 / durationMs : 0.0;
-    final speed = await videoCacheSpeed(c);
-    var target = bitrate > 0 && speed > 0 && speed < bitrate * 1.5
-        ? videoStartBufferSlowSeconds
-        : videoStartBufferSeconds;
-    if (durationMs > 0) target = math.min(target, durationMs / 1000);
-    final deadline = clock.now().add(videoStartBufferWaitCap);
-    var buffered = 0.0;
-    while (!_released &&
-        gen == _gen &&
-        !c.value.isPlaying &&
-        clock.now().isBefore(deadline)) {
-      buffered = await videoBufferedSeconds(c);
-      if (buffered >= target) return;
-      await Future<void>.delayed(videoStartBufferPoll);
-    }
-    debugPrint(
-      'skip, 起播缓冲未达标先播, provider: ${ref.provider.name}, id: ${ref.id}, '
-      'buffered: ${buffered.toStringAsFixed(2)}s, target: ${target}s, '
-      'speed: ${speed.round()}B/s, bitrate: ${bitrate.round()}B/s, '
-      'wait: ${sw.elapsedMilliseconds}ms',
-    );
-  }
-
   void _kickQualityProbe(VideoStream stream, int gen) {
     if (stream.qualitiesProbe == null || stream.qualities.isNotEmpty) return;
     stream.onQualities = () {
@@ -1140,7 +1098,6 @@ class VideoSession extends ChangeNotifier {
     if (_released) return;
     startAt = _resumeStart(startAt);
     final gen = ++_gen;
-    startBuffering = false;
     VideoPlayerController? next;
     VideoStream? stream;
     final sw = Stopwatch()..start();
@@ -1198,7 +1155,6 @@ class VideoSession extends ChangeNotifier {
         );
       }
       starting = false;
-      startBuffering = audible;
       if (old != null) {
         _byController.remove(old);
         if (identical(_activeInlineController, old)) {
@@ -1216,11 +1172,6 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, init: ${sw.elapsedMilliseconds - resolveMs}ms',
       );
       if (audible) {
-        try {
-          await _awaitStartBuffer(next, gen, stream);
-        } finally {
-          if (gen == _gen) startBuffering = false;
-        }
         if (_released || gen != _gen) {
           unawaited(disposeVideoNow(next));
           deleteBiliManifest(stream.manifestPath);
@@ -1245,7 +1196,6 @@ class VideoSession extends ChangeNotifier {
         'resolve: ${resolveMs}ms, cost: ${sw.elapsedMilliseconds}ms, err: $e',
       );
       starting = false;
-      startBuffering = false;
       switching = false;
       if (_released) return;
       if (controller == null || surfaceFailure) {
@@ -1331,7 +1281,12 @@ class VideoSession extends ChangeNotifier {
   void seekBy(Duration delta) {
     final c = controller;
     if (c == null || !c.value.isInitialized) return;
-    final target = c.value.position + delta;
+    seekTo(c.value.position + delta);
+  }
+
+  void seekTo(Duration target) {
+    final c = controller;
+    if (c == null || !c.value.isInitialized) return;
     final clamped = target < Duration.zero
         ? Duration.zero
         : (target > c.value.duration ? c.value.duration : target);
@@ -2178,7 +2133,6 @@ class _VideoBlockState extends State<VideoBlock>
       _autoRetryTimer = null;
       if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
       if (_session.starting ||
-          _session.startBuffering ||
           _session.preloading ||
           _session.switching) {
         return;
@@ -2236,11 +2190,10 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_session.starting ||
-        _session.startBuffering ||
         _session.preloading ||
         _session.switching) {
       _skipAutoplay(
-        '在途: starting=${_session.starting}, buffer=${_session.startBuffering}, '
+        '在途: starting=${_session.starting}, '
         'preloading=${_session.preloading}, switching=${_session.switching}',
       );
       return;
@@ -2731,6 +2684,7 @@ class _VideoBlockState extends State<VideoBlock>
                       height: height,
                       child: VideoSpeedSurface(
                         session: _session,
+                        scrubEnabled: !widget.carouselLinked,
                         onTap: _onSurfaceTap,
                         onDoubleTap: _touchUi
                             ? _openLandscape
@@ -2755,9 +2709,7 @@ class _VideoBlockState extends State<VideoBlock>
                         (!c.value.hasError || _session.starting) &&
                         posterUrl.isNotEmpty)
                       posterLayer(),
-                    if (c.value.isBuffering ||
-                        _session.switching ||
-                        (_session.startBuffering && !c.value.isPlaying))
+                    if (c.value.isBuffering || _session.switching)
                       const IgnorePointer(
                         child: SizedBox(
                           width: 28,
@@ -2770,8 +2722,7 @@ class _VideoBlockState extends State<VideoBlock>
                       ),
                     if (!_session.displayPlaying &&
                         !c.value.isBuffering &&
-                        !_session.switching &&
-                        !_session.startBuffering)
+                        !_session.switching)
                       MouseRegion(
                         cursor: SystemMouseCursors.click,
                         child: GestureDetector(
@@ -3414,9 +3365,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                 ),
               ),
               if (c != null &&
-                  (c.value.isBuffering ||
-                      _session.switching ||
-                      (_session.startBuffering && !c.value.isPlaying)))
+                  (c.value.isBuffering || _session.switching))
                 const Center(
                   child: SizedBox(
                     width: 28,
@@ -3431,8 +3380,7 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                   c.value.isInitialized &&
                   !_session.displayPlaying &&
                   !c.value.isBuffering &&
-                  !_session.switching &&
-                  !_session.startBuffering)
+                  !_session.switching)
                 Center(
                   child: MouseRegion(
                     cursor: SystemMouseCursors.click,
@@ -3789,9 +3737,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                         ),
                       ),
                       if (c != null &&
-                          (c.value.isBuffering ||
-                              _session.switching ||
-                              (_session.startBuffering && !c.value.isPlaying)))
+                          (c.value.isBuffering || _session.switching))
                         const Center(
                           child: SizedBox(
                             width: 28,
@@ -3806,8 +3752,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           c.value.isInitialized &&
                           !_session.displayPlaying &&
                           !c.value.isBuffering &&
-                          !_session.switching &&
-                          !_session.startBuffering)
+                          !_session.switching)
                         Center(
                           child: MouseRegion(
                             cursor: SystemMouseCursors.click,
@@ -3967,6 +3912,7 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
 class VideoSpeedSurface extends StatefulWidget {
   final VideoSession session;
   final Widget child;
+  final bool scrubEnabled;
   final VoidCallback onTap;
   final VoidCallback? onDoubleTap;
   final VoidCallback? onDoubleTapUndo;
@@ -3979,6 +3925,7 @@ class VideoSpeedSurface extends StatefulWidget {
     required this.session,
     required this.child,
     required this.onTap,
+    this.scrubEnabled = true,
     this.onDoubleTap,
     this.onDoubleTapUndo,
     this.onMenu,
@@ -3994,6 +3941,8 @@ class VideoSpeedSurface extends StatefulWidget {
   static const doubleTapWindow = Duration(milliseconds: 300);
   static const doubleTapSlop = 100.0;
   static const centerSingleZone = 112.0;
+  static const scrubWindow = Duration(seconds: 90);
+  static const scrubSeekGap = Duration(milliseconds: 100);
 
   @override
   State<VideoSpeedSurface> createState() => _VideoSpeedSurfaceState();
@@ -4004,6 +3953,54 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
   bool _fast = false;
   DateTime? _lastTapAt;
   Offset? _lastTapPos;
+  Duration? _scrubTarget;
+  DateTime? _lastScrubSeekAt;
+
+  void _scrubStart(DragStartDetails d) {
+    final c = widget.session.controller;
+    if (c == null || !c.value.isInitialized) return;
+    widget.onInteract?.call();
+    setState(() => _scrubTarget = c.value.position);
+  }
+
+  void _scrubUpdate(DragUpdateDetails d) {
+    final target = _scrubTarget;
+    final c = widget.session.controller;
+    if (target == null || c == null || !c.value.isInitialized) return;
+    final box = context.findRenderObject();
+    final width = box is RenderBox && box.hasSize ? box.size.width : 0.0;
+    if (width <= 0) return;
+    final duration = widget.session.progressDuration;
+    final windowMs = math.min(
+      VideoSpeedSurface.scrubWindow.inMilliseconds,
+      duration.inMilliseconds,
+    );
+    if (windowMs <= 0) return;
+    final deltaMs = (d.delta.dx / width * windowMs).round();
+    final next = Duration(
+      milliseconds: (target.inMilliseconds + deltaMs).clamp(
+        0,
+        duration.inMilliseconds,
+      ),
+    );
+    setState(() => _scrubTarget = next);
+    final now = clock.now();
+    final lastAt = _lastScrubSeekAt;
+    if (lastAt == null ||
+        now.difference(lastAt) >= VideoSpeedSurface.scrubSeekGap) {
+      _lastScrubSeekAt = now;
+      widget.session.seekTo(next);
+    }
+  }
+
+  void _scrubEnd() {
+    final target = _scrubTarget;
+    if (target == null) return;
+    _scrubTarget = null;
+    _lastScrubSeekAt = null;
+    widget.session.seekTo(target);
+    if (mounted) setState(() {});
+  }
 
   void _onTapUp(TapUpDetails d) {
     final box = context.findRenderObject();
@@ -4089,6 +4086,11 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
   }
 
   String? get _badge {
+    final scrub = _scrubTarget;
+    if (scrub != null) {
+      return '${_fmtVideoTime(scrub)} / '
+          '${_fmtVideoTime(widget.session.progressDuration)}';
+    }
     if (_rewind != null) return '快退 ×10';
     if (_fast) return '2 倍速播放';
     return null;
@@ -4104,6 +4106,10 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
       onLongPressStart: _start,
       onLongPressEnd: (_) => _stop(),
       onLongPressCancel: _stop,
+      onHorizontalDragStart: widget.scrubEnabled ? _scrubStart : null,
+      onHorizontalDragUpdate: widget.scrubEnabled ? _scrubUpdate : null,
+      onHorizontalDragEnd: widget.scrubEnabled ? (_) => _scrubEnd() : null,
+      onHorizontalDragCancel: widget.scrubEnabled ? _scrubEnd : null,
       child: Stack(
         alignment: Alignment.center,
         children: [

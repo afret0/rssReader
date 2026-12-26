@@ -136,9 +136,83 @@ class _HomeShellState extends State<HomeShell> {
             ),
           )
           .then((_) {
-            if (mounted) _globalFocus.requestFocus();
+            if (!mounted) return;
+            _globalFocus.requestFocus();
+            unawaited(_revealNextUnreadAfterReader());
           });
     }
+  }
+
+  Future<void> _revealNextUnreadAfterReader() async {
+    final id = store.selectedArticleId;
+    if (id == null) return;
+    final idx = store.items.indexWhere((e) => e.article.id == id);
+    if (idx < 0) {
+      debugPrint(
+          'skip, 竖版返回列表定位无当前文, id: $id, items: ${store.items.length}');
+      return;
+    }
+    var target = -1;
+    for (var i = idx + 1; i < store.items.length; i++) {
+      if (!store.items[i].article.isRead) {
+        target = i;
+        break;
+      }
+    }
+    if (target < 0) {
+      debugPrint(
+          'skip, 竖版返回列表其后无未读, id: $id, idx: $idx, items: ${store.items.length}');
+      return;
+    }
+    final nextId = store.items[target].article.id;
+    store.selectArticle(nextId);
+    await _nextListFrame();
+    for (var attempt = 0; attempt < 60; attempt++) {
+      if (!mounted || !_listScroll.hasClients) return;
+      final card = _listCardContext(nextId);
+      if (card != null) {
+        if (!card.mounted) return;
+        await Scrollable.ensureVisible(card, alignment: 0.1);
+        return;
+      }
+      final pos = _listScroll.position;
+      if (pos.pixels >= pos.maxScrollExtent) break;
+      _listScroll.jumpTo(
+        (pos.pixels + pos.viewportDimension).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        ),
+      );
+      await _nextListFrame();
+    }
+    debugPrint('skip, 竖版返回列表未找到目标行, id: $nextId, index: $target');
+  }
+
+  BuildContext? _listCardContext(String id) {
+    if (!_listScroll.hasClients) return null;
+    final root = _listScroll.position.context.notificationContext;
+    if (root == null) return null;
+    BuildContext? found;
+    void visit(Element element) {
+      if (found != null) return;
+      if (element.widget.key == ValueKey(id)) {
+        found = element;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    (root as Element).visitChildren(visit);
+    return found;
+  }
+
+  Future<void> _nextListFrame() {
+    final completer = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!completer.isCompleted) completer.complete();
+    });
+    WidgetsBinding.instance.scheduleFrame();
+    return completer.future;
   }
 
   KeyEventResult _onHomeKey(FocusNode node, KeyEvent event) {

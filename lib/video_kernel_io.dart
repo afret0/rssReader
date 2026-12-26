@@ -143,21 +143,6 @@ Future<bool> platformVideoActualPlaying(
   return controller.value.isPlaying;
 }
 
-Future<double> platformVideoCacheSpeed(VideoPlayerController controller) async {
-  if (Platform.isMacOS || Platform.isAndroid) {
-    final platform = _mediaKitPlayer(controller)?.platform;
-    if (platform is NativePlayer) {
-      try {
-        final v = await platform.getProperty('cache-speed');
-        return double.tryParse(v) ?? 0;
-      } catch (_) {
-        return 0;
-      }
-    }
-  }
-  return 0;
-}
-
 Future<double> platformVideoBufferedSeconds(
   VideoPlayerController controller,
 ) async {

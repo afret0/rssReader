@@ -112,6 +112,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         }
       });
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _maybeExtend(_index);
+    });
   }
 
   @override
@@ -153,8 +156,9 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
         kept.add(item);
       }
     }
-    if (!store.hasMore && !_noMore) {
-      _noMore = true;
+    final noMore = !store.hasMore;
+    if (noMore != _noMore) {
+      _noMore = noMore;
       changed = true;
     }
     if (kept.length != _items.length) {
@@ -201,6 +205,13 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       unawaited(_syncDroppedReadState());
     }
     if (changed && mounted) setState(() {});
+    if (mounted &&
+        !_extending &&
+        _items.isNotEmpty &&
+        _index >= _items.length - 3 &&
+        (!_noMore || store.items.length > _seenIds.length)) {
+      unawaited(_extend());
+    }
   }
 
   Future<void> _syncDroppedReadState() async {
@@ -247,28 +258,38 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
       _pageScrolls.putIfAbsent(id, () => ScrollController());
 
   Future<void> _extend() async {
-    if (_extending || _noMore || _items.isEmpty) return;
+    if (_extending || _items.isEmpty) return;
     _extending = true;
-    final before = _items.length;
     try {
-      await store.loadMore();
-      if (!mounted) return;
-      final known = {..._seenIds};
-      final liveFeeds = {for (final f in store.feeds) f.id};
-      final added = <ArticleWithFeed>[];
-      for (final item in store.items) {
-        if (!liveFeeds.contains(item.feed.id)) continue;
-        if (known.add(item.article.id)) added.add(item);
+      while (mounted) {
+        final storeBefore = store.items.length;
+        if (store.hasMore) {
+          await store.loadMore();
+          if (!mounted) return;
+        }
+        final known = {..._seenIds};
+        final liveFeeds = {for (final f in store.feeds) f.id};
+        final added = <ArticleWithFeed>[];
+        for (final item in store.items) {
+          if (!liveFeeds.contains(item.feed.id)) continue;
+          if (known.add(item.article.id)) added.add(item);
+        }
+        if (added.isNotEmpty) {
+          setState(() {
+            _items.addAll(added);
+            _seenIds.addAll(known);
+          });
+        }
+        final wasNoMore = _noMore;
+        _noMore = !store.hasMore;
+        if (_noMore != wasNoMore && added.isEmpty && mounted) setState(() {});
+        if (_noMore || _index < _items.length - 3) break;
+        if (store.items.length == storeBefore && added.isEmpty) {
+          debugPrint(
+              'skip, 竖版补页无进展, hasMore: ${store.hasMore}, loadingPage: ${store.loadingPage}, store: ${store.items.length}, snapshot: ${_items.length}');
+          break;
+        }
       }
-      if (added.isNotEmpty) {
-        setState(() {
-          _items.addAll(added);
-          _seenIds.addAll(known);
-        });
-      }
-      final wasNoMore = _noMore;
-      if (!store.hasMore || _items.length == before) _noMore = true;
-      if (_noMore != wasNoMore && mounted && added.isEmpty) setState(() {});
     } finally {
       _extending = false;
     }
@@ -321,7 +342,11 @@ class _VerticalReaderPageState extends State<VerticalReaderPage> {
     _wheelEdgeAccum = 0;
     _wheelAccumSign = 0;
     final target = _index + delta;
-    if (target < 0 || target >= _items.length || !_page.hasClients) return;
+    if (target >= _items.length) {
+      if (!_noMore) unawaited(_extend());
+      return;
+    }
+    if (target < 0 || !_page.hasClients) return;
     unawaited(_snapTo(target, protect: true));
   }
 
