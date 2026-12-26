@@ -1180,6 +1180,7 @@ class VideoSession extends ChangeNotifier {
         if (!next.value.isPlaying && displayPlaying) {
           if (playbackAllowed?.call() ?? true) {
             await playVideoNow(next);
+            await seekVideoNow(next, startAt);
           } else {
             autoPaused = true;
             notifyListeners();
@@ -1835,7 +1836,7 @@ class _VideoBlockState extends State<VideoBlock>
     if (c == null || !c.value.isInitialized || _session.hasError) return;
     final claimed = _activeInlineController;
     if (claimed != null && !identical(claimed, c)) return;
-    final sig = '${identityHashCode(c)}|${_session.displayPlaying}';
+    final sig = '${identityHashCode(c)}';
     if (sig == _warmSig) return;
     _warmSig = sig;
     unawaited(videoWindowHost.warm(_session));

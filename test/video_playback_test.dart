@@ -3505,6 +3505,34 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('boot seeks to the start position so the initial precise seek cannot hang', (
+      tester,
+    ) async {
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      expect(fakePlatform.seeks, contains((1, Duration.zero)));
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
+    testWidgets('pause/play toggles do not re-prime the fullscreen child', (
+      tester,
+    ) async {
+      videoWindowPrewarmEnabled = true;
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      final transport = _FakeVideoWindowTransport.current!;
+      await _sendVideoWindowMessage('primed', {});
+      await tester.pump();
+      final primesAfterBoot = transport.replaced.length;
+      await tester.tap(find.byIcon(Icons.pause).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byIcon(Icons.play_arrow).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(transport.replaced.length, primesAfterBoot);
+      videoWindowHost.reset();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('paused hot fullscreen shows immediately at the exact position', (
       tester,
     ) async {
@@ -8960,6 +8988,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.loopCalls, contains((1, false)));
+      fakePlatform.seeks.clear();
       fakePlatform.complete(1);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
@@ -8998,6 +9027,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(fakePlatform.loopCalls, contains((1, false)));
+      fakePlatform.seeks.clear();
       fakePlatform.complete(1);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
