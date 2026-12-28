@@ -97,10 +97,10 @@ class ArticleWithFeed {
 }
 
 const int articlePageLength = 200;
-const int retentionDays = 90;
-const int starRetentionDefaultDays = 7;
+const int retentionDays = 180;
+const int starRetentionDefaultDays = 180;
 const int starRetentionMinDays = 1;
-const int starRetentionMaxDays = 90;
+const int starRetentionMaxDays = 180;
 
 @DriftDatabase(tables: [Feeds, Articles, History, Settings])
 class AppDb extends _$AppDb {

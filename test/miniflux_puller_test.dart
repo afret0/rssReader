@@ -351,8 +351,10 @@ void main() {
       changedAtMs: now - 90000,
     );
     await puller.pull(client);
-    await db.setStarred('mf-$old', true, now - 7 * dayMs - 1000);
-    await db.setStarred('mf-$edge', true, now - 7 * dayMs + 60000);
+    await db.setStarred(
+        'mf-$old', true, now - starRetentionDefaultDays * dayMs - 1000);
+    await db.setStarred(
+        'mf-$edge', true, now - starRetentionDefaultDays * dayMs + 60000);
 
     server.requests.clear();
     await puller.pull(client);
@@ -392,7 +394,8 @@ void main() {
     final fid = server.addFeed(url: 'https://e.com/f');
     final eid = server.addEntry(feedId: fid, starred: true);
     await puller.pull(client);
-    await db.setStarred('mf-$eid', true, now - 30 * 24 * 3600 * 1000);
+    await db.setStarred(
+        'mf-$eid', true, now - (starRetentionDefaultDays + 1) * 24 * 3600 * 1000);
     server.failStatus = 500;
     server.failPathPrefix = '/v1/entries';
 

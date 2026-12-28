@@ -91,7 +91,7 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 - Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
 - **`MEDIA_PROXY_MODE=all`（2026-12-07 起）**：所有图片（http+https）在 API 读取时改写成 proxy URL，配合 nginx 磁盘缓存实现「云端抓一次、多端秒开」。改 mode 或密钥后旧文不会自动重拉，需抬 changed_at（本次执行 `UPDATE entries SET changed_at=now() WHERE created_at > now() - interval '90 days' AND content ~ '<img'`，2573 篇，与 App 本地 90 天保留窗对齐）。
-- **文章最长保存 180 天（2026-12-09 拍板）**：`CLEANUP_ARCHIVE_READ_DAYS="180"` + `CLEANUP_ARCHIVE_UNREAD_DAYS="180"` 显式配置（此前无显式配置走 Miniflux 默认：已读 60 天删、未读 180 天删；现统一已读未读都 180 天）。清理语义（2.3.6 源码 `storage.ArchiveEntries` 核实）：按 `status + created_at < now() - interval` 删，判据是**服务器入库时间**（=App 侧 fetchedAt 计时起点，非发布时间）；**starred（收藏中）与已分享条目豁免不删**；删除记 tombstone 不会被重新抓回；每 24h 一轮（`CLEANUP_FREQUENCY_HOURS` 默认）、每轮每状态最多 10000 行（`CLEANUP_ARCHIVE_BATCH_SIZE` 默认）。App 本地缓存仍按 90 天独立清理不变，服务器 180 天是权威保留上限。改配置后 `docker compose up -d miniflux` 重建容器生效（备份 `compose.yaml.bak-20261209`）。
+- **文章最长保存 180 天（2026-12-09 拍板）**：`CLEANUP_ARCHIVE_READ_DAYS="180"` + `CLEANUP_ARCHIVE_UNREAD_DAYS="180"` 显式配置（此前无显式配置走 Miniflux 默认：已读 60 天删、未读 180 天删；现统一已读未读都 180 天）。清理语义（2.3.6 源码 `storage.ArchiveEntries` 核实）：按 `status + created_at < now() - interval` 删，判据是**服务器入库时间**（=App 侧 fetchedAt 计时起点，非发布时间）；**starred（收藏中）与已分享条目豁免不删**；删除记 tombstone 不会被重新抓回；每 24h 一轮（`CLEANUP_FREQUENCY_HOURS` 默认）、每轮每状态最多 10000 行（`CLEANUP_ARCHIVE_BATCH_SIZE` 默认）。App 本地缓存自 2026-12-28 起同为 180 天（原 90 天），服务器 180 天是权威保留上限。改配置后 `docker compose up -d miniflux` 重建容器生效（备份 `compose.yaml.bak-20261209`）。
 
 ## 轮询调度与风控（2026-12-24，用户拍板：自适应轮询 + 打散相位 + 降并发 + 多账号 Cookie 轮换，冷门源延迟上限 24h）
 
@@ -390,7 +390,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 - **订阅管理**（设置 → 订阅管理 → 打开管理页）：整表展示服务器全部订阅（`GET /v1/feeds` 上游无分页、全量返回，是既有分页契约的例外）；编辑（含 URL）/删除/添加都直接写服务器（PUT/DELETE/POST），对所有设备生效；抓取失败的源带红色徽标（失败次数 + 最近错误）。分组 = Miniflux 分类 1:1，重命名分组写服务器分类。侧栏「编辑订阅」弹窗 URL 仍只读。
 - 已读/全部已读即时推服务器（单条 `PUT /v1/entries`、按源/分类/用户 `mark-all-as-read`）；离线时进本地队列，下次联网按序补推。
 - OPML 导入导出走服务器（`POST /v1/import`（重复 URL 自动跳过）/ `GET /v1/export`），不再需要 `127.0.0.1:1200` → 公网前缀替换。
-- 本地文章缓存仍按入库时间（服务器 created_at）保留 90 天，未读也删，只影响本地、不动服务器。
+- 本地文章缓存按入库时间（服务器 created_at）保留 180 天（2026-12-28 起，原 90 天，与服务器保存窗一致），未读也删，只影响本地、不动服务器。
 - 升级 1.0.6 时本地旧直抓文章库整体清空（保留外观等 settings），首次配置后从服务器重建镜像。
 
 **RSSHub 对 App 不再需要直接可达**（App 只连 Miniflux 18080）；下文 frp 暴露 11200 的配置保留给其它直抓客户端用。
@@ -516,7 +516,7 @@ systemctl daemon-reload && systemctl restart docker && systemctl enable --now cr
 
 4. `/opt/rss/restore_config.sh /root/rss_restore`：compose up → 等 Miniflux migration 建表（120s 轮询）→ 导入三表 → 重放作者兜底触发器 SQL → 重启 miniflux → 恢复 crontab → 打印 users/categories/feeds 行数核对。**SQL 带 TRUNCATE CASCADE：在原机器上跑会清空文章与已读**，只用于新机迁移或灾难恢复。
 5. 镜像：经 Clash 拉大镜像卡死时按「出网与 Docker 的坑」在 mac `docker save | ssh docker load`（chromium-bundled RSSHub 必用此法）；其余 miniflux/nginx/postgres/redis/python:3-alpine 同理。
-6. 恢复后订阅/分组/每源 crawler/用户设置全回来；文章靠服务器自适应轮询重新积累（旧文章/已读/收藏不在备份内，口径接受丢失）；设备本地 90 天缓存不受影响。
+6. 恢复后订阅/分组/每源 crawler/用户设置全回来；文章靠服务器自适应轮询重新积累（旧文章/已读/收藏不在备份内，口径接受丢失）；设备本地 180 天缓存不受影响。
 
 ### 坑与演练（2026-12-07 实测）
 
