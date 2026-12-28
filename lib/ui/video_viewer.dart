@@ -641,6 +641,7 @@ class VideoSession extends ChangeNotifier {
           if (!_released &&
               gen == _rebufferGen &&
               identical(controller, c) &&
+              displayPlaying &&
               !atEof) {
             await playVideoNow(c);
             debugPrint(

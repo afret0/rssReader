@@ -9288,6 +9288,66 @@ void main() {
       await _teardownVideo(tester, store, fakePlatform);
     });
 
+    testWidgets('pausing during a rebuffer resume never restarts playback', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      fakePlatform.duration = const Duration(seconds: 20);
+      VideoPlayerPlatform.instance = fakePlatform;
+      final probeEntered = Completer<void>();
+      final probeGate = Completer<void>();
+      videoBufferedOverride = (_) async {
+        if (!probeEntered.isCompleted) probeEntered.complete();
+        await probeGate.future;
+        return 5.0;
+      };
+      addTearDown(() {
+        videoBufferedOverride = null;
+        if (!probeGate.isCompleted) probeGate.complete();
+      });
+      final store = await seedStore(
+        MockClient((req) async => http.Response.bytes(
+          [0, 0],
+          206,
+          headers: {'content-range': 'bytes 0-1/4000000'},
+        )),
+        '<video controls><source src="https://www.douyin.com/aweme/v1/play/?video_id=a"></source></video>',
+        'https://www.douyin.com/video/111',
+      );
+      store.setVideoAutoplay(true).ignore();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.buffering(1, true);
+      await tester.pump();
+      expect(probeEntered.isCompleted, isTrue);
+      await tester.tap(find.byType(VideoSpeedSurface).first);
+      await tester.pump();
+      final playsBefore = fakePlatform.playedIds.length;
+      probeGate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(
+        fakePlatform.playedIds.length,
+        playsBefore,
+        reason: 'a user pause during a rebuffer probe must not be overridden by the resume',
+      );
+      fakePlatform.buffering(1, false);
+      await tester.pump();
+      await _teardownVideo(tester, store, fakePlatform);
+    });
+
     testWidgets('late pause echo is healed by the intent watchdog', (
       tester,
     ) async {
