@@ -482,7 +482,15 @@ scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_conf
 - **WSL 时钟看门狗（2026-12-30 用户批准加装）**：thunderbot 宿主睡眠/重启后 WSL 系统钟会漂移（实测 12-30 快 4.5h，Windows 宿主正确；症状 = sync.log 的「04:10」实际发生在前一天深夜、配置包时间戳与 cron 名义时刻错位）。**真时间源 = `/sys/class/rtc/rtc0/{date,time}`（WSL 虚拟 RTC 跟随宿主，UTC，实测与宿主 epoch 一致）**，不要用 `hwclock`（该 unit masked，且 -s 曾把钟又推错）。机制 = `/opt/time_align/wsl_time_align.sh` 由 `/root/.bashrc` 交互 shell 顺带触发（cron 的 ssh 会话每天也会走一次 bashrc；零定时器零常驻），脚本自带 60s 节流（`/run/wsl_time_align.last`，重启自清）+ >2s 偏差才 `date -s` 回拨，修复记 `/opt/time_align/align.log`。大回拨会掐断当次 SSH 会话属预期；手动修 = 跑一次该脚本。
 - **同步语义与 RPO**：updates 由 CI/家里 cron 自动补传；rssReader_history 设备离线超窗基线重建；**onenote/img 无自愈**——ECS 突然消失最多丢自上次同步后的写入（每天一次 = ≤24h，用户拍板）；计划内切换趁 ECS 还活着手动补一轮 `sync_webdav.sh`，差距收到秒级。数据 rsync 带 `--delete` 镜像语义：生产 prune（updates 只留 3 版）副本跟着删，副本体积回落属正常。
 
-**ECS 切换 runbook（哪天 ECS 没了/要迁，切到 thunderbot）**：
+### beijing-light 热待命（2026-12-30 用户拍板：webdav 架构与 test-ecs 一致——dufs+数据跑公网机、thunderbot 只做温备；先建好同步好待命，切换日用户自己拨 DNS；新域名一律 afreto.top，webdav 用 `webdav.afreto.top`）
+
+- **机器**：阿里云北京轻量 `beijing-light.afreto.top` = **39.106.190.101**（2c/1.6G/40G，Debian12+Docker）。**坑：机上跑着 v2raya，`curl ifconfig.me` 回的是代理出口 IP（8.222.86.225），不是本机公网 IP**——查真实 IP 用 `dig beijing-light.afreto.top @223.5.5.5`；Mac/ECS/thunderbot 三端都有 Host 嗅探型透明代理，**带 Host 头的"IP 直连探针"会被劫持路由到别的机器**，外网验证一律走真实域名 https。
+- **已就位（2026-12-30 全链路实测）**：`/data/webdav` 全量数据（首拉 2.3G 86s）；`webdav` 容器 = ECS 同款 dufs 镜像+同鉴权规则（host 网络 `-b 127.0.0.1:5000`，仅 Caddy 可达；匿名读 200/PUT 401/onenote 401 已验）；`caddy` 容器 host 网络（**免疫 ECS 那个 v2raya ip_forward 陷阱**，站点 `webdav.afreto.top → 127.0.0.1:5000` + `beijing-light.afreto.top/standby_health` 健康站）；frps systemd 服务（同 token，7000 空闲待命，thunderbot 实测 7000/443/22 全通、ssh 免密 ok）。https 已验：beijing-light 健康站 Let's Encrypt 签证成功+外网 200（=80/443 放行+afreto.top 备案通过）；`webdav.afreto.top` 证书待 DNS 指过来自动签（Caddy 自动重试，切换日若退避太长 `docker restart caddy` 立即触发）。
+- **每日保鲜**：beijing cron **04:40**（我定，错开 thunderbot 04:10）`/opt/webdav_standby/sync_webdav.sh`——thunderbot 同款脚本三处差异：数据落 `/data/webdav`（与 ECS 生产同路径）、JSON 解析用原生 python3、**启动参数无变化不重建容器**（`dufs_args.last` 比对，避免切主后每日 5 秒中断）；rc=24 容忍口径同 thunderbot。免密 = beijing id_rsa 公钥已加 ECS authorized_keys（注释 `beijing-webdav-standby`），ssh 需 `-o HostKeyAlias=test-ecs.kekeyuyin.com`。
+- **切换日（用户拨 DNS，其余按序）**：① ECS 还活着就 beijing 手动补一轮 `sync_webdav.sh`；② **停 beijing 的 04:40 cron**（防 ECS 复活后旧数据 `--delete` 反向覆盖新主）；③ DNS：`webdav.afreto.top` 现 CNAME→test-ecs，改指 39.106.190.101（TTL 34s 秒级生效；ECS Caddy 已有同域名站点，域名本身不用新建）；④ thunderbot 温备 cron 的源改 beijing（sync_webdav.sh 的 ECS 变量与 HostKeyAlias）；⑤ 要 Miniflux/frp 链路则 thunderbot frpc `serverAddr` 改 39.106.190.101 + `frpc-route.sh`/update_mirror 硬编码 IP 同步改；⑥ App/CI 里仍写 `webdav.kekeyuyin.com` 的端点换成 `webdav.afreto.top`（ECS 死了旧域名即死，历史 markdown 图链需批量替换域名）。
+- 轻量防火墙默认已放行 22/80/443（实测），**7000 也实测通**；如后续端口不通去控制台「防火墙」页放行，机器内 iptables 全 ACCEPT 不代表外面进得来。
+
+**ECS 切换 runbook（哪天 ECS 没了/要迁，切到 thunderbot）**（应急兜底形态；有 beijing-light 热待命时优先走上面的切换日流程）：
 
 1. 趁 ECS 还活着，thunderbot 手动跑一轮 `sync_webdav.sh` 收掉最后差距。
 2. 新公网机装 frps（`config_latest/etc/frp/` 的 frps.toml + unit，**同 token**）+ caddy:2（Caddyfile 在 `config_latest/opt/couchdb/`，**webdav upstream 改 `127.0.0.1:15000`**；要保 Miniflux 入口再加 `域名:18080` 站点反代 `127.0.0.1:18080`）。
