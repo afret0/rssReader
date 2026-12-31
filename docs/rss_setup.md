@@ -506,6 +506,20 @@ scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_conf
 - **客户端待改（旧 kekeyuyin 端点随 ECS webdav 停服已失效）**：各 App 仓库 CI secrets 的 webdav URL→`https://webdav.afreto.top`（uploader 密码不变，在 beijing `/opt/webdav_uploader.pass`）；App 内硬编码更新镜像地址要发版（GitHub releases 兜底仍可用）；PicGo 图床端点、onenote/rssReader_history 同步设置、GaDou web 地址→`gadou.afreto.top`（DNS 生效后）；RustDesk 客户端中继→`rustdesk.afreto.top`（key 不变）。
 - **观察项**：ECS dufs 曾两周涨到 1.8G（zip 下载缓冲），beijing dufs 切主后同样暴露在此风险下——内存吃紧再议加 limit（需用户点头）。
 
+#### 443 端口收敛（2026-12-31，用户指令「thunderbot 用域名区分、由 443 Caddy 代理，不想开那么多端口」；拍板：frp 控制 7000 先不动、SSH 走 22 跳板关 2222、RSSHub 用 `rsshub.afreto.top`）
+
+- **架构**：thunderbot 的 HTTP 隧道不再各自占公网端口，统一收进 beijing Caddy 的 443，按域名分流（frp 隧道端口仍在 beijing 本机监听，只是防火墙不再对外放行）：
+  - `wall.afreto.top` → `127.0.0.1:18080`（Miniflux，frp 隧道 `rss-miniflux-8080`）。**已签发证书 + 外网 https 200 + cookie_health `ok=6 problem=0` 实测通**。
+  - `rsshub.afreto.top` → `127.0.0.1:11200`（RSSHub，frp 隧道 `rss-rsshub-1200`）。**Caddyfile 站点已加，证书待用户拨 DNS（CNAME→beijing-light）后自动签**。Miniflux 抓 RSSHub 走 `http://127.0.0.1:1200`（thunderbot 本机），不依赖此域名/防火墙。
+  - webdav-probe `15000`：仅温备校验内部用（beijing 本机 `curl 127.0.0.1:15000`），**无需域名、防火墙可直接关**。
+  - **SSH 2222 改跳板**：Mac `~/.ssh/config` 加 `Host beijing-light`（root@39.106.190.101:22）+ `Host thunderbot`（HostName 127.0.0.1、Port 2222、**ProxyJump beijing-light**、HostKeyAlias thunderbot、accept-new）。`ssh thunderbot` 经 beijing:22 跳到本机 2222 隧道，**公网 2222 可关**。已实测 `ssh thunderbot` 通。
+  - **frp 控制 7000 保留**（非 HTTP，Caddy 代理不了；用户拍板先不动 frps/frpc，收敛靠防火墙）。
+- **Caddyfile 关键修复（`/opt/caddy/Caddyfile`，备份 `.bak-443-20261231`）**：顶部加全局块 `{ cert_issuer acme { disable_http_challenge } }`——**只用 tls-alpn-01、单签发者**。原因：Caddy 默认 LE+ZeroSSL 多签发者 + http-01 多视角二次校验，在本机反复报 `During secondary validation: tls internal error` / `no active ACME challenge`（http-01 挑战被提前 CleanUp，tls-alpn 视角到达时已无挑战）。改单签发者 tls-alpn 后 wall 一次签发成功（webdav/img-svc/beijing-light 早先也是 tls-alpn 签的，证明此路在本机可用）。
+- **thunderbot 三处改**（备份 `.bak-443-*`）：`/opt/rss/cookie_health.py` PUBLIC_BASE、`/opt/rss/fulltext_fallback.py` PROXY_BASE、`/opt/rss/compose.yaml` Miniflux `BASE_URL` 全改 `https://wall.afreto.top`，`docker compose up -d miniflux` 重建。
+- **防火墙目标态（beijing 轻量控制台「防火墙」页）**：公网只留 **TCP 22（限源 IP）/80/443/7000/9010-9014 + UDP 9011**（UDP 443 可选，HTTP/3）。**RustDesk 必须 TCP 9010-9014 全放**——用户当前规则只有 UDP 9011、缺 TCP，实测中继 9012 外网被挡（经 thunderbot 直连路由验证）。wall https 确认后**删 18080**；rsshub https 确认后**删 11200**；**15000/2222 现在就可删**（内部/跳板）。2017（v2raya UI）限源或关。坑：**ECS→beijing 走阿里云内网路由，绕过轻量防火墙**，ECS 探针验不出外网可达性；Mac `nc -z` 被 Clash fake-IP（198.18.x）本地接受也不可信；**thunderbot 的 frpc-route.sh 直连路由（39.106.190.101/32 走物理网关）才是干净外网视角**。
+- **客户端待改**：RSS App 的 Miniflux 服务器地址 `wall.afreto.top:18080` → **`https://wall.afreto.top`**（换地址会清本地镜像重拉，服务器数据无损）；直抓 RSSHub 的客户端 feed 前缀 → **`https://rsshub.afreto.top`**（DNS 生效后）。
+- **教训（别再犯）**：① **LE 限流 = 每域名每小时 5 次失败授权**，反复重试会烧满、`retry-after` 到了仍 429，Caddy 退避 60→120s 越拉越长——**别 hammer**；限流窗口过后 `docker restart caddy` 重置退避立即重签（`reload` 若 config unchanged 不触发）。② **AF_PACKET 原始 IPv4 抓 UDP 端口在字节 34:38**（Ethernet 14 + IPv4 20），不是 38:42（那是 UDP 长度+校验和）——曾因偏移写错误判「UDP 没到」让用户白开防火墙。③ beijing/ECS root shell 都是 zsh，`echo ==` 触发 equals expansion，远端多步一律 `ssh ... 'bash -s' <<'EOF'`，嵌套 ssh 加 `-n`。
+
 **ECS 切换 runbook（哪天 ECS 没了/要迁，切到 thunderbot）**（应急兜底形态；有 beijing-light 热待命时优先走上面的切换日流程）：
 
 1. 趁 ECS 还活着，thunderbot 手动跑一轮 `sync_webdav.sh` 收掉最后差距。
