@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -670,6 +671,40 @@ void main() {
       bucket.objects['$syncRootDirName/${CredentialSync.objectName}'],
     );
     await db.close();
+  });
+
+  test('sync client: body stall after headers times out instead of hanging',
+      () {
+    fakeAsync((async) {
+      final client = WebDavHistorySyncClient(
+        baseUrl: 'http://127.0.0.1:1/dav',
+        username: 'u',
+        password: 'p',
+        client: MockClient.streaming((req, body) async {
+          return http.StreamedResponse(
+            Stream<List<int>>.fromFuture(
+              Future<List<int>>.delayed(
+                const Duration(seconds: 60),
+                () => utf8.encode(''),
+              ),
+            ),
+            207,
+          );
+        }),
+      );
+      Object? err;
+      var done = false;
+      client.getHead('dev-a').then((_) {
+        done = true;
+      }, onError: (Object e) {
+        err = e;
+      });
+      async.elapse(const Duration(seconds: 31));
+      expect(done, false);
+      expect(err, isA<SyncFeedException>());
+      expect((err as SyncFeedException).message, 'request timeout');
+      client.close();
+    });
   });
 
   test('credential sync rides the history sync cycle', () async {

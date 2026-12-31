@@ -80,7 +80,7 @@ Future<http.Response> _sendRequest(
       ..followRedirects = false;
     if (body != null) request.bodyBytes = body;
     final streamed = await client.send(request).timeout(_requestTimeout);
-    return await http.Response.fromStream(streamed);
+    return await http.Response.fromStream(streamed).timeout(_requestTimeout);
   } on TimeoutException {
     throw SyncFeedException('request timeout');
   } on http.ClientException {
