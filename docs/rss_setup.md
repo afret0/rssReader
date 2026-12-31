@@ -82,11 +82,11 @@ ssh -p 2222 -o HostKeyAlias='[test-ecs.kekeyuyin.com]:2222' root@121.40.66.234
 | feedgen | `python:3-alpine` | 127.0.0.1:8090 | 自制 feed 按需生成（222/238 号源） |
 | qrlogin | `rss-qrlogin:latest`（本地构建 python3.12-slim + playwright chromium + segno） | 127.0.0.1:8091 | 三平台扫码续期（见「扫码续期」节） |
 
-**Miniflux 网页**：`http://121.40.66.234:18080`（ECS frp 转回家）或家里局域网 `http://192.168.31.122:8080`（WSL mirrored，Windows/局域网设备可直达）。账号 `admin`，密码看 `.env`。
+**Miniflux 网页**：`https://rsshub-miniflux.afreto.top`（beijing Caddy 443→frp 转回家；2026-12-31 起，旧 `http://121.40.66.234:18080` 已废）或家里局域网 `http://192.168.31.122:8080`（WSL mirrored，Windows/局域网设备可直达）。账号 `admin`，密码看 `.env`。
 
 关键环境变量（完整见 compose.yaml）：
 
-- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询调度见「轮询调度与风控」节（2026-12-24 起自适应，非固定 60 分钟）；**`BASE_URL=http://121.40.66.234:18080` 必须显式配**（2026-12-06 修）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
+- Miniflux：`HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:1087`（出网走 Clash）；`FETCHER_ALLOW_PRIVATE_NETWORKS=1`（允许抓 127.0.0.1 的 RSSHub，默认拒绝私网）；轮询调度见「轮询调度与风控」节（2026-12-24 起自适应，非固定 60 分钟）；**`BASE_URL=https://rsshub-miniflux.afreto.top` 必须显式配**（2026-12-06 修，2026-12-31 随域名收敛更新）：Miniflux 默认 `MEDIA_PROXY_MODE=http-only` 会把 http 图片（b站图全是 http）在 **API 读取时**改写成 `BASE_URL/proxy/<HMAC>/<base64原址>`，BASE_URL 缺省 `http://localhost` → App 端图片全部指向设备自身而加载失败（895 篇 bilibili 文章踩中）。注意环境变量名是 `BASE_URL` 不是 `ROOT_URL`（源码内部字段才叫 rootURL）；库里存的是原始直链，改 BASE_URL 对全部旧文即时生效，**无需改库内容**；但客户端镜像已存旧 localhost URL 且 changed_at 不变不会重拉，需 `UPDATE entries SET changed_at=now() WHERE content ~ '(src|poster)="http://'` 抬一遍让增量同步重拉。
 - **`MEDIA_PROXY_PRIVATE_KEY` 必须显式配固定值**（2026-12-07 修，「旧文图片老是加载失败」根因）：不配时 Miniflux **每次进程启动随机生成 16 字节签名密钥**（internal/config/parser.go），proxy URL 的 HMAC 用它签——服务器一重启，App 本地缓存的全部旧 proxy URL 签名校验失败回 **403 Access Forbidden**（原图直连 200，图床没问题）；增量同步 changed_at 不变不重拉，旧文永不自愈。修法：`.env` 加固定随机 hex（`openssl rand -hex 32`，凭据只存服务器）+ compose 传 `MEDIA_PROXY_PRIVATE_KEY: ${MEDIA_PROXY_PRIVATE_KEY}`，重启后跑上面同款抬 changed_at 的 SQL 让全部设备重拉（694 篇踩中）。诊断特征：API 现拉同一篇对比 img src，base64 原址相同而 digest 不同 = 密钥换了；修好后重启进程 digest 不变。
 - Miniflux 抓取超时与失败重试（2026-12-06 补，修 47 个 RSSHub 源停摆）：`HTTP_CLIENT_TIMEOUT="60"`（默认 20 秒；RSSHub 冷缓存/b站风控回退 chromium 渲染时单路由实测 37–59s，超 20s Miniflux 即断开报 `context deadline exceeded`，而 RSSHub 侧日志是 200——看着像网络不通实际是超时）；`POLLING_PARSING_ERROR_LIMIT="0"`（默认 3：**连续失败 3 次就把该源踢出轮询**，RSSHub 恢复后也不自愈，管理页红徽标冻结在旧错误；0 = 无限重试，源码语义已核实）。已停摆的源改完配置还要手动刷新一次才回队列（单源 `PUT /v1/feeds/<id>/refresh` 不受 errorLimit 限制，批量循环调用即可；「刷新全部」API 受 errorLimit 限制救不回它们）。
 - RSSHub：`PROXY_URI=http://127.0.0.1:1087`；`CACHE_TYPE=redis` + `REDIS_URL`；**镜像必须用 `chromium-bundled`**（b站 API 被风控 412 时要回退真浏览器渲染，普通版没有浏览器会 503）。
@@ -384,7 +384,7 @@ curl -s -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
 
 **2026-12-06 拍板：App 不再客户端直抓，改为 app ← Miniflux ← RSSHub。** 服务器是唯一权威：订阅、分组、已读状态都在 Miniflux 上，App 只从服务器拉取镜像到本地 SQLite（离线可读、中文搜索走本地 plainLower+instr——服务器 Postgres english 分词对中文无效）。多设备一致性由服务器天然保证，原 S3/WebDAV 云同步已随 1.0.6 撤下。
 
-配置：设置 → 「服务器」卡片，填 Miniflux 地址（frp 公网 `http://121.40.66.234:18080`，家里局域网 `http://192.168.31.122:8080`）与账号密码（`.env` 里的 admin），点「保存并验证」（走 `GET /v1/me` 验通才落库，密码明文存本地 settings 表不上云）。换服务器/账号会清空本地镜像重新拉取。CORS 为 `*`，web 端可直连。
+配置：设置 → 「服务器」卡片，填 Miniflux 地址（公网 **`https://rsshub-miniflux.afreto.top`**，家里局域网 `http://192.168.31.122:8080`）与账号密码（`.env` 里的 admin），点「保存并验证」（走 `GET /v1/me` 验通才落库，密码明文存本地 settings 表不上云）。换服务器/账号会清空本地镜像重新拉取。CORS 为 `*`，web 端可直连。
 
 - **刷新只拉服务器最新**（`GET /v1/entries?order=changed_at&direction=asc&changed_after=<游标>`，100/页增量），不触发服务器抓取；服务器自适应轮询（热门源约 1h、冷源最长 24h）。启动 + 手动 + 每 30 分钟。
 - **订阅管理**（设置 → 订阅管理 → 打开管理页）：整表展示服务器全部订阅（`GET /v1/feeds` 上游无分页、全量返回，是既有分页契约的例外）；编辑（含 URL）/删除/添加都直接写服务器（PUT/DELETE/POST），对所有设备生效；抓取失败的源带红色徽标（失败次数 + 最近错误）。分组 = Miniflux 分类 1:1，重命名分组写服务器分类。侧栏「编辑订阅」弹窗 URL 仍只读。
@@ -509,8 +509,8 @@ scp -o HostKeyAlias='test-ecs.kekeyuyin.com' root@121.40.66.234:/tmp/webdav_conf
 #### 443 端口收敛（2026-12-31，用户指令「thunderbot 用域名区分、由 443 Caddy 代理，不想开那么多端口」；拍板：frp 控制 7000 先不动、SSH 走 22 跳板关 2222、RSSHub 用 `rsshub.afreto.top`）
 
 - **架构**：thunderbot 的 HTTP 隧道不再各自占公网端口，统一收进 beijing Caddy 的 443，按域名分流（frp 隧道端口仍在 beijing 本机监听，只是防火墙不再对外放行）：
-  - `rsshub-miniflux.afreto.top` → `127.0.0.1:18080`（Miniflux，frp 隧道 `rss-miniflux-8080`；**原名 wall.afreto.top，2026-12-31 用户拍板改名**，wall 证书已签发验证过链路，改名后 DNS 待用户添加、证书自动签）。
-  - `rsshub.afreto.top` → `127.0.0.1:11200`（RSSHub，frp 隧道 `rss-rsshub-1200`）。**Caddyfile 站点已加，证书待用户拨 DNS（CNAME→beijing-light）后自动签**。Miniflux 抓 RSSHub 走 `http://127.0.0.1:1200`（thunderbot 本机），不依赖此域名/防火墙。
+  - `rsshub-miniflux.afreto.top` → `127.0.0.1:18080`（Miniflux，frp 隧道 `rss-miniflux-8080`；**原名 wall.afreto.top，2026-12-31 用户拍板改名**；DNS 已加、证书已签、外网 https 401（需鉴权正常）tls=0 实测通）。
+  - `rsshub.afreto.top` → `127.0.0.1:11200`（RSSHub，frp 隧道 `rss-rsshub-1200`）。**DNS 已加、证书已签、外网 https 200 tls=0 实测通（2026-12-31）**。Miniflux 抓 RSSHub 走 `http://127.0.0.1:1200`（thunderbot 本机），不依赖此域名/防火墙。
   - webdav-probe `15000`：仅温备校验内部用（beijing 本机 `curl 127.0.0.1:15000`），**无需域名、防火墙可直接关**。
   - **SSH 2222 改跳板**：Mac `~/.ssh/config` 加 `Host beijing-light`（root@39.106.190.101:22）+ `Host thunderbot`（HostName 127.0.0.1、Port 2222、**ProxyJump beijing-light**、HostKeyAlias thunderbot、accept-new）。`ssh thunderbot` 经 beijing:22 跳到本机 2222 隧道，**公网 2222 可关**。已实测 `ssh thunderbot` 通。
   - **frp 控制 7000 保留**（非 HTTP，Caddy 代理不了；用户拍板先不动 frps/frpc，收敛靠防火墙）。
