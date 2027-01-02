@@ -5786,6 +5786,121 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('restart-restored article does not autoplay until opened', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final first = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await first.setVideoAutoplay(true);
+      final db = first.db;
+      first.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => _json(_weiboOk)),
+      );
+      await store.init();
+      store.videoPreload = false;
+      expect(store.selectedFromRestore, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.createdSources, isEmpty);
+      expect(fakePlatform.playedIds, isEmpty);
+      await store.openArticle('mf-11');
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        fakePlatform.createdSources,
+        contains('https://f.video.weibocdn.com/fresh720.mp4'),
+      );
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.pump(const Duration(milliseconds: 350));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('restart-restored video manually played resumes on scroll back', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final filler = List.generate(30, (i) => '<p>段落$i</p>').join();
+      final first = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        '$_weiboHtml$filler',
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await first.setVideoAutoplay(true);
+      final db = first.db;
+      first.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      final store = AppStore(
+        db,
+        httpClient: MockClient((req) async => _json(_weiboOk)),
+      );
+      await store.init();
+      store.videoPreload = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, isEmpty);
+      await tester.tap(find.byIcon(Icons.play_arrow).first);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      expect(store.selectedFromRestore, isTrue);
+      fakePlatform.pausedIds.clear();
+      final scrollable = find
+          .descendant(
+            of: find.byType(ReaderPane),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(scrollable, const Offset(0, -700));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      fakePlatform.playedIds.clear();
+      await tester.drag(scrollable, const Offset(0, 700));
+      await tester.pump();
+      await tester.pump();
+      expect(fakePlatform.playedIds, contains(1));
+      await tester.pump(const Duration(milliseconds: 350));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('looping video at the wrap boundary still resumes on scroll back', (
       tester,
     ) async {

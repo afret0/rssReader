@@ -228,6 +228,7 @@ class AppStore extends ChangeNotifier {
   String? selectedArticleId;
   ArticleWithFeed? selected;
   bool _selectedFromRestore = false;
+  bool get selectedFromRestore => _selectedFromRestore;
   PullSummary? lastRefresh;
   String lastRefreshError = '';
 

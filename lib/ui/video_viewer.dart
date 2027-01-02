@@ -2205,6 +2205,10 @@ class _VideoBlockState extends State<VideoBlock>
       _skipAutoplay('active=false');
       return;
     }
+    if (store.selectedFromRestore && !_session.autoPaused) {
+      _skipAutoplay('重启恢复未交互');
+      return;
+    }
     if (!TickerMode.valuesOf(context).enabled) {
       _skipAutoplay('tickermode=false');
       return;
