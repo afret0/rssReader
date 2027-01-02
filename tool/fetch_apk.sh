@@ -4,7 +4,7 @@ set -u
 ver="${1:?usage: tool/fetch_apk.sh <version>}"
 name="rssReader_${ver}.apk"
 out="$HOME/Downloads/$name"
-base="${RSSREADER_WEBDAV_BASE:-https://webdav.kekeyuyin.com/updates/rssreader}"
+base="${RSSREADER_WEBDAV_BASE:-https://webdav.afreto.top/updates/rssreader}"
 mirror="$base/$ver/$name"
 repo="afret0/rssReader"
 log="/tmp/rssReader_apk_fetch_${ver}.log"
