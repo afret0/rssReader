@@ -10258,6 +10258,78 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('manual play failure retries without the autoplay switch', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      var fail = true;
+      var attempts = 0;
+      final store = await seedStore(
+        MockClient((req) async {
+          if (req.url.host == 'm.weibo.cn') attempts++;
+          return fail ? http.Response('', 500) : _json(_weiboOk);
+        }),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 0);
+
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 1);
+      expect(find.text('视频加载失败'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(attempts, 1);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 2, reason: 'manual failure retries with autoplay off');
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3);
+
+      await tester.pump(const Duration(seconds: 20));
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 3, reason: 'budget spent, cooldown pending');
+
+      fail = false;
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(attempts, 4, reason: 'cooldown retry fires without another tap');
+      expect(fakePlatform.playedIds, contains(1));
+      fakePlatform.autoProgress.add(1);
+
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pump();
+      expect(attempts, 4, reason: 'success stops retries');
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('play and replay route through lock-bypass bridges', (
       tester,
     ) async {

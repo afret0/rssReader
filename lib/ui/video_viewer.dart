@@ -1621,6 +1621,7 @@ class _VideoBlockState extends State<VideoBlock>
   bool _bootFailed = false;
   bool _preloadFailed = false;
   int _autoRetries = 0;
+  bool _manualRetry = false;
   Timer? _autoRetryTimer;
   Timer? _autoCooldownTimer;
   bool _goneShown = false;
@@ -1878,6 +1879,10 @@ class _VideoBlockState extends State<VideoBlock>
         return;
       }
       _resetAutoRetry();
+      if (!gone) {
+        _manualRetry = true;
+        _scheduleAutoRetry();
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(gone ? '视频已被作者删除或设为私密' : '视频加载失败'),
@@ -2113,7 +2118,10 @@ class _VideoBlockState extends State<VideoBlock>
     _autoCooldownTimer?.cancel();
     _autoCooldownTimer = null;
     _autoRetries = 0;
+    _manualRetry = false;
   }
+
+  bool get _retryEnabled => _manualRetry || store.videoAutoplay;
 
   void _scheduleAutoRetry() {
     if (_autoRetries >= videoAutoplayRetryLimit) {
@@ -2121,10 +2129,10 @@ class _VideoBlockState extends State<VideoBlock>
       return;
     }
     if (_autoRetryTimer != null) return;
-    if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+    if (!mounted || _lent || !widget.active || !_retryEnabled) return;
     _autoRetryTimer = Timer(videoAutoplayRetryGap, () {
       _autoRetryTimer = null;
-      if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+      if (!mounted || _lent || !widget.active || !_retryEnabled) return;
       if (_session.starting ||
           _session.preloading ||
           _session.switching) {
@@ -2144,11 +2152,25 @@ class _VideoBlockState extends State<VideoBlock>
     _autoCooldownTimer = null;
     final failAt = _lastBootFailAt;
     if (failAt == null) return;
-    if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+    if (!mounted || _lent || !widget.active || !_retryEnabled) return;
     final left = videoAutoplayRetryCooldown - clock.now().difference(failAt);
     _autoCooldownTimer = Timer(left.isNegative ? Duration.zero : left, () {
       _autoCooldownTimer = null;
-      if (!mounted || _lent || !widget.active || !store.videoAutoplay) return;
+      if (!mounted || _lent || !widget.active || !_retryEnabled) return;
+      if (_manualRetry && !store.videoAutoplay) {
+        if (_session.starting ||
+            _session.preloading ||
+            _session.switching) {
+          return;
+        }
+        if (_session.displayPlaying || _session.userPaused || _session.atEof) {
+          return;
+        }
+        _autoRetries = 0;
+        setState(() => _session.starting = true);
+        unawaited(_boot(recover: _controller != null, silent: true));
+        return;
+      }
       _queueMediaCheck();
     });
   }
