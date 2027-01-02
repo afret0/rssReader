@@ -6286,29 +6286,13 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('long press right plays at 2x and release restores speed', (
+    testWidgets('long press at either edge opens the menu, no rewind or 2x', (
       tester,
     ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      final fakePlatform = _FakeVideoPlatform();
-      VideoPlayerPlatform.instance = fakePlatform;
-      final store = await seedStore(
-        MockClient((req) async => _json(_weiboOk)),
-        _weiboHtml,
-        'https://weibo.com/1835110811/Ru4TwcDrj',
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildRssTheme(Brightness.dark),
-          home: Scaffold(body: ReaderPane(store: store)),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.play_arrow));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
+      final (store, fakePlatform) = await inlinePlayingVideo(tester);
+      fakePlatform.speeds.clear();
+      fakePlatform.seeks.clear();
+      fakePlatform.pausedIds.clear();
 
       final rect = tester.getRect(find.byType(VideoPlayer));
       final right = Offset(
@@ -6317,77 +6301,35 @@ void main() {
       );
       final gesture = await tester.startGesture(right);
       await tester.pump(const Duration(milliseconds: 600));
-      expect(fakePlatform.speeds.last.$2, 2.0);
-      expect(find.byKey(const Key('video-speed-badge')), findsOneWidget);
-      expect(find.text('2 倍速播放'), findsOneWidget);
-
+      expect(find.text('打开原网页'), findsOneWidget);
+      expect(fakePlatform.speeds.where((s) => s.$2 != 1.0), isEmpty);
+      expect(fakePlatform.seeks, isEmpty);
+      expect(fakePlatform.pausedIds, isEmpty);
+      expect(find.byKey(const Key('video-speed-badge')), findsNothing);
       await gesture.up();
       await tester.pump();
-      expect(fakePlatform.speeds.last.$2, 1.0);
-      expect(find.byKey(const Key('video-speed-badge')), findsNothing);
-      store.dispose();
-      await tester.pump(const Duration(milliseconds: 20));
-      await store.db.close();
-      await fakePlatform.closeAll();
-      await tester.pump();
-      debugDefaultTargetPlatformOverride = null;
-    });
-
-    testWidgets('long press left rewinds continuously until release', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      final fakePlatform = _FakeVideoPlatform();
-      VideoPlayerPlatform.instance = fakePlatform;
-      final store = await seedStore(
-        MockClient((req) async => _json(_weiboOk)),
-        _weiboHtml,
-        'https://weibo.com/1835110811/Ru4TwcDrj',
-      );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildRssTheme(Brightness.dark),
-          home: Scaffold(body: ReaderPane(store: store)),
-        ),
+      await tester.tapAt(
+        Offset(rect.left + rect.width * 0.5, rect.top + 4),
       );
       await tester.pump();
-      await tester.pump();
-      await tester.tap(find.byIcon(Icons.play_arrow));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump();
-      fakePlatform.positions[1] = const Duration(seconds: 30);
-      await tester.pump(const Duration(milliseconds: 150));
-      fakePlatform.seeks.clear();
+      await tester.pump(const Duration(milliseconds: 400));
 
-      final rect = tester.getRect(find.byType(VideoPlayer));
       final left = Offset(
         rect.left + rect.width * 0.1,
         rect.top + rect.height * 0.3,
       );
-      final gesture = await tester.startGesture(left);
+      final leftGesture = await tester.startGesture(left);
       await tester.pump(const Duration(milliseconds: 600));
-      expect(fakePlatform.seeks.last.$2, const Duration(seconds: 28));
-      expect(find.text('快退 ×10'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(fakePlatform.seeks.length, greaterThanOrEqualTo(3));
-      expect(
-        fakePlatform.seeks.last.$2,
-        lessThan(const Duration(seconds: 26)),
-      );
-
-      await gesture.up();
-      await tester.pump();
-      final after = fakePlatform.seeks.length;
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(fakePlatform.seeks.length, after);
+      expect(find.text('打开原网页'), findsOneWidget);
+      expect(fakePlatform.speeds.where((s) => s.$2 != 1.0), isEmpty);
+      expect(fakePlatform.seeks, isEmpty);
+      expect(fakePlatform.pausedIds, isEmpty);
       expect(find.byKey(const Key('video-speed-badge')), findsNothing);
-      store.dispose();
-      await tester.pump(const Duration(milliseconds: 20));
-      await store.db.close();
-      await fakePlatform.closeAll();
+      await leftGesture.up();
       await tester.pump();
-      debugDefaultTargetPlatformOverride = null;
+      await tester.pump(const Duration(milliseconds: 400));
+      await _teardownVideo(tester, store, fakePlatform);
     });
 
     testWidgets('desktop bottom-bar tap reveals hidden controls without pausing', (

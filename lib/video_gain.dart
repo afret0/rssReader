@@ -108,20 +108,6 @@ Future<void> videoFirstFrame(VideoPlayerController controller) {
   return platformVideoFirstFrame(controller);
 }
 
-typedef VideoSpeedRunner =
-    Future<void> Function(VideoPlayerController controller, double rate);
-
-VideoSpeedRunner? videoSpeedOverride;
-
-Future<void> setVideoSpeedNow(
-  VideoPlayerController controller,
-  double rate,
-) {
-  final override = videoSpeedOverride;
-  if (override != null) return override(controller, rate);
-  return platformSetVideoSpeed(controller, rate);
-}
-
 Duration videoDisposeUnblockDelay = const Duration(seconds: 3);
 
 Future<void> disposeVideoNow(VideoPlayerController? controller) async {

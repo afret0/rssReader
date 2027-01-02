@@ -92,19 +92,6 @@ Future<void> platformSetVideoMute(
   await platform.setProperty('mute', muted ? 'yes' : 'no');
 }
 
-Future<void> platformSetVideoSpeed(
-  VideoPlayerController controller,
-  double rate,
-) async {
-  if (Platform.isMacOS || Platform.isAndroid) {
-    final platform = _mediaKitPlayer(controller)?.platform;
-    if (platform is NativePlayer) {
-      unawaited(platform.setRate(rate, synchronized: false));
-    }
-  }
-  await controller.setPlaybackSpeed(rate);
-}
-
 final _seekFramedropReady = Expando<bool>();
 
 Future<void> platformTuneVideoSeek(VideoPlayerController controller) async {

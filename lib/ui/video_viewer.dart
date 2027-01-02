@@ -73,7 +73,6 @@ class VideoSession extends ChangeNotifier {
   Duration lastPosition = Duration.zero;
   Duration lastDuration = Duration.zero;
   double? lastAspect;
-  double _speed = 1.0;
   bool _playingIntent = false;
   int _gen = 0;
   int _progressWriteAt = 0;
@@ -1116,7 +1115,6 @@ class VideoSession extends ChangeNotifier {
       }
       final gain = _startVolume;
       await _applyGain(next, gain);
-      if (_speed != 1.0) await setVideoSpeedNow(next, _speed);
       if (_released || gen != _gen) {
         await next.dispose();
         deleteBiliManifest(stream.manifestPath);
@@ -1271,13 +1269,6 @@ class VideoSession extends ChangeNotifier {
     claimPlayback();
     notifyListeners();
     unawaited(playVideoNow(c));
-  }
-
-  void setSpeed(double speed) {
-    _speed = speed;
-    final c = controller;
-    if (c == null || !c.value.isInitialized) return;
-    unawaited(setVideoSpeedNow(c, speed));
   }
 
   void seekBy(Duration delta) {
@@ -3936,10 +3927,6 @@ class VideoSpeedSurface extends StatefulWidget {
     this.onBottomTap,
   });
 
-  static const rewindStep = Duration(seconds: 2);
-  static const rewindTick = Duration(milliseconds: 200);
-  static const fastSpeed = 2.0;
-  static const edgeFraction = 1 / 3;
   static const doubleTapWindow = Duration(milliseconds: 300);
   static const doubleTapSlop = 100.0;
   static const centerSingleZone = 112.0;
@@ -3951,8 +3938,6 @@ class VideoSpeedSurface extends StatefulWidget {
 }
 
 class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
-  Timer? _rewind;
-  bool _fast = false;
   DateTime? _lastTapAt;
   Offset? _lastTapPos;
   Duration? _scrubTarget;
@@ -4043,59 +4028,16 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
     _lastTapPos = inCenter ? null : d.localPosition;
   }
 
-  @override
-  void dispose() {
-    _rewind?.cancel();
-    _rewind = null;
-    if (_fast) widget.session.setSpeed(1.0);
-    super.dispose();
-  }
-
-  void _stop() {
-    _rewind?.cancel();
-    _rewind = null;
-    if (_fast) {
-      _fast = false;
-      widget.session.setSpeed(1.0);
-    }
-    if (mounted) setState(() {});
-  }
-
-  void _start(LongPressStartDetails d) {
+  void _longPress(LongPressStartDetails d) {
     widget.onInteract?.call();
-    final box = context.findRenderObject();
-    final width = box is RenderBox && box.hasSize ? box.size.width : 0.0;
-    final dx = d.localPosition.dx;
-    final c = widget.session.controller;
-    if (width <= 0 || c == null || !c.value.isInitialized) {
-      widget.onMenu?.call(d.globalPosition);
-      return;
-    }
-    if (dx <= width * VideoSpeedSurface.edgeFraction) {
-      setState(() {});
-      widget.session.seekBy(-VideoSpeedSurface.rewindStep);
-      _rewind = Timer.periodic(VideoSpeedSurface.rewindTick, (_) {
-        widget.session.seekBy(-VideoSpeedSurface.rewindStep);
-      });
-      return;
-    }
-    if (dx >= width * (1 - VideoSpeedSurface.edgeFraction)) {
-      setState(() => _fast = true);
-      widget.session.setSpeed(VideoSpeedSurface.fastSpeed);
-      return;
-    }
     widget.onMenu?.call(d.globalPosition);
   }
 
   String? get _badge {
     final scrub = _scrubTarget;
-    if (scrub != null) {
-      return '${_fmtVideoTime(scrub)} / '
-          '${_fmtVideoTime(widget.session.progressDuration)}';
-    }
-    if (_rewind != null) return '快退 ×10';
-    if (_fast) return '2 倍速播放';
-    return null;
+    if (scrub == null) return null;
+    return '${_fmtVideoTime(scrub)} / '
+        '${_fmtVideoTime(widget.session.progressDuration)}';
   }
 
   @override
@@ -4105,9 +4047,7 @@ class _VideoSpeedSurfaceState extends State<VideoSpeedSurface> {
       behavior: HitTestBehavior.opaque,
       onTapUp: _onTapUp,
       onSecondaryTapUp: (d) => widget.onMenu?.call(d.globalPosition),
-      onLongPressStart: _start,
-      onLongPressEnd: (_) => _stop(),
-      onLongPressCancel: _stop,
+      onLongPressStart: _longPress,
       onHorizontalDragStart: widget.scrubEnabled ? _scrubStart : null,
       onHorizontalDragUpdate: widget.scrubEnabled ? _scrubUpdate : null,
       onHorizontalDragEnd: widget.scrubEnabled ? (_) => _scrubEnd() : null,
