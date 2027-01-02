@@ -6377,6 +6377,54 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('bottom-zone tap never pauses while controls are shown', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final fakePlatform = _FakeVideoPlatform();
+      VideoPlayerPlatform.instance = fakePlatform;
+      final store = await seedStore(
+        MockClient((req) async => _json(_weiboOk)),
+        _weiboHtml,
+        'https://weibo.com/1835110811/Ru4TwcDrj',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildRssTheme(Brightness.dark),
+          home: Scaffold(body: ReaderPane(store: store)),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.play_arrow));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+      expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+      fakePlatform.pausedIds.clear();
+      final rect = tester.getRect(find.byType(VideoPlayer));
+      final inMargin = rect.bottomCenter -
+          Offset(
+            0,
+            RssSpacing.lg + 56 + RssSpacing.xs +
+                VideoSpeedSurface.bottomTapMargin / 2,
+          );
+      await tester.tapAt(inMargin);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, isEmpty);
+      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(Icons.fullscreen), findsOneWidget);
+      await tester.tapAt(rect.center);
+      await tester.pump();
+      expect(fakePlatform.pausedIds, contains(1));
+      store.dispose();
+      await tester.pump(const Duration(milliseconds: 20));
+      await store.db.close();
+      await fakePlatform.closeAll();
+      await tester.pump();
+      debugDefaultTargetPlatformOverride = null;
+    });
+
     testWidgets('touch tap toggles playback and reveals hidden controls', (
       tester,
     ) async {

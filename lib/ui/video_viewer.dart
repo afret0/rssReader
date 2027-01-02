@@ -2707,14 +2707,13 @@ class _VideoBlockState extends State<VideoBlock>
                         onDoubleTapUndo: _undoSurfaceTap,
                         onMenu: (pos) => unawaited(_showMenu(pos)),
                         onInteract: _pokeControls,
-                        bottomInset: RssSpacing.lg + 56 + RssSpacing.xs,
+                        bottomInset: RssSpacing.lg +
+                            56 +
+                            RssSpacing.xs +
+                            VideoSpeedSurface.bottomTapMargin,
                         onBottomTap: () {
                           _focus.requestFocus();
-                          if (!_controlsVisible) {
-                            _pokeControls();
-                            return;
-                          }
-                          _onSurfaceTap();
+                          _pokeControls();
                         },
                         child: VideoPlayer(c),
                       ),
@@ -3345,14 +3344,11 @@ class _VideoViewerPageState extends State<VideoViewerPage> {
                     onDoubleTap: _close,
                     onDoubleTapUndo: _undoSurfaceTap,
                     onInteract: _pokeControls,
-                    bottomInset: safe.bottom + RssSpacing.sm + 40,
-                    onBottomTap: () {
-                      if (!_controlsVisible) {
-                        _pokeControls();
-                        return;
-                      }
-                      _onSurfaceTap();
-                    },
+                    bottomInset: safe.bottom +
+                        RssSpacing.sm +
+                        40 +
+                        VideoSpeedSurface.bottomTapMargin,
+                    onBottomTap: _pokeControls,
                     child: c == null
                         ? Center(
                             child: _error != null
@@ -3722,14 +3718,11 @@ class _VideoLandscapeOverlayState extends State<VideoLandscapeOverlay> {
                           onDoubleTap: widget.onClose,
                           onDoubleTapUndo: _undoSurfaceTap,
                           onInteract: _pokeControls,
-                          bottomInset: insetBottom + RssSpacing.sm + 40,
-                          onBottomTap: () {
-                            if (!_controlsVisible) {
-                              _pokeControls();
-                              return;
-                            }
-                            _onSurfaceTap();
-                          },
+                          bottomInset: insetBottom +
+                              RssSpacing.sm +
+                              40 +
+                              VideoSpeedSurface.bottomTapMargin,
+                          onBottomTap: _pokeControls,
                           child: c == null
                               ? const Center(
                                   child: SizedBox(
@@ -3952,6 +3945,7 @@ class VideoSpeedSurface extends StatefulWidget {
   static const doubleTapWindow = Duration(milliseconds: 300);
   static const doubleTapSlop = 100.0;
   static const centerSingleZone = 112.0;
+  static const bottomTapMargin = 40.0;
   static const scrubWindow = Duration(seconds: 90);
   static const scrubSeekGap = Duration(milliseconds: 100);
 
