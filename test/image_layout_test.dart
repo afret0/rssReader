@@ -2711,6 +2711,83 @@ void main() {
     debugNetworkImageHttpClientProvider = null;
   });
 
+  testWidgets('video aspect resize keeps a fully visible card in view', (
+    tester,
+  ) async {
+    final png = await _png(tester, 1600, 400);
+    debugNetworkImageHttpClientProvider = () => _FakeClient(png);
+    final fake = _AspectFakeVideoPlatform();
+    VideoPlayerPlatform.instance = fake;
+    final db = AppDb(NativeDatabase.memory());
+    final store = AppStore(
+      db,
+      httpClient: MockClient(
+        (req) async => http.Response.bytes(
+          [],
+          206,
+          headers: {'content-range': 'bytes 0-1/1000'},
+        ),
+      ),
+    );
+    await store.init();
+    store.videoPreload = false;
+    await _seed(
+      store,
+      '<p>intro</p>'
+      '<video controls poster="https://x.example/follow.png">'
+      '<source src="https://www.douyin.com/aweme/v1/play/?video_id=v"></source>'
+      '</video>'
+      '${List.generate(30, (i) => '<p>tail paragraph $i</p>').join()}',
+      link: 'https://www.douyin.com/video/1',
+    );
+    await _warm(tester, 'https://x.example/follow.png');
+    await _pumpReader(tester, store);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final scrollable = find.descendant(
+      of: find.byType(ReaderPane),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    final block = find.byType(VideoBlock);
+    final viewport = tester.getRect(scrollable);
+    position.jumpTo(
+      tester.getRect(block).bottom + position.pixels - viewport.bottom + 8,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    final before = tester.getRect(block);
+    expect(before.bottom, lessThanOrEqualTo(viewport.bottom + 0.5));
+    final pixelsBefore = position.pixels;
+    await tester.tap(find.byIcon(Icons.play_arrow).first);
+    await tester.pump();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    fake.position = const Duration(seconds: 1);
+    for (var i = 0; i < 14; i++) {
+      await tester.pump(const Duration(milliseconds: 40));
+    }
+    expect(find.byType(VideoPlayer), findsOneWidget);
+    final after = tester.getRect(block);
+    expect(after.height, greaterThan(before.height + 100));
+    expect(after.top, greaterThanOrEqualTo(viewport.top - 0.5));
+    expect(after.bottom, lessThanOrEqualTo(viewport.bottom + 0.5));
+    expect(position.pixels, greaterThan(pixelsBefore + 100));
+    await _teardown(tester, store);
+    await fake.closeAll();
+    await tester.pump();
+    debugNetworkImageHttpClientProvider = null;
+  });
+
   testWidgets('video box keeps its aspect when playback errors mid-video', (
     tester,
   ) async {

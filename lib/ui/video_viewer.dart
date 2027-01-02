@@ -1616,6 +1616,11 @@ class _VideoBlockState extends State<VideoBlock>
   bool _posterFading = false;
   bool _posterFadeDone = false;
   double? _reportedAspect;
+  double? _followTarget;
+  double? _followAspect;
+  bool _followQueued = false;
+  bool _followRetargetPending = false;
+  bool _followEnabled = false;
   bool _controlsVisible = true;
   bool _lent = false;
   bool _bootFailed = false;
@@ -2434,6 +2439,7 @@ class _VideoBlockState extends State<VideoBlock>
           duration: videoAspectAnim,
           curve: Curves.easeInOutCubic,
           builder: (context, aspect, _) {
+            _queueGeometryFollow(target, aspect);
             final hi = math.min(constraints.maxWidth, widget.capHeight * aspect);
             return ResizableAssetBox(
               assetId: videoKey,
@@ -2462,6 +2468,73 @@ class _VideoBlockState extends State<VideoBlock>
       if (mounted) cb(target);
     });
     SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _queueGeometryFollow(double target, double aspect) {
+    final retarget = target != _followTarget;
+    final resized = aspect != _followAspect;
+    _followTarget = target;
+    _followAspect = aspect;
+    if (!retarget && !resized) return;
+    if (retarget) {
+      _followEnabled = false;
+      _followRetargetPending = true;
+    }
+    if (_followQueued) return;
+    _followQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followQueued = false;
+      final retarget = _followRetargetPending;
+      _followRetargetPending = false;
+      _followGeometry(retarget);
+    });
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _followGeometry(bool retarget) {
+    if (!mounted || _lent) return;
+    if (!TickerMode.valuesOf(context).enabled) return;
+    ScrollPosition? position;
+    for (final p in _scrollPositions) {
+      if (p.axis == Axis.vertical) {
+        position = p;
+        break;
+      }
+    }
+    if (position == null || !position.hasContentDimensions) return;
+    final viewportBox = position.context.notificationContext?.findRenderObject();
+    if (viewportBox is! RenderBox || !viewportBox.hasSize) return;
+    final viewport = MatrixUtils.transformRect(
+      viewportBox.getTransformTo(null),
+      Offset.zero & viewportBox.size,
+    );
+    final rect = _globalRect();
+    if (rect == null) return;
+    if (retarget) {
+      _followEnabled =
+          rect.height <= viewport.height + 0.5 &&
+          rect.top >= viewport.top - 0.5 &&
+          rect.bottom <= viewport.bottom + 0.5;
+      return;
+    }
+    if (!_followEnabled) return;
+    if (position.isScrollingNotifier.value || !rect.overlaps(viewport)) {
+      _followEnabled = false;
+      return;
+    }
+    if (rect.height > viewport.height + 0.5) return;
+    final delta = rect.bottom > viewport.bottom
+        ? rect.bottom - viewport.bottom
+        : rect.top < viewport.top
+        ? rect.top - viewport.top
+        : 0.0;
+    if (delta.abs() < 0.5) return;
+    final next = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((next - position.pixels).abs() < 0.5) return;
+    position.jumpTo(next);
   }
 
   Widget _card(double? width, double aspect, double decodeWidth) {
