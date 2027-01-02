@@ -126,7 +126,7 @@ flutter build windows --release   # 仅 Windows 宿主/CI
 - 起播后恒显式 seek 到起点，即使是 0，否则 mpv 可能永久卡在首帧。
 - 回前台只续播 `autoPaused` 的会话；隐藏的预热子窗必须静音；释放会话先静音，再暂停、销毁。
 - 全屏交接的每段异步回调，都要先确认窗口没关闭再出声或亮窗。
-- B站 CDN 必须同时带浏览器 UA 和 Referer；抖音跳过 `/play/dash/` 线路（没有声音）；缓存 key 用 `provider:id`，不用签名 URL。
+- B站 CDN 必须同时带浏览器 UA 和 Referer；抖音请求头必须带 `Referer: https://www.douyin.com/`（部分 CDN 节点防盗链，缺了自动播放长时间不起播），跳过 `/play/dash/` 线路（没有声音）；缓存 key 用 `provider:id`，不用签名 URL。
 
 ### 界面与手势
 

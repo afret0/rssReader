@@ -394,7 +394,10 @@ class VideoResolver {
     if (lines.isEmpty) {
       throw VideoResolveException('douyin no stream url');
     }
-    const headers = <String, String>{'User-Agent': _desktopUa};
+    const headers = <String, String>{
+      'User-Agent': _desktopUa,
+      'Referer': 'https://www.douyin.com/',
+    };
     final sw = Stopwatch()..start();
     final failures = <String>[];
     var goneCount = 0;
